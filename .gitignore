@@ -10,6 +10,7 @@
 !/pnpm-lock.yaml
 !/tsconfig.base.json
 !/glama.json
+!/gemini-extension.json
 !/scripts/
 !/spec/
 !/packages/
