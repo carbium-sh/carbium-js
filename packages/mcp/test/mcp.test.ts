@@ -411,6 +411,15 @@ test('server.json, mcpName and package.json agree on name and version; server.js
   assert.equal(sj.packages[0]?.version, pkg.version)
 })
 
+test('gemini-extension.json runs this package at its version, with both keys as hidden settings and no env block', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string; name: string }
+  const ext = JSON.parse(readFileSync(new URL('../../../gemini-extension.json', import.meta.url), 'utf8')) as { name: string; version: string; mcpServers: Record<string, unknown>; settings: Array<{ envVar: string; sensitive?: boolean }> }
+  assert.match(ext.name, /^[a-z0-9-]+$/)
+  assert.equal(ext.version, pkg.version)
+  assert.deepEqual(ext.mcpServers, { carbium: { command: 'npx', args: ['-y', pkg.name] } })
+  assert.deepEqual(ext.settings.map((s) => [s.envVar, s.sensitive]).sort(), [['CARBIUM_ACCOUNT_KEY', true], ['CARBIUM_KEY', true]])
+})
+
 test('the transport backstop redacts a key split by a hidden character, as the guard does', async () => {
   const { Redactor } = await import('../dist/index.mjs')
   const r = new Redactor()

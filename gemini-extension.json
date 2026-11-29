@@ -1,0 +1,25 @@
+{
+  "name": "carbium",
+  "version": "0.1.2",
+  "description": "Solana RPC and DAS reads, quotes, unsigned router and DCA transactions, token data and account usage from Carbium. Nothing is signed or sent.",
+  "mcpServers": {
+    "carbium": {
+      "command": "npx",
+      "args": ["-y", "@carbium/mcp"]
+    }
+  },
+  "settings": [
+    {
+      "name": "Service key",
+      "description": "Optional. A Carbium service key: opens every RPC method and the DAS tool. Leave empty for the public methods only.",
+      "envVar": "CARBIUM_KEY",
+      "sensitive": true
+    },
+    {
+      "name": "Account key",
+      "description": "Optional. A Carbium account API key: adds the read-only account tools. Leave empty to skip.",
+      "envVar": "CARBIUM_ACCOUNT_KEY",
+      "sensitive": true
+    }
+  ]
+}

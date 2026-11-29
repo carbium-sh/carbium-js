@@ -100,6 +100,13 @@ args = ["-y", "@carbium/mcp"]
 env_vars = ["CARBIUM_KEY"]
 ```
 
+Gemini CLI, as an extension that asks for both keys when you install it (either may stay empty) and keeps them as
+hidden settings:
+
+```sh
+gemini extensions install https://github.com/carbium-sh/carbium-js
+```
+
 In a container (ghcr.io), for clients that run one: `-i`, never `-t`; add `-e CARBIUM_ACCOUNT_KEY` for the account
 tools. It runs as a non-root user and works with `--read-only`.
 
