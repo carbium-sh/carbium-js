@@ -30,7 +30,7 @@ export interface MethodCapView {
   rps_ceiling: number
   allow: boolean
 }
-/** Connection and in-flight limits; 0 or left out is the plan's own number, and both are replaced together. */
+/** Connection and in-flight limits; 0 or left out is the plan's own number, and both are replaced together. Stored on the key, not enforced: the doors apply the account's plan caps. */
 export interface KeyLimits {
   max_connections?: number | null
   max_inflight?: number | null

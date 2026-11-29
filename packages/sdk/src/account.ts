@@ -88,7 +88,7 @@ export class CarbiumAccount {
     setCaps: (id: number, per_method_caps: MethodCap[], o: Signal = {}): Promise<MethodCapView[]> => this.#call('keys.setCaps', 'PATCH', `/v1/keys/${id}/caps`, { per_method_caps }, o),
     /** PATCH /v1/keys/{id}/allowlist: at most 16 entries. */
     setAllowlist: (id: number, ip_allow: string[], o: Signal = {}): Promise<{ key_id: number; ip_allow: string[] }> => this.#call('keys.setAllowlist', 'PATCH', `/v1/keys/${id}/allowlist`, { ip_allow }, o),
-    /** PATCH /v1/keys/{id}/limits: connections and in-flight calls, 0 to 10000 each; 0, null or left out is the plan's own number. Both are replaced together. */
+    /** PATCH /v1/keys/{id}/limits: connections and in-flight calls, 0 to 10000 each; 0, null or left out is the plan's own number. Both are replaced together. Stored on the key, not enforced: the doors apply the account's plan caps. */
     setLimits: (id: number, limits: KeyLimits, o: Signal = {}): Promise<KeyLimitsView> => this.#call('keys.setLimits', 'PATCH', `/v1/keys/${id}/limits`, limits, o),
   }
 
@@ -238,8 +238,8 @@ export class CarbiumSession {
     return open('signupChallenge', 'GET', '/v1/signup/challenge', undefined, options)
   }
 
-  /** POST /v1/login/pin: mails a 6-digit code. A new address also needs a proof of work, or nothing is mailed. */
-  static pinStart(request: { email: string; terms_version: string; pow?: ProofOfWork }, options: SessionOptions = {}): Promise<{ pin_token: string }> {
+  /** POST /v1/login/pin: mails a 6-digit code. Every address sends a proof of work from signupChallenge (400 without a valid one); a new address may get 429 (too many new accounts from its network today) or 403. */
+  static pinStart(request: { email: string; terms_version: string; pow: ProofOfWork }, options: SessionOptions = {}): Promise<{ pin_token: string }> {
     return open('pinStart', 'POST', '/v1/login/pin', request, options)
   }
 

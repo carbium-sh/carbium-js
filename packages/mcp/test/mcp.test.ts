@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/server'
-import { createServer, RPC_METHODS, UNTRUSTED_NOTE, clean, dataResult, errorResult, failure, Redactor, type ServerOptions } from '../dist/index.mjs'
+import { createServer, RPC_METHODS, UNTRUSTED_NOTE, clean, dataResult, errorResult, failure, Redactor, redactingTransport, type ServerOptions } from '../dist/index.mjs'
 import { plantedDoor, doorUrls, PUBLIC_METHODS } from './helpers/door.ts'
 
 const SERVICE = 'c_serv_' + 'PLANTEDservice00000000'
@@ -213,6 +213,70 @@ test('with no key at the public limit: the tool answers an error that names the 
   assert.match(text(r), /PUBLIC_LIMITED/)
   assert.match(text(r), /wait 600 ms before calling again, or set CARBIUM_KEY for a limit of your own/)
   assert.equal(door.seen.filter((s) => s.url === '/rpc').length, 4)
+  const body = JSON.parse((r.content as Array<{ text: string }>)[0]!.text.replace('[carbium-mcp] error: ', '')) as Record<string, unknown>
+  assert.equal(Object.hasOwn(body, 'data'), false, 'no error data field the guide names, so no data key')
+})
+
+test('a quote refused as too small carries the error data the guide acts on and a hint naming the least amount in (data was dropped)', async (t) => {
+  const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT, quoteDust: true })
+  const base = await door.start()
+  const { client, close } = await connect({ apiKey: SERVICE, ...doorUrls(base) })
+  t.after(async () => { await close(); await door.stop() })
+  const r = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1' } })
+  assert.equal(r.isError, true)
+  const body = JSON.parse((r.content as Array<{ text: string }>)[0]!.text.replace('[carbium-mcp] error: ', '')) as Record<string, unknown>
+  assert.match(body['error'] as string, /^amount too small: the output rounds to nothing \(x-request-id: /)
+  assert.equal(body['kind'], 'request')
+  assert.equal(body['code'], -32602)
+  assert.deepEqual(body['data'], { code: 'dust_amount', why: 'out_within_rounding', min_amount_in: 612597353645 })
+  assert.equal(body['hint'], 'send at least 612597353645 base units of the source mint, or clearly more')
+  assert.equal(door.seen.filter((s) => s.url === '/rpc').length, 1, 'sent once')
+})
+
+test('a 501 whose served list runs over 32 entries keeps the first 32 and says how many were left out (the whole list came back)', async (t) => {
+  const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT, unservedShape: true })
+  const base = await door.start()
+  const { client, close } = await connect({ apiKey: SERVICE, ...doorUrls(base) })
+  t.after(async () => { await close(); await door.stop() })
+  const r = await client.callTool({ name: 'carbium_rpc', arguments: { method: 'getProgramAccounts', params: ['p', { commitment: 'root' }], confirm_cost: true } })
+  assert.equal(r.isError, true)
+  const body = JSON.parse((r.content as Array<{ text: string }>)[0]!.text.replace('[carbium-mcp] error: ', '')) as { httpStatus: number; reason: string; data: { field: string; value: string; served: string[] }; truncated: unknown }
+  assert.equal(body.httpStatus, 501)
+  assert.equal(body.reason, 'UNSUPPORTED_SHAPE')
+  assert.equal(body.data.field, 'commitment')
+  assert.equal(body.data.value, 'root')
+  assert.deepEqual(body.data.served, Array.from({ length: 32 }, (_, i) => `v${i}`))
+  assert.deepEqual(body.truncated, [{ path: '$.data.served', kept: 32, total: 100 }])
+  assert.equal(door.seen.filter((s) => s.url === '/rpc').length, 1, 'sent once')
+})
+
+test('a data answer is cut past twelve levels and its object keys are redacted (a key 14 levels down and a key used as a key came back as served)', async (t) => {
+  const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
+  const base = await door.start()
+  const { client, close } = await connect({ apiKey: SERVICE, ...doorUrls(base) })
+  t.after(async () => { await close(); await door.stop() })
+  const other = 'c_serv_' + 'UNKNOWNkey000000000000' // not a configured key, so only the pattern can catch it
+  const nest = (n: number, leaf: unknown): unknown => (n === 0 ? leaf : { a: nest(n - 1, leaf) })
+  // getAccountInfo is not cost-gated and the door's default case echoes params: result.params[0] is 2 levels down, so other sits 14 down
+  const r = await client.callTool({ name: 'carbium_rpc', arguments: { method: 'getAccountInfo', params: [nest(12, other), { [other]: 1 }] } })
+  assert.notEqual(r.isError, true, text(r))
+  assert.doesNotMatch(text(r), /c_serv_[A-Za-z0-9]{5}/)
+  const params = (r.structuredContent as { result: { params: unknown[] } }).result.params
+  assert.deepEqual(params[0], nest(11, '…'))
+  assert.deepEqual(params[1], { 'c_serv_…': 1 })
+  assert.equal(door.seen.filter((s) => s.url === '/rpc').length, 1, 'sent once')
+})
+
+test('the transport backstop keeps every level clean() passed (a full block vote answer, 14 levels from the message root) and cuts deeper, keys redacted', async () => {
+  const nest = (n: number, leaf: unknown): unknown => (n === 0 ? leaf : { a: nest(n - 1, leaf) })
+  const lockouts = [{ confirmation_count: 1, slot: 9 }]
+  const block = { transactions: [{ transaction: { message: { instructions: [{ parsed: { info: { towerSync: { lockouts } } } }] } } }] }
+  const sent: Array<{ result: { structuredContent: { result: typeof block } } }> = []
+  const wire = redactingTransport({ send: async (m: unknown) => { sent.push(m as (typeof sent)[number]) } }, new Redactor())
+  await wire.send({ jsonrpc: '2.0', id: 1, result: dataResult(block, new Redactor()) })
+  assert.deepEqual(sent[0]!.result.structuredContent.result.transactions[0]!.transaction.message.instructions[0]!.parsed.info.towerSync.lockouts, lockouts)
+  const other = 'c_serv_' + 'UNKNOWNkey000000000000'
+  assert.doesNotMatch(JSON.stringify(new Redactor().deep({ deep: nest(20, other), [other]: 1 })), /c_serv_[A-Za-z0-9]{5}/)
 })
 
 test('swap and DCA builds: exactly one upstream call each, one unsigned transaction back, nothing afterwards', async (t) => {

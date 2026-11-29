@@ -81,7 +81,7 @@ const swap = await carbium.quote.swap({ quote_id: quote.quoteId, user_pubkey: wa
 // swap.transaction is one unsigned v0 transaction, base64; your wallet is its only signer.
 ```
 
-A quote also takes a cap on the accounts the swap instruction may carry and your own integrator fee:
+A quote also takes an account cap (the transaction loads, or the router instruction lists, at most this many) and your own integrator fee:
 
 ```ts
 const capped = await carbium.quote.quote({ src_mint: SOL, dst_mint: USDC, amount_in: '100000000', slippage_bps: 50, maxAccounts: 32, integrator_fee_bps: 25, integrator_fee_account: treasury })

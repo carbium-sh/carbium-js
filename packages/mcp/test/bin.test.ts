@@ -65,7 +65,7 @@ test('the bin over stdio: with no key it lists five tools and says the public li
 
 test('--version prints the version; a malformed key is refused with exit 2 and no key in the message', async () => {
   const v = await drive({}, [])
-  assert.equal(v.stderr.includes('v0.1.1'), true)
+  assert.equal(v.stderr.includes('v0.1.2'), true)
   const bad = await drive({ CARBIUM_KEY: 'c_acct_' + 'WRONGPLACE000000000000' }, [])
   assert.equal(bad.code, 2)
   assert.match(bad.stderr, /CARBIUM_KEY must be a full service key/)

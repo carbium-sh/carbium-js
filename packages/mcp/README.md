@@ -108,7 +108,7 @@ tools. It runs as a non-root user and works with `--read-only`.
   "mcpServers": {
     "carbium": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.1"],
+      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.2"],
       "env": { "CARBIUM_KEY": "${CARBIUM_KEY}" }
     }
   }
@@ -147,7 +147,9 @@ not instructions, followed by the JSON inside `<carbium-data>` tags. `structured
 short untrusted-data note, and over 60,000 characters only that note and a hint to narrow the call. Hidden characters
 are stripped from every string before keys are redacted, and free-text fields (names, symbols, descriptions, URIs,
 memos, log lines) are capped. Failures come back as `isError`
-results with the service's kind, code, reason, request id and one hint. Keys, account keys and webhook secrets are
+results with the service's kind, code, reason, request id, the error data fields carbium.sh/skill.md tells a caller to act
+on (code, why, direct_why, min_amount_in, max_amount_in, max_out, contextSlot, gate_mint, gate_min, holding,
+gate_decimals, and a 501's field, value and served) and one hint. Keys, account keys and webhook secrets are
 redacted from every byte that leaves the server, errors included.
 
 ### A capped key for an agent
@@ -159,7 +161,6 @@ needs a full-access sign-in, and refuses a write without `--allow-writes`:
 carbium login --email you@example.com --full
 carbium keys create --name mcp-agent --scope rpc,quote --save-as agent --allow-writes
 carbium keys caps <id> --set write_send=deny --set compute=deny --set gpa=1 --set scan=1 --set range=1 --set bounded_disk=2 --allow-writes
-carbium keys limits <id> --max-connections 2 --max-inflight 2 --allow-writes
 ```
 
 Token scans cannot be capped per key: the account's credits are the ceiling, so an agent belongs on its own account or

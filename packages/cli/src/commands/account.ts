@@ -145,7 +145,7 @@ register([
     },
   },
   {
-    path: ['keys', 'limits'], summary: 'set the connection and in-flight limits of a key, 0 to 10000 each; 0 or a limit left out is the plan\'s own number (both are replaced together)', usage: '<id>', access: 'write', scope: 'keys:write',
+    path: ['keys', 'limits'], summary: 'set the connection and in-flight limits of a key, 0 to 10000 each; 0 or a limit left out is the plan\'s own number (both are replaced together); stored on the key, not enforced: the doors apply the plan caps', usage: '<id>', access: 'write', scope: 'keys:write',
     options: { 'max-connections': { type: 'string', value: '<n>', help: 'open connections (0: the plan\'s own number)' }, 'max-inflight': { type: 'string', value: '<n>', help: 'calls in flight (0: the plan\'s own number)' } },
     run: async (ctx) => {
       const keyId = id(ctx, 'usage: carbium keys limits <id> [--max-connections n] [--max-inflight n]')

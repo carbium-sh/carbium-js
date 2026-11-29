@@ -700,6 +700,44 @@ test('login --email: terms, proof of work, PIN, a minted read key and the reveal
   assert.equal(creds.profiles.default.writes, false)
 })
 
+test('login --email over the registration cap ends 4 with the service\'s words and asks for no code (an account API 429 ended 1)', async (t) => {
+  const { door: d, run } = await door(t)
+  const r = await run(['login', '--email', 'capped@b.c', '--accept-terms'])
+  assert.equal(r.status, 4, r.stderr)
+  assert.match(r.stderr, /account error rate_limited: registration cap \(ip\)\n {2}retryable: no {2}http: 429/)
+  assert.match(r.stderr, /what to do: the sign-up was refused by the service; see the message/)
+  assert.equal(d.seen.filter((s) => s.url === '/v1/login/pin').length, 1)
+  assert.ok(!d.seen.some((s) => s.url === '/v1/login/pin/verify'), 'no code is asked for')
+})
+
+test('an account key the service refuses ends 3 with what to do, after one request (an account API 401 ended 1); a refused wallet sign-in still ends 1', async (t) => {
+  const { door: d, run } = await door(t)
+  const r = await run(['whoami'], { CARBIUM_ACCOUNT_KEY: 'c_acct_' + 'REVOKEDcliaccount000000' })
+  assert.equal(r.status, 3, r.stderr)
+  assert.match(r.stderr, /account error unauthorized: authentication required\n {2}retryable: no {2}http: 401/)
+  assert.match(r.stderr, /what to do: the service refused the account key or session \(revoked, expired or unknown\): run carbium login --key, --email or --wallet; or set CARBIUM_ACCOUNT_KEY/)
+  assert.deepEqual(d.seen.map((s) => `${s.method} ${s.url}`), ['GET /v1/api-key'])
+  noKey(r, 'whoami with a revoked key')
+  assert.equal((await run(['whoami', '--json'], { CARBIUM_ACCOUNT_KEY: 'c_acct_' + 'REVOKEDcliaccount000000' })).status, 3)
+  const { run: signIn } = await door(t, { walletRefused: true })
+  const w = wallet88()
+  const v = await signIn(['login', '--wallet', w.pubkey], {}, w.signature + '\n')
+  assert.equal(v.status, 1, v.stderr)
+  assert.match(v.stderr, /account error unauthorized: authentication required/)
+  assert.doesNotMatch(v.stderr, /refused the account key/)
+})
+
+test('a quote refused as too small names the least amount in to send (it showed the message only); --json carries error.data', async (t) => {
+  const { run } = await door(t, { quoteDust: true })
+  const r = await run(['quote', 'a', 'b', '1000'], ENV)
+  assert.equal(r.status, 1, r.stderr)
+  assert.match(r.stderr, /request error -32602: amount too small: the output rounds to nothing/)
+  assert.match(r.stderr, /what to do: send at least 612597353645 base units of the source mint, or clearly more/)
+  const j = await run(['quote', 'a', 'b', '1000', '--json'], ENV)
+  assert.equal(j.status, 1, j.stderr)
+  assert.equal((JSON.parse(j.stderr.trim().split('\n').at(-1) ?? '') as { error: { data: { min_amount_in: number } } }).error.data.min_amount_in, 612597353645)
+})
+
 test('--version is the package.json version, so a binary prints what npm ships', async () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
   let out = ''

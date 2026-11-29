@@ -110,6 +110,31 @@ test('secrets never appear in an error: message, data, cause, JSON and inspect a
   assert.equal(redactSecrets('key c_serv_' + 'AbCde'), 'key c_serv_…')
 })
 
+test('a key is cut wherever its label appears, after a letter, a digit, an underscore or a symbol (1c_acct_… and xc_serv_… went through whole)', () => {
+  const tail = 'ABCDEFGHIJKLMNOP'
+  assert.equal(redactSecrets('1c_acct_' + tail + ' xc_serv_' + tail + ' 9whsec_' + tail), '1c_acct_… xc_serv_… 9whsec_…')
+  assert.equal(redactSecrets('x_c_serv_' + tail), 'x_c_serv_…')
+  assert.equal(redactSecrets('_whsec_' + tail), '_whsec_…')
+  assert.equal(redactSecrets('id=_c_acct_' + tail + ' and (c_serv_' + tail + ')'), 'id=_c_acct_… and (c_serv_…)')
+  // the accepted cost: a label inside a longer word loses its tail too
+  assert.equal(redactSecrets('sync' + '_acct_balance and magi' + 'c_serv_' + 'status'), 'sync' + '_acct_… and magi' + 'c_serv_…')
+})
+
+test('error data past six levels becomes a marker and its object keys are redacted (a key 8 levels down and a key used as a key came back as served)', async (t) => {
+  const nest = (n: number, leaf: unknown): unknown => (n === 0 ? leaf : { a: nest(n - 1, leaf) })
+  const s = new PlantedServer([rpcErr(400, -32600, 'bad request', { reason: 'MALFORMED_BODY', retryable: false, deep: nest(7, KEY), [ACCT]: 1 })])
+  t.after(() => s.stop())
+  const c = createCarbium({ apiKey: KEY, endpoint: await s.start(), retry: false })
+  const err = await c.rpc.getSlot().then(() => undefined, (e: unknown) => (isCarbiumError(e) ? e : undefined))
+  assert.ok(err)
+  const everywhere = [JSON.stringify(err), JSON.stringify(err.data), inspect(err, { depth: 20 })].join('\n')
+  assert.doesNotMatch(everywhere, /c_serv_[A-Za-z0-9]{5}/) // KEY sat 8 levels down: data.deep.a.a.a.a.a.a.a
+  assert.doesNotMatch(everywhere, /c_acct_[A-Za-z0-9]{5}/) // ACCT was a key of data
+  const data = err.data as Record<string, unknown>
+  assert.deepEqual(data['deep'], nest(6, '…'))
+  assert.equal(data['c_acct_…'], 1)
+})
+
 test('the RPC client refuses an account key and a key in the endpoint before any call', () => {
   assert.throws(() => createCarbium({ apiKey: ACCT }), isKind('auth'))
   assert.throws(() => createCarbium({ apiKey: KEY, endpoint: `https://x.test/?api-key=${KEY}` }), isKind('request'))

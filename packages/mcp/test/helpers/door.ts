@@ -9,6 +9,10 @@ export interface DoorOptions {
   access?: 'full' | 'read'
   /** Calls with no key have used up the public limit: each gets 429 PUBLIC_LIMITED. */
   publicLimited?: boolean
+  /** quote is refused as too small, as the service answers a dust amount: 400 -32602 with error.data.min_amount_in. */
+  quoteDust?: boolean
+  /** getProgramAccounts is refused as a shape the door does not serve: 501 -32004 with error.data field, value and 100 served values. */
+  unservedShape?: boolean
 }
 
 /** What services.carbium.sh answers with no key; every other method gets 401 KEY_REQUIRED. */
@@ -32,9 +36,11 @@ export function plantedDoor(o: DoorOptions): PlantedServer {
         case 'getSlot': return ok(1234)
         case 'getLatestBlockhash': return ok({ context: { slot: 1 }, value: { blockhash: 'h', lastValidBlockHeight: 99 } })
         case 'getVersion': return ok({ 'solana-core': '2.1.0' })
-        case 'getProgramAccounts': return ok([{ pubkey: 'p', account: { lamports: 1, owner: 'o', data: ['', 'base64'], executable: false, rentEpoch: 0 } }])
+        case 'getProgramAccounts': if (o.unservedShape) return { status: 501, body: { jsonrpc: '2.0', id: body.id, error: { code: -32004, message: "commitment 'root' is not served for getProgramAccounts; use processed, confirmed or finalized", data: { reason: 'UNSUPPORTED_SHAPE', field: 'commitment', value: 'root', served: Array.from({ length: 100 }, (_, i) => `v${i}`) } } } }
+          return ok([{ pubkey: 'p', account: { lamports: 1, owner: 'o', data: ['', 'base64'], executable: false, rentEpoch: 0 } }])
         case 'getBlock': return ok({ blockhash: 'b', previousBlockhash: 'a', parentSlot: 1, blockHeight: 1, blockTime: 1, signatures: ['s1', 's2'] })
-        case 'quote': return ok({ quoteId: 'q1', srcAmountIn: '1', destAmountOut: '2', minAmountOut: '1', slippageBps: 50, swapMode: 'BaseIn', inputMint: 'a', outputMint: 'b', routePlan: [] })
+        case 'quote': if (o.quoteDust) return { status: 400, body: { jsonrpc: '2.0', id: body.id, error: { code: -32602, message: 'amount too small: the output rounds to nothing', data: { status: 422, code: 'dust_amount', why: 'out_within_rounding', min_out_atoms: 11, min_amount_in: 612597353645 } } } }
+          return ok({ quoteId: 'q1', srcAmountIn: '1', destAmountOut: '2', minAmountOut: '1', slippageBps: 50, swapMode: 'BaseIn', inputMint: 'a', outputMint: 'b', routePlan: [] })
         case 'swap': return ok({ transaction: 'AQID', blockhash: 'h', lastValidBlockHeight: 5, minAmountOut: '1', computeUnitLimit: 1, priorityFeeLamports: '1', rentLamports: null, ataCreates: 0 })
         case 'prices': return ok({ solUsd: 1, builtUnix: 1, priced: 1, stale: false, noroute: 0, total: 1, rows: [] })
         case 'health': return ok({ ok: true })

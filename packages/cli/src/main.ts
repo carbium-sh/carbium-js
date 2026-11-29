@@ -375,7 +375,7 @@ export async function main(argv: string[], ioIn: Partial<Io> = {}): Promise<numb
       const env = io.env['CARBIUM_ACCOUNT_KEY']
       if (env) return env
       if (profile.accountKey) return profile.accountKey.value
-      throw new CliError(EXIT.auth, 'no account key', 'run carbium login --key, --email or --wallet; or set CARBIUM_ACCOUNT_KEY')
+      throw new CliError(EXIT.auth, 'no account key', ACCOUNT_HINT)
     },
     endpoint: () => flags.endpoint ?? profile.endpoint ?? 'https://services.carbium.sh',
     streamUrl: () => flags.streamUrl ?? profile.streamUrl ?? `https://${new URL(ctx.endpoint()).hostname}:9443`,
@@ -413,16 +413,19 @@ function report(e: unknown, ctx: Ctx): number {
     return e.code
   }
   if (isCarbiumError(e)) {
+    // The account API answers 401 to a revoked, expired or unknown account key or session; at a sign-in step the same 401 is a failed attempt.
+    const refused = e.kind === 'account' && e.httpStatus === 401 && !SIGN_IN.has(e.method ?? '')
     if (ctx.flags.json) ctx.io.stderr(ctx.redact(JSON.stringify({ error: e.toJSON() })) + '\n')
     else {
       const lines = [`carbium: ${e.kind} error${e.reason ? ` ${e.reason}` : e.code !== null ? ` ${e.code}` : ''}: ${e.message}`, `  retryable: ${e.retryable ? 'yes' : 'no'}${e.retryAfterMs ? `, after ${e.retryAfterMs} ms` : ''}${e.httpStatus ? `  http: ${e.httpStatus}` : ''}${e.requestId ? `  request id: ${e.requestId}` : ''}`]
-      const hint = HINTS.find(([re]) => re.test(e.message))?.[1]
+      const min = e.kind === 'request' ? (e.data as { min_amount_in?: unknown } | null | undefined)?.min_amount_in : undefined
+      const hint = (typeof min === 'string' && /^\d+$/.test(min)) || (Number.isSafeInteger(min) && (min as number) >= 0) ? `send at least ${min} base units of the source mint, or clearly more` : refused ? `the service refused the account key or session (revoked, expired or unknown): ${ACCOUNT_HINT}` : HINTS.find(([re]) => re.test(e.message))?.[1]
       if (hint) lines.push(`  what to do: ${hint}`)
       ctx.io.stderr(ctx.redact(lines.join('\n')) + '\n')
     }
     const stream = e.kind === 'stream' ? e.reason : undefined
-    if (e.kind === 'auth' || stream === 'UNAUTHENTICATED' || stream === 'PERMISSION_DENIED') return EXIT.auth
-    if (e.kind === 'credits' || e.kind === 'rate_limit' || stream === 'RESOURCE_EXHAUSTED') return EXIT.limits
+    if (e.kind === 'auth' || refused || stream === 'UNAUTHENTICATED' || stream === 'PERMISSION_DENIED') return EXIT.auth
+    if (e.kind === 'credits' || e.kind === 'rate_limit' || e.httpStatus === 429 || stream === 'RESOURCE_EXHAUSTED') return EXIT.limits
     if (stream === 'TLS_ROOTS') return EXIT.usage // a setup problem on this machine, like a missing stream client
     return EXIT.service
   }
@@ -432,6 +435,9 @@ function report(e: unknown, ctx: Ctx): number {
 }
 
 const KEY_HINT = 'run carbium login (email or wallet), carbium keys create, or carbium keys save <name>; or set CARBIUM_KEY'
+const ACCOUNT_HINT = 'run carbium login --key, --email or --wallet; or set CARBIUM_ACCOUNT_KEY'
+/** The sign-in steps: their 401 is a wrong code, signature or nonce, not a refused key. */
+const SIGN_IN = new Set(['pinStart', 'pinVerify', 'walletChallenge', 'walletVerify', 'linkWallet'])
 
 const HINTS: ReadonlyArray<[RegExp, string]> = [
   [/needs an api key/i, KEY_HINT],

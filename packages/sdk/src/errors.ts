@@ -15,7 +15,7 @@ export type CarbiumErrorKind =
   | 'upstream'
   /** HTTP 200 with an error from the node, the index or the DAS store (agave codes, -32021..-32026, ...). */
   | 'node'
-  /** Quote and swap plane at HTTP 200: no route, no live pool, reserves, pool state, account cap (-32051..-32099). At HTTP 400 (an unknown venue, an unknown or expired quote_id) the kind is 'request'. */
+  /** Quote and swap plane at HTTP 200: no route, no live pool, reserves, pool state, account cap (-32051..-32099). At HTTP 400 (an unknown venue, an unknown or expired quote_id, an amount too small: send at least error.data.min_amount_in) the kind is 'request'. */
   | 'route'
   /** No HTTP answer at all: network error, timeout or abort. */
   | 'transport'
@@ -55,7 +55,9 @@ export interface CarbiumErrorInit {
 }
 
 // Five or more characters after the label: the 4-character prefix the dashboard shows (c_serv_AbCd) names a key, it is not one.
-const SECRET = /\b(c_serv_|c_acct_|whsec_)[A-Za-z0-9+/=_-]{5,}/g
+// The label is cut wherever it appears, after a letter or a digit too (1c_acct_…), as carbium-rs does; a longer word
+// holding one loses its tail.
+const SECRET = /(c_serv_|c_acct_|whsec_)[A-Za-z0-9+/=_-]{5,}/g
 const KEY_IN_URL = /((?:api[-_]?key|apiKey|token)=)[^&\s"'<>]+/gi
 const KEY_IN_SUBPROTOCOL = /(api-key\.)[A-Za-z0-9_-]+/g
 
@@ -64,9 +66,11 @@ export function redactSecrets(text: string): string {
   return text.replace(SECRET, '$1…').replace(KEY_IN_URL, '$1…').replace(KEY_IN_SUBPROTOCOL, '$1…')
 }
 
+/** Keys as well as values; an object, list or Error past six levels becomes '…', never passed through. */
 function redactDeep(value: unknown, depth = 0): unknown {
   if (typeof value === 'string') return redactSecrets(value)
-  if (depth > 6 || value === null || typeof value !== 'object') return value
+  if (value === null || typeof value !== 'object') return value
+  if (depth > 6) return '…'
   if (value instanceof Error) {
     const e = new Error(redactSecrets(value.message), value.cause === undefined ? undefined : { cause: redactDeep(value.cause, depth + 1) })
     e.name = value.name
@@ -75,9 +79,7 @@ function redactDeep(value: unknown, depth = 0): unknown {
     return e
   }
   if (Array.isArray(value)) return value.map((v) => redactDeep(v, depth + 1))
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = redactDeep(v, depth + 1)
-  return out
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [redactSecrets(k), redactDeep(v, depth + 1)]))
 }
 
 export class CarbiumError extends Error {

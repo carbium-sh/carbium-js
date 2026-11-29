@@ -19,6 +19,9 @@ test('terms, challenge, PIN and wallet sign-in use the documented routes and bod
   assert.deepEqual(await CarbiumSession.terms(o), { version: '2026-10-01', url: 'https://carbium.sh/terms' })
   assert.deepEqual(await CarbiumSession.signupChallenge(o), { challenge: 'abc', difficulty: 18 })
   await CarbiumSession.pinStart({ email: 'a@b.c', terms_version: '2026-10-01', pow: { challenge: 'abc', nonce: 7 } }, o)
+  // @ts-expect-error every address sends a proof of work from signupChallenge: the pin step answers 400 without one
+  const noPow: Parameters<typeof CarbiumSession.pinStart>[0] = { email: 'a@b.c', terms_version: '2026-10-01' }
+  assert.equal(noPow.pow, undefined)
   const r = await CarbiumSession.pinVerify({ pin_token: 'pt', code: '123456', terms_version: '2026-10-01' }, o)
   assert.equal(r.session_token, 'st')
   await CarbiumSession.walletChallenge('W', o)

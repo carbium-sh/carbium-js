@@ -20,7 +20,7 @@ async function acceptTerms(ctx: Ctx): Promise<string> {
 async function solvePow(ctx: Ctx): Promise<ProofOfWork> {
   const { solveProofOfWork } = await import('../pow.ts')
   const { challenge, difficulty } = await CarbiumSession.signupChallenge(ctx.sessionOptions())
-  ctx.err(`solving the sign-up proof of work (${difficulty} bits, about a second)`)
+  ctx.err(`solving the proof of work (${difficulty} bits, about a second)`)
   return { challenge, nonce: solveProofOfWork(challenge, difficulty) }
 }
 
@@ -83,7 +83,7 @@ register([
       if (email) {
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new CliError(EXIT.usage, 'that is not an email address')
         const terms_version = await acceptTerms(ctx)
-        const pow = await solvePow(ctx) // a new address needs it, or nothing is mailed; an existing one ignores it
+        const pow = await solvePow(ctx) // every address sends one: the pin step answers 400 without it
         const { pin_token } = await CarbiumSession.pinStart({ email, terms_version, pow }, ctx.sessionOptions())
         ctx.err(`a 6-digit code was mailed to ${email} (valid 10 minutes)`)
         for (let tries = 0; ; tries++) {
