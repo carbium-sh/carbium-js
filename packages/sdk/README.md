@@ -92,6 +92,20 @@ The fee is taken in the token `integratorFee.mint` names. A token fee goes to th
 which must already exist; a fee that cannot be paid is skipped and the swap still lands. A quote with no route under
 `maxAccounts` answers `-32055` (kind `route`): change the ask, a retry gives the same answer.
 
+Check the transaction before your wallet signs it. A tampered answer can carry an instruction that takes from your
+wallet, a raised input, a lowered floor, a route leg that spends more than its share, or an output paid to someone else.
+`swapRefusals` reads the bytes; `swapBalanceRefusals` simulates the swap on an RPC you trust (not the one that built it)
+and checks your own balances, which catches an output paid to an account that is not yours. Sign only when both return
+no reason. Add `integrator: { account, bps }` when you asked the quote for a fee; a `txVersion: 1` build is refused.
+
+```ts
+import { createCarbium, swapBalanceRefusals, swapRefusals } from '@carbium/sdk'
+const check = { user: wallet.address, quote }
+const trusted = createCarbium({ endpoint: myRpc })
+const why = [...swapRefusals(swap.transaction, check), ...(await swapBalanceRefusals(trusted.rpc, swap.transaction, check))]
+if (why.length) throw new Error(`not signed: ${why.join('; ')}`)
+```
+
 With `@solana/kit` 8:
 
 ```ts
