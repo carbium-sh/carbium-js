@@ -288,14 +288,15 @@ export interface SimulateTransactionResult {
   returnData?: { programId: Base58; data: [Base64, 'base64'] } | null
   innerInstructions?: InnerInstructions[] | null
   replacementBlockhash?: { blockhash: Base58; lastValidBlockHeight: number } | null
-  /** The balances before and after, account by account in the message's order: account 0 is the fee payer. */
-  fee?: number
-  preBalances?: number[]
-  postBalances?: number[]
-  preTokenBalances?: TokenBalance[]
-  postTokenBalances?: TokenBalance[]
-  loadedAddresses?: LoadedAddresses
-  loadedAccountsDataSize?: number
+  /** The network fee the transaction would pay, in lamports. */
+  fee?: number | null
+  /** The balances before and after, account by account in the message's order (static, then loaded): account 0 is the fee payer. */
+  preBalances?: number[] | null
+  postBalances?: number[] | null
+  preTokenBalances?: TokenBalance[] | null
+  postTokenBalances?: TokenBalance[] | null
+  loadedAddresses?: LoadedAddresses | null
+  loadedAccountsDataSize?: number | null
 }
 export interface SendTransactionConfig {
   encoding?: BinaryEncoding

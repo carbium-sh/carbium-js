@@ -1,6 +1,7 @@
-// The checks before signing a swap. swapRefusals against four real unsigned swap answers (test/swaps.json: each router form
-// the service lays, a concentrated-liquidity leg, a Whirlpool leg, an integrator fee) and copies of them with one thing
-// changed, each refused for its own reason; swapBalanceRefusals through a client against scripted simulation answers.
+// The checks before signing a swap. swapRefusals against four real unsigned swap answers (test/swaps.json: router forms 1,
+// 2 and 4, concentrated-liquidity and Whirlpool legs, an integrator fee), the compact form 3 laid out as cqxp-pid compact.rs
+// reads it (the service has not served one), and copies with one thing changed, each refused for its own reason;
+// swapBalanceRefusals through a client against scripted simulation answers.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -41,37 +42,85 @@ function addKey(m: Msg, key: string): number {
   return at
 }
 const router = (m: Msg): Uint8Array => m.instructions.at(-1)!.data!
-const u64 = (d: Uint8Array, at: number, v: bigint): void => new DataView(d.buffer, d.byteOffset).setBigUint64(at, v, true)
+const le = (d: Uint8Array, at: number, v: bigint, bytes: number): void => {
+  for (let i = 0; i < bytes; i++) d[at + i] = Number((v >> BigInt(8 * i)) & 255n)
+}
+const read = (d: Uint8Array, at: number, bytes: number): bigint => [...d.subarray(at, at + bytes)].reduceRight((v, b) => (v << 8n) | BigInt(b), 0n)
+const creates = (m: Msg): Ix[] => m.instructions.filter((i) => i.data?.length === 1)
+/** The router instruction rewritten in compact form 3: [3][flags][input][quoted out][slippage][legs], then the bytes given. */
+function compact(m: Msg, flags: number, legs: number, bytes: number[]): void {
+  const d = router(m), c = new Uint8Array(21 + bytes.length)
+  c.set([0x03, flags])
+  c.set(d.subarray(1, 19), 2) // input, quoted out and slippage, verbatim
+  c[20] = legs
+  c.set(bytes, 21)
+  m.instructions.at(-1)!.data = c
+}
 
 test('each real swap the service builds passes, its integrator fee included when asked', () => {
   for (const f of swaps) assert.deepEqual(swapRefusals(f.transaction, check(f)), [], f.name)
 })
 
+test('every venue that carries leg fields: an honest leg passes, an exact-output leg or a price limit (all 16 bytes) is refused', () => {
+  const big = 1n << 64n // a price limit whose low eight bytes are zero
+  for (const venue of [3, 4, 24, 25]) {
+    const set = (change: (d: Uint8Array) => void): string[] => {
+      const m = open(clmm)
+      router(m)[23] = venue
+      change(router(m))
+      return swapRefusals(close(m), check(clmm))
+    }
+    assert.deepEqual(set(() => {}), [], `venue ${venue}`)
+    assert.ok(set((d) => { d[24] = 0 }).some((w) => w.includes(`a leg on venue ${venue} that is not exact-input`)), `venue ${venue} exact output`)
+    assert.ok(set((d) => le(d, 25, big, 16)).some((w) => w.includes(`a leg on venue ${venue} that is not exact-input with no price limit`)), `venue ${venue} limit`)
+  }
+  for (const venue of [10, 32]) {
+    const set = (change: (d: Uint8Array) => void): string[] => {
+      const m = open(integrated)
+      router(m)[54] = venue
+      change(router(m))
+      return swapRefusals(close(m), check(integrated))
+    }
+    assert.deepEqual(set(() => {}), [], `venue ${venue}`)
+    assert.ok(set((d) => le(d, 63, big, 16)).some((w) => w.includes(`a leg on venue ${venue} with a price limit`)), `venue ${venue} limit`)
+  }
+})
+
 test('a tampered swap is refused before signing, each change for its own reason', () => {
+  const m0 = open(clmm), limit = read(m0.instructions[0]!.data!, 1, 4), price = read(m0.instructions[1]!.data!, 1, 8)
+  const fee = (limit * price + 999_999n) / 1_000_000n
   const cases: Array<[string, Fixture, (m: Msg) => void, RegExp, Partial<SwapCheck>?, boolean?]> = [
-    ['a raised input', clmm, (m) => u64(router(m), 1, BigInt(clmm.quote.srcAmountIn) + 1n), /an input of \d+, not the quote's/],
-    ['a floor one under the minimum', clmm, (m) => u64(router(m), 9, BigInt(clmm.quote.minAmountOut) - 1n), /a floor of \d+, under/],
-    ['a slippage of 100%', meteora, (m) => router(m).set([0x10, 0x27], 17), /a floor of 0, under/],
+    ['a raised input', clmm, (m) => le(router(m), 1, BigInt(clmm.quote.srcAmountIn) + 1n, 8), /an input of \d+, not the quote's/],
+    ['a floor one under the minimum', clmm, (m) => le(router(m), 9, BigInt(clmm.quote.minAmountOut) - 1n, 8), /a floor of \d+, under/],
+    ['a slippage of 100%', meteora, (m) => le(router(m), 17, 10000n, 2), /a floor of 0, under/],
+    ['a minimum of your own above the quote', clmm, () => {}, new RegExp(`a floor of ${clmm.quote.minAmountOut}, under ${BigInt(clmm.quote.minAmountOut) + 1n}`), { minAmountOut: BigInt(clmm.quote.minAmountOut) + 1n }],
     ['an added SOL transfer', clmm, (m) => m.instructions.unshift({ programAddressIndex: addKey(m, SYSTEM), accountIndices: [0, 0], data: Uint8Array.from([2, 0, 0, 0, 0, 202, 154, 59, 0, 0, 0, 0]) }), /an instruction a swap does not need/],
     ['an added token approve', clmm, (m) => m.instructions.unshift({ programAddressIndex: addKey(m, TOKEN), accountIndices: [4, 0, 0], data: Uint8Array.from([4, 255, 255, 255, 255, 255, 255, 255, 255]) }), /an instruction a swap does not need/],
     ['a durable nonce first', clmm, (m) => m.instructions.unshift({ programAddressIndex: addKey(m, SYSTEM), accountIndices: [0, 0, 0], data: Uint8Array.from([4, 0, 0, 0]) }), /an instruction a swap does not need/],
-    ['a token account created for another owner', clmm, (m) => { const at = addKey(m, ATTACKER); m.instructions.find((i) => i.data?.length === 1)!.accountIndices![2] = at }, /an instruction a swap does not need/],
-    ['a priority fee of 60 SOL', clmm, (m) => u64(m.instructions[1]!.data!, 1, 10n ** 12n), /a priority fee over the cap/],
+    ['a program read from a lookup table', clmm, (m) => { m.instructions[0]!.programAddressIndex = m.staticAccounts.length }, /an instruction a swap does not need \(instruction 0\)/],
+    ['a token account created for another owner', clmm, (m) => { const at = addKey(m, ATTACKER); creates(m)[0]!.accountIndices![2] = at }, /an instruction a swap does not need/],
+    ['a token account create that is not idempotent', clmm, (m) => { creates(m)[0]!.data = Uint8Array.from([0]) }, /an instruction a swap does not need/],
+    ['a token account create paid by another account', clmm, (m) => { creates(m)[0]!.accountIndices![0] = 1 }, /an instruction a swap does not need/],
+    ['the integrator create for another wallet', integrated, (m) => { const at = addKey(m, ATTACKER); creates(m).find((i) => i.accountIndices![2] !== 0)!.accountIndices![2] = at }, /an instruction a swap does not need/],
+    ['an integrator fee for a wallet you did not name', integrated, () => {}, /an instruction a swap does not need/, { integrator: { account: ATTACKER, bps: integrator.bps } }],
+    ['a priority price of 10^12 micro-lamports', clmm, (m) => le(m.instructions[1]!.data!, 1, 10n ** 12n, 8), /a priority fee over the cap/],
+    ['a priority fee one lamport over your cap', clmm, () => {}, /a priority fee over the cap/, { maxPriorityLamports: fee - 1n }],
     ['a second unit price', clmm, (m) => m.instructions.unshift({ ...m.instructions[1]!, data: Uint8Array.from(m.instructions[1]!.data!) }), /a compute budget set twice/],
     ['a second signer', clmm, (m) => { m.header.numSignerAccounts = 2 }, /another signer or fee payer/],
     ['another fee payer', clmm, (m) => { m.staticAccounts[0] = ATTACKER }, /another signer or fee payer/],
     ['a legacy message', meteora, (m) => { m.version = 'legacy'; delete m.addressTableLookups }, /a legacy transaction/],
     ['the router not last', clmm, (m) => m.instructions.push(m.instructions.splice(2, 1)[0]!), /no Carbium Router instruction last/],
     ['two router instructions', meteora, (m) => m.instructions.push({ ...m.instructions.at(-1)! }), /an instruction a swap does not need/],
-    ['an exact-output leg', clmm, (m) => { assert.equal(router(m)[23], 4); router(m)[24] = 0 }, /a leg on venue 4 that is not exact-input with no price limit/],
-    ['a price limit on a concentrated-liquidity leg', pancake, (m) => { assert.equal(router(m)[23], 24); router(m)[25] = 1 }, /a leg on venue 24 that is not exact-input/],
-    ['a price limit on a Whirlpool leg', integrated, (m) => { assert.equal(router(m)[54], 10); router(m)[63] = 1 }, /a leg on venue 10 with a price limit/],
     ['a venue the check does not know', clmm, (m) => { router(m)[23] = 40 }, /a venue this check does not know \(40\)/],
     ['the archived venue 16', meteora, (m) => { router(m)[23] = 16 }, /a venue this check does not know \(16\)/],
     ['a router instruction of another kind', meteora, (m) => { router(m)[0] = 0x10 }, /a router instruction of kind 16/],
     ['a byte past the router instruction', meteora, (m) => { const ix = m.instructions.at(-1)!; ix.data = Uint8Array.from([...ix.data!, 0]) }, /bytes past the end of the router instruction/],
     ['an integrator fee not asked for', integrated, () => {}, /an integrator fee of 20 bps you did not ask for/, {}, false],
     ['an integrator fee above the one asked', integrated, () => {}, /an integrator fee of 20 bps you did not ask for/, { integrator: { ...integrator, bps: 10 } }],
+    ['a compact leg on a venue the check does not know', clmm, (m) => compact(m, 0b101, 1, [40]), /a venue this check does not know \(40\)/],
+    ['a compact form with a raised input', clmm, (m) => { compact(m, 0b101, 1, [4]); le(router(m), 2, BigInt(clmm.quote.srcAmountIn) + 1n, 8) }, /an input of \d+, not the quote's/],
+    ['a compact form with a floor under the minimum', clmm, (m) => { compact(m, 0b101, 1, [4]); le(router(m), 10, BigInt(clmm.quote.minAmountOut) - 1n, 8) }, /a floor of \d+, under/],
+    ['a compact form with an integrator fee not asked for', clmm, (m) => compact(m, 0b1101, 1, [20, 0, 4]), /an integrator fee of 20 bps you did not ask for/],
   ]
   for (const [name, f, change, reason, extra, asked] of cases) {
     const m = open(f)
@@ -79,29 +128,46 @@ test('a tampered swap is refused before signing, each change for its own reason'
     const why = swapRefusals(close(m), check(f, extra, asked))
     assert.ok(why.some((w) => reason.test(w)), `${name}: ${JSON.stringify(why)}`)
   }
+  // A priority fee at your cap passes; honest compact legs pass (a Whirlpool leg and venue 38 carry one byte more).
+  assert.deepEqual(swapRefusals(clmm.transaction, check(clmm, { maxPriorityLamports: fee })), [])
+  for (const [legs, bytes] of [[1, [4]], [2, [9, 3]], [2, [10, 1, 24]], [1, [38, 2]]] as Array<[number, number[]]>) {
+    const m = open(clmm)
+    compact(m, 0b101, legs, bytes)
+    assert.deepEqual(swapRefusals(close(m), check(clmm)), [], `compact ${bytes}`)
+  }
   const m = open(meteora)
   assert.deepEqual(swapRefusals(close(m, [0]), check(meteora)), ['bytes past the end of the message'])
   assert.deepEqual(swapRefusals(Buffer.from([0x81, ...Buffer.from(meteora.transaction, 'base64').subarray(65)]).toString('base64'), check(meteora)), ['a version 1 transaction: this check reads version 0 (quote without txVersion 1)'])
   assert.deepEqual(swapRefusals(meteora.transaction.slice(0, 100), check(meteora)), ['a transaction that does not decode'])
+  assert.deepEqual(swapRefusals('not base64!', check(meteora)), ['a transaction that does not decode'])
 })
 
 test('the balance check: your output rises by the minimum and nothing else of yours falls, in one simulation', async (t) => {
   const tb = (accountIndex: number, mint: string, owner: string, amount: bigint | string) => ({ accountIndex, mint, owner, uiTokenAmount: { amount: String(amount), decimals: 6, uiAmount: null, uiAmountString: '' } })
-  const sim = (lamports: [number, number], pre: unknown[], post: unknown[], err: unknown = null) => rpcOk({ context: { slot: 1 }, value: { err, logs: [], preBalances: [lamports[0], 0], postBalances: [lamports[1], 0], preTokenBalances: pre, postTokenBalances: post } })
-  const OTHER = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', SOL0 = 1_000_000_000
-  // pancake is SOL in, USDC out: the swap creates the wallet's USDC account (no balance before) and pays its rent.
-  const g = pancake, USDC = g.quote.outputMint, input = Number(g.quote.srcAmountIn), spent = SOL0 - input - 15_000 - 2_039_280
+  // Lamports per account before and after (account 0 is the wallet), the network fee, and the token balances.
+  const sim = (pre: number[], post: number[], tokensBefore: unknown[], tokensAfter: unknown[], err: unknown = null, fee: number | null = 15_000) =>
+    rpcOk({ context: { slot: 1 }, value: { err, logs: [], fee, preBalances: pre, postBalances: post, preTokenBalances: tokensBefore, postTokenBalances: tokensAfter } })
+  const OTHER = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', SOL0 = 1_000_000_000, RENT = 2_039_280
+  // pancake is SOL in, USDC out: the swap opens the wallet's USDC account (account 2, no balance before) and pays its rent.
+  const g = pancake, USDC = g.quote.outputMint, input = Number(g.quote.srcAmountIn), min = BigInt(g.quote.minAmountOut)
+  const paid = [SOL0 - input - 15_000 - RENT, 0, RENT]
   // clmm is USDC in, SOL out: the router closes its temporary account to the wallet, so the output shows in lamports.
-  const h = clmm, hIn = BigInt(h.quote.srcAmountIn), hOut = Number(h.quote.minAmountOut)
+  const h = clmm, hIn = BigInt(h.quote.srcAmountIn), hOut = Number(h.quote.minAmountOut), hUsdc = h.quote.inputMint
+  const spentUsdc = [tb(1, hUsdc, h.user, hIn)], noUsdc = [tb(1, hUsdc, h.user, 0n)]
   const cases: Array<[string, Fixture, ReturnType<typeof rpcOk>, RegExp | null]> = [
-    ['an honest token output', g, sim([SOL0, spent], [], [tb(2, USDC, g.user, g.quote.minAmountOut)]), null],
-    ['the output paid to another wallet', g, sim([SOL0, spent], [], [tb(2, USDC, ATTACKER, g.quote.minAmountOut)]), new RegExp(`your ${USDC} rises by 0, under`)],
-    ['more SOL spent than the input', g, sim([SOL0, SOL0 - 3 * input], [], [tb(2, USDC, g.user, g.quote.minAmountOut)]), /your SOL changes by -\d+ lamports, under/],
-    ['another token of yours drained', g, sim([SOL0, spent], [tb(3, OTHER, g.user, 5n)], [tb(2, USDC, g.user, g.quote.minAmountOut), tb(3, OTHER, g.user, 0n)]), new RegExp(`your ${OTHER} falls by 5`)],
-    ['an honest SOL output', h, sim([SOL0, SOL0 + hOut - 15_000], [tb(1, h.quote.inputMint, h.user, hIn)], [tb(1, h.quote.inputMint, h.user, 0n)]), null],
-    ['more of a token input spent', h, sim([SOL0, SOL0 + hOut], [tb(1, h.quote.inputMint, h.user, hIn * 3n)], [tb(1, h.quote.inputMint, h.user, 0n)]), new RegExp(`your ${h.quote.inputMint} falls by ${hIn * 3n}, more than ${hIn}`)],
-    ['a swap that fails', g, sim([1, 1], [], [], { InstructionError: [3, { Custom: 6004 }] }), /the swap fails in simulation/],
+    ['an honest token output', g, sim([SOL0, 0, 0], paid, [], [tb(2, USDC, g.user, min)]), null],
+    ['the output paid to another wallet', g, sim([SOL0, 0, 0], paid, [], [tb(2, USDC, ATTACKER, min)]), new RegExp(`your ${USDC} rises by 0, under ${min}`)],
+    ['half the output paid to another wallet', g, sim([SOL0, 0, 0], paid, [], [tb(2, USDC, g.user, min / 2n), tb(3, USDC, ATTACKER, min - min / 2n)]), new RegExp(`your ${USDC} rises by ${min / 2n}, under ${min}`)],
+    ['the output one under the minimum', g, sim([SOL0, 0, 0], paid, [], [tb(2, USDC, g.user, min - 1n)]), new RegExp(`your ${USDC} rises by ${min - 1n}, under ${min}`)],
+    ['more SOL spent than the input', g, sim([SOL0, 0, 0], [SOL0 - 3 * input - 15_000 - RENT, 0, RENT], [], [tb(2, USDC, g.user, min)]), /your SOL changes by -\d+ lamports, under/],
+    ['another token of yours drained', g, sim([SOL0, 0, 0], paid, [tb(3, OTHER, g.user, 5n)], [tb(2, USDC, g.user, min), tb(3, OTHER, g.user, 0n)]), new RegExp(`your ${OTHER} falls by 5`)],
+    ['an honest SOL output', h, sim([SOL0, 0], [SOL0 + hOut - 15_000, 0], spentUsdc, noUsdc), null],
+    ['the SOL output paid to another wallet', h, sim([SOL0, 0], [SOL0 - 15_000, 0], spentUsdc, noUsdc), new RegExp(`your SOL changes by 0 lamports, under ${hOut}`)],
+    ['a SOL output one under the minimum', h, sim([SOL0, 0], [SOL0 + hOut - 1 - 15_000, 0], spentUsdc, noUsdc), new RegExp(`your SOL changes by ${hOut - 1} lamports, under ${hOut}`)],
+    ['more of a token input spent', h, sim([SOL0, 0], [SOL0 + hOut - 15_000, 0], [tb(1, hUsdc, h.user, hIn * 3n)], noUsdc), new RegExp(`your ${hUsdc} falls by ${hIn * 3n}, more than ${hIn}`)],
+    ['a swap that fails', g, sim([1], [1], [], [], { InstructionError: [3, { Custom: 6004 }] }), /the swap fails in simulation/],
     ['an RPC with no balances', g, rpcOk({ context: { slot: 1 }, value: { err: null, logs: [] } }), /a simulation with no balances/],
+    ['an RPC with no fee', g, sim([SOL0, 0, 0], paid, [], [tb(2, USDC, g.user, min)], null, null), /a simulation with no balances/],
   ]
   for (const [name, f, reply, reason] of cases) {
     const s = new PlantedServer([reply])
@@ -109,8 +175,14 @@ test('the balance check: your output rises by the minimum and nothing else of yo
     const why = await swapBalanceRefusals(createCarbium({ endpoint: await s.start(), retry: false }).rpc, f.transaction, check(f))
     if (reason) assert.ok(why.some((w) => reason.test(w)), `${name}: ${JSON.stringify(why)}`)
     else assert.deepEqual(why, [], name)
+    assert.equal(s.seen.length, 1, `${name}: one simulation`)
     const sent = JSON.parse(s.seen[0]!.body) as { method: string; params: [string, Record<string, unknown>] }
     assert.equal(sent.method, 'simulateTransaction')
     assert.deepEqual(sent.params, [f.transaction, { encoding: 'base64', sigVerify: false, replaceRecentBlockhash: true, commitment: 'confirmed' }])
   }
+  // Another fee payer is refused from the bytes, before any simulation.
+  const s = new PlantedServer([sim([SOL0, 0, 0], paid, [], [tb(2, USDC, g.user, min)])])
+  t.after(() => s.stop())
+  assert.deepEqual(await swapBalanceRefusals(createCarbium({ endpoint: await s.start(), retry: false }).rpc, g.transaction, check(g, { user: ATTACKER })), ['another signer or fee payer'])
+  assert.equal(s.seen.length, 0)
 })

@@ -96,7 +96,8 @@ Check the transaction before your wallet signs it. A tampered answer can carry a
 wallet, a raised input, a lowered floor, a route leg that spends more than its share, or an output paid to someone else.
 `swapRefusals` reads the bytes; `swapBalanceRefusals` simulates the swap on an RPC you trust (not the one that built it)
 and checks your own balances, which catches an output paid to an account that is not yours. Sign only when both return
-no reason. Add `integrator: { account, bps }` when you asked the quote for a fee; a `txVersion: 1` build is refused.
+no reason. Add `integrator: { account, bps }` when you asked the quote for a fee (its bps is checked, not the account the
+fee is paid into); a `txVersion: 1` build is refused.
 
 ```ts
 import { createCarbium, swapBalanceRefusals, swapRefusals } from '@carbium/sdk'
