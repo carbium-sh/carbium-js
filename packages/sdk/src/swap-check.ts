@@ -15,11 +15,19 @@ export interface SwapCheck {
   quote: Pick<Quote, 'srcAmountIn' | 'minAmountOut' | 'inputMint' | 'outputMint'>
   /** The least output you accept, in the output token's base units. Default: the quote's minAmountOut. */
   minAmountOut?: string | bigint
-  /** Only when you asked the quote for an integrator fee: the wallet you named and the bps you asked. */
+  /**
+   * Only when you asked the quote for an integrator fee: the wallet you named and the bps you asked. Any other bps, or a fee
+   * you did not ask for, is refused, and one create of that wallet's token account is allowed. Which account the router pays
+   * the fee into is not checked (the router does not check it either): a tampered answer could pay your fee to someone else,
+   * at no cost to the trader.
+   */
   integrator?: { account: string; bps: number }
   /** The most priority fee to pay, in lamports. Default 420,000: the service's highest price at the most compute. */
   maxPriorityLamports?: number | bigint
-  /** The most lamports the wallet may spend beyond a SOL input, on fees and new token accounts. Default 10,000,000 (0.01 SOL). */
+  /**
+   * The most lamports the wallet may spend beyond a SOL input, the network fee and the rent of the accounts the swap opens
+   * (a venue's own charges). Default 10,000,000 (0.01 SOL). A SOL output gets no allowance: it must reach your minimum.
+   */
   maxLamportsSpent?: number | bigint
 }
 
@@ -216,24 +224,39 @@ export function swapRefusals(transaction: string, check: SwapCheck): string[] {
 }
 
 /**
- * The reasons not to sign, from one simulation of the transaction on an RPC you trust: it fails, your output token rises by
- * less than your minimum, your input token falls by more than the quote's input, another token of yours falls, or your SOL
- * falls by more than a SOL input plus maxLamportsSpent. It catches an output paid to an account that is not yours, which the
- * bytes cannot show. Simulate on an RPC other than the one that built the swap: the same party could lie in both.
+ * The reasons not to sign, from one simulation of the transaction on an RPC you trust: it fails, its fee payer is not you,
+ * your output rises by less than your minimum, your input token falls by more than the quote's input, another token of yours
+ * falls, or your SOL (the network fee and the rent of the accounts the swap opens set aside) falls by more than a SOL input
+ * plus maxLamportsSpent. It catches an output paid to an account that is not yours, which the bytes cannot show. Simulate on
+ * an RPC other than the one that built the swap: the same party could lie in both.
  */
 export async function swapBalanceRefusals(rpc: Pick<RpcApi, 'simulateTransaction'>, transaction: string, check: SwapCheck): Promise<string[]> {
+  let payer: Uint8Array | undefined
+  try {
+    payer = message(transaction).keys[0]
+  } catch (e) {
+    if (!(e instanceof Stop)) throw e
+    return [e.message]
+  }
+  if (!same(payer, fromBase58(check.user))) return ['another signer or fee payer']
   const { value: v } = await rpc.simulateTransaction(transaction, { encoding: 'base64', sigVerify: false, replaceRecentBlockhash: true, commitment: 'confirmed' })
   if (v.err) return [`the swap fails in simulation: ${JSON.stringify(v.err)}`]
-  if (!v.preBalances || !v.postBalances || !v.preTokenBalances || !v.postTokenBalances) return ['a simulation with no balances: simulate on an RPC that returns them']
-  // Your net change per mint; native SOL and wrapped SOL together under SOL's mint. Account 0 is the fee payer, you.
-  const change = new Map<string, bigint>([[SOL, BigInt(v.postBalances[0]!) - BigInt(v.preBalances[0]!)]])
+  const pre = v.preBalances, post = v.postBalances
+  if (!pre || !post || !v.preTokenBalances || !v.postTokenBalances || v.fee == null) return ['a simulation with no balances: simulate on an RPC that returns them']
+  // Your net change per mint; native SOL and wrapped SOL together under SOL's mint. Account 0 is the fee payer, you; your SOL
+  // gets back the network fee and the rent of each account the swap opens, so what is left is what the swap itself moved.
+  let sol = BigInt(post[0]!) - BigInt(pre[0]!) + BigInt(v.fee)
+  post.forEach((lamports, i) => {
+    if (i > 0 && pre[i] === 0 && lamports > 0) sol += BigInt(lamports)
+  })
+  const change = new Map<string, bigint>([[SOL, sol]])
   for (const [sign, list] of [[-1n, v.preTokenBalances], [1n, v.postTokenBalances]] as const) {
     for (const b of list) if (b.owner === check.user) change.set(b.mint, (change.get(b.mint) ?? 0n) + sign * BigInt(b.uiTokenAmount.amount))
   }
   const { inputMint, outputMint } = check.quote, input = BigInt(check.quote.srcAmountIn), floor = BigInt(check.minAmountOut ?? check.quote.minAmountOut)
   const got = (mint: string): bigint => change.get(mint) ?? 0n
   const why: string[] = []
-  const solLeast = -BigInt(check.maxLamportsSpent ?? 10_000_000) - (inputMint === SOL ? input : 0n) + (outputMint === SOL ? floor : 0n)
+  const solLeast = outputMint === SOL ? floor : -BigInt(check.maxLamportsSpent ?? 10_000_000) - (inputMint === SOL ? input : 0n)
   if (got(SOL) < solLeast) why.push(`your SOL changes by ${got(SOL)} lamports, under ${solLeast}`)
   if (outputMint !== SOL && got(outputMint) < floor) why.push(`your ${outputMint} rises by ${got(outputMint)}, under ${floor}`)
   if (inputMint !== SOL && got(inputMint) < -input) why.push(`your ${inputMint} falls by ${-got(inputMint)}, more than ${input}`)
