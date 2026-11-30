@@ -91,9 +91,13 @@ class Reader {
   }
 }
 
-interface Message { signatures: number; header: number[]; keys: Uint8Array[]; ixs: Array<{ p: number; a: number[]; d: Uint8Array }> }
+/** A transaction's signers, keys and instructions; fee is the priority fee a version 1 transaction sets in its config. */
+interface Message { signatures: number; header: number[]; keys: Uint8Array[]; ixs: Array<{ p: number; a: number[]; d: Uint8Array }>; fee?: bigint }
 
-/** One signature slot, then a v0 message read to its last byte. */
+/**
+ * A version 0 transaction (its signatures, then the message) or a version 1 one (the message, then its signatures), read to
+ * its last byte.
+ */
 function message(transaction: string): Message {
   let bytes: Uint8Array
   try {
@@ -101,8 +105,8 @@ function message(transaction: string): Message {
   } catch {
     throw new Stop('a transaction that does not decode')
   }
-  if (bytes[0] === 0x81) throw new Stop('a version 1 transaction: this check reads version 0 (quote without txVersion 1)')
   const r = new Reader(bytes)
+  if (bytes[0] === 0x81) return messageV1(r)
   const signatures = r.shortvec()
   r.take(64 * signatures)
   const prefix = r.u8()
@@ -118,6 +122,29 @@ function message(transaction: string): Message {
   }
   if (r.pos !== bytes.length) throw new Stop('bytes past the end of the message')
   return { signatures, header, keys, ixs }
+}
+
+/**
+ * Version 1: the version byte, header, config mask, blockhash, instruction and key counts, keys, the config values the mask
+ * names, each instruction's program, account count and data length, then their accounts and data, then a signature per
+ * signer. It has no lookup tables, and the runtime ignores compute budget instructions in it.
+ */
+function messageV1(r: Reader): Message {
+  r.u8()
+  const header = [r.u8(), r.u8(), r.u8()]
+  const mask = Number(r.le(4))
+  // Bits 0 and 1 together: the priority fee in lamports (u64). Bits 2, 3 and 4: the compute, loaded-data and heap limits (u32).
+  if (mask > 31 || (mask & 3) === 1 || (mask & 3) === 2) throw new Stop('a transaction config this check does not know')
+  r.take(32) // the blockhash
+  const count = r.u8()
+  const keys = Array.from({ length: r.u8() }, () => r.take(32))
+  const fee = mask & 3 ? r.le(8) : 0n
+  for (const bit of [4, 8, 16]) if (mask & bit) r.take(4)
+  const heads = Array.from({ length: count }, () => ({ p: r.u8(), n: r.u8(), len: Number(r.le(2)) }))
+  const ixs = heads.map(({ p, n, len }) => ({ p, a: Array.from(r.take(n)), d: r.take(len) }))
+  r.take(64 * header[0]!)
+  if (r.pos !== r.b.length) throw new Stop('bytes past the end of the transaction')
+  return { signatures: header[0]!, header, keys, ixs, fee }
 }
 
 // The router's venues (cqxp-pid route.rs) by the bytes of their leg fields. Venues 3, 4, 24 and 25 (concentrated liquidity)
@@ -182,10 +209,11 @@ function route(d: Uint8Array, check: SwapCheck, why: string[]): void {
 }
 
 /**
- * The reasons not to sign, from the transaction's bytes alone: a version 0 transaction your wallet alone signs and pays for,
- * holding only a compute-unit limit and price under the cap, idempotent creates of your own token accounts (and one of the
- * integrator's when you asked a fee), and one Carbium Router instruction, last, with the quote's input, a floor at least
- * your minimum, legs that spend exactly their share, and no fee you did not ask for. Empty means none.
+ * The reasons not to sign, from the transaction's bytes alone: a version 0 or 1 transaction your wallet alone signs and pays
+ * for, a priority fee of at most the cap (set by one compute-unit limit and one price in version 0, by the config in
+ * version 1), idempotent creates of your own token accounts (and one of the integrator's when you asked a fee), and one
+ * Carbium Router instruction, last, with the quote's input, a floor at least your minimum, legs that spend exactly their
+ * share, and no fee you did not ask for. Empty means none.
  */
 export function swapRefusals(transaction: string, check: SwapCheck): string[] {
   const why: string[] = []
@@ -198,10 +226,11 @@ export function swapRefusals(transaction: string, check: SwapCheck): string[] {
       const program = key(ix.p), d = ix.d
       // An idempotent token account create that you pay for: yours, or (once, when you asked a fee) the integrator's.
       const create = same(program, ATA) && d.length === 1 && d[0] === 1 && ix.a.length === 6 && ix.a[0] === 0
-      if (same(program, BUDGET) && !ix.a.length && d.length === 5 && d[0] === 2) {
+      const budget = m.fee === undefined && same(program, BUDGET) && !ix.a.length
+      if (budget && d.length === 5 && d[0] === 2) {
         limit = new Reader(d.subarray(1)).le(4)
         limits++
-      } else if (same(program, BUDGET) && !ix.a.length && d.length === 9 && d[0] === 3) {
+      } else if (budget && d.length === 9 && d[0] === 3) {
         price = new Reader(d.subarray(1)).le(8)
         prices++
       } else if (create && ix.a[2] === 0) {
@@ -215,7 +244,7 @@ export function swapRefusals(transaction: string, check: SwapCheck): string[] {
     })
     if (routers !== 1) why.push('no Carbium Router instruction last')
     if (limits > 1 || prices > 1) why.push('a compute budget set twice')
-    if ((limit * price + 999_999n) / 1_000_000n > BigInt(check.maxPriorityLamports ?? 420_000)) why.push('a priority fee over the cap')
+    if ((m.fee ?? (limit * price + 999_999n) / 1_000_000n) > BigInt(check.maxPriorityLamports ?? 420_000)) why.push('a priority fee over the cap')
   } catch (e) {
     if (!(e instanceof Stop)) throw e
     why.push(e.message)
