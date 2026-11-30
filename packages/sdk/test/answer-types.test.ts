@@ -2,7 +2,7 @@
 // test typecheck (tsc -p test/tsconfig.json): an answer the service really sends must be assignable to its type.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { AccountDataEncoding, AccountKeySource, AddressHistoryDetails, BlockEncoding, BlockFilter, BlockSubscribeDetails, DasTokenType, LogsFilter, SettledCommitment, BinaryEncoding, DasSort, EncodedData, EncodedTransaction, HistoryStatusFilter, HistoryTokenAccounts, InflationReward, MemcmpEncoding, PriorityLevel, Prices, ProgramAccountsFilter, QuoteHealth, SortOrder, Swap, TransactionDetails, TransferDirection, DcaClosedRecord, DcaHistory, DcaOpenBuild, DcaPositionDetail, DcaPositions, DcaQuote, DcaUpdateRequest, DcaWithdrawRequest, Token, TokenBatch, TokenSearch } from '../dist/index.mjs'
+import type { SimulateTransactionResult, AccountDataEncoding, AccountKeySource, AddressHistoryDetails, BlockEncoding, BlockFilter, BlockSubscribeDetails, DasTokenType, LogsFilter, SettledCommitment, BinaryEncoding, DasSort, EncodedData, EncodedTransaction, HistoryStatusFilter, HistoryTokenAccounts, InflationReward, MemcmpEncoding, PriorityLevel, Prices, ProgramAccountsFilter, QuoteHealth, SortOrder, Swap, TransactionDetails, TransferDirection, DcaClosedRecord, DcaHistory, DcaOpenBuild, DcaPositionDetail, DcaPositions, DcaQuote, DcaUpdateRequest, DcaWithdrawRequest, Token, TokenBatch, TokenSearch } from '../dist/index.mjs'
 
 test('prices and quote health count their stale rows; an inflation reward may carry commission null', () => {
   const prices: Prices = { solUsd: 69.7, builtUnix: 1795315000, priced: 4418, stale: 0, noroute: 0, total: 4418, rows: [] }
@@ -62,4 +62,16 @@ test('token answers: symbol and name are strings, token_standard is a number, ta
   assert.ok(search.items.some((t) => typeof t.token_standard === 'number'))
   assert.ok(search.items.some((t) => Array.isArray(t.tags) && t.tags.some((x) => typeof x === 'object')))
   assert.ok(batch.items.length === 3 && symbol.length > 0 && name.length > 0 && seen > 0 && states.length === 2)
+})
+
+test('a simulation answer carries the balances before and after, token balances included (services.carbium.sh, 30 Nov)', () => {
+  // The fields swapBalanceRefusals reads, as the door answered a swap simulated with sigVerify false (account 0 is the fee payer).
+  const sim: SimulateTransactionResult = {
+    err: { InstructionError: [2, { Custom: 6004 }] }, logs: [], accounts: null, unitsConsumed: 41162, returnData: null, innerInstructions: null,
+    replacementBlockhash: { blockhash: 'D26aHe1q', lastValidBlockHeight: 433003717 }, fee: 8238, preBalances: [28245812, 0], postBalances: [28237074, 0],
+    preTokenBalances: [{ accountIndex: 7, mint: 'So11111111111111111111111111111111111111112', owner: 'HLnpSz', programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', uiTokenAmount: { amount: '12282211956', decimals: 9, uiAmount: 12.282211956, uiAmountString: '12.282211956' } }],
+    postTokenBalances: [], loadedAddresses: { writable: ['a'], readonly: ['b'] }, loadedAccountsDataSize: 1104952,
+  }
+  assert.equal(sim.preBalances?.[0], 28245812)
+  assert.equal(sim.preTokenBalances?.[0]?.uiTokenAmount.amount, '12282211956')
 })
