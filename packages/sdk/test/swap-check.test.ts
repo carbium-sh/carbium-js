@@ -1,7 +1,8 @@
-// The checks before signing a swap. swapRefusals against seven real unsigned swap answers (test/swaps.json: four version 0
-// with router forms 1, 2 and 4, concentrated-liquidity and Whirlpool legs and an integrator fee, and three version 1), the
-// compact form 3 laid out as cqxp-pid compact.rs reads it (the service has not served one), and copies with one thing
-// changed, each refused for its own reason; swapBalanceRefusals through a client against scripted simulation answers.
+// The checks before signing a swap. swapRefusals against nine real unsigned swap answers (test/swaps.json: four version 0
+// with router forms 1, 2 and 4, concentrated-liquidity and Whirlpool legs and an integrator fee, three version 1, and two
+// gasless builds behind a fee payer), the compact form 3 laid out as cqxp-pid compact.rs reads it (the service has not served
+// one), and copies with one thing changed, each refused for its own reason; swapBalanceRefusals through a client against
+// scripted simulation answers.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -9,13 +10,15 @@ import { getAddressDecoder, getBase64Encoder, getCompiledTransactionMessageDecod
 import { createCarbium, swapBalanceRefusals, swapRefusals, type Quote, type SwapCheck } from '../dist/index.mjs'
 import { PlantedServer, rpcOk } from './helpers/planted.ts'
 
-interface Fixture { name: string; user: string; quote: Quote; transaction: string }
+interface Fixture { name: string; user: string; feePayer?: string; quote: Quote; transaction: string }
 const { swaps } = JSON.parse(readFileSync(new URL('swaps.json', import.meta.url), 'utf8')) as { swaps: Fixture[] }
-const [meteora, clmm, pancake, integrated, v1sol, v1usdc] = swaps as [Fixture, Fixture, Fixture, Fixture, Fixture, Fixture]
+const [meteora, clmm, pancake, integrated, v1sol, v1usdc, , gasless] = swaps as [Fixture, Fixture, Fixture, Fixture, Fixture, Fixture, Fixture, Fixture]
 const SYSTEM = '11111111111111111111111111111111', TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', BUDGET = 'ComputeBudget111111111111111111111111111111'
-const ATTACKER = getAddressDecoder().decode(new Uint8Array(32).fill(9))
+const ATTACKER = getAddressDecoder().decode(new Uint8Array(32).fill(9)), FEE_PAYER = getAddressDecoder().decode(new Uint8Array(32).fill(7))
+const ROUTER = 'cqXpiki8fwAWY72xtzqPLmstzf3MZ4kjJBhRatZrWMs'
 const integrator = { account: integrated.quote.integratorFee!.account, bps: integrated.quote.integratorFee!.feeBps }
-const check = (f: Fixture, extra: Partial<SwapCheck> = {}, asked = f === integrated): SwapCheck => ({ user: f.user, quote: f.quote, ...(asked ? { integrator } : {}), ...extra })
+const check = (f: Fixture, extra: Partial<SwapCheck> = {}, asked = f === integrated): SwapCheck =>
+  ({ user: f.user, quote: f.quote, ...(f.feePayer ? { feePayer: f.feePayer } : {}), ...(asked ? { integrator } : {}), ...extra })
 
 // A compiled message as kit reads it, to change one thing and write it back. A version 1 message keeps its instructions as
 // headers and payloads; open joins them into one list as version 0 has it, and close splits them again.
@@ -52,12 +55,29 @@ function addKey(m: Msg, key: string): number {
   }
   return at
 }
-const router = (m: Msg): Uint8Array => m.instructions.at(-1)!.data!
+const routerIx = (m: Msg): Ix => m.instructions.find((ix) => m.staticAccounts[ix.programAddressIndex] === ROUTER)!
+const router = (m: Msg): Uint8Array => routerIx(m).data!
 const le = (d: Uint8Array, at: number, v: bigint, bytes: number): void => {
   for (let i = 0; i < bytes; i++) d[at + i] = Number((v >> BigInt(8 * i)) & 255n)
 }
 const read = (d: Uint8Array, at: number, bytes: number): bigint => [...d.subarray(at, at + bytes)].reduceRight((v, b) => (v << 8n) | BigInt(b), 0n)
 const creates = (m: Msg): Ix[] => m.instructions.filter((i) => i.data?.length === 1)
+/** A System transfer, as a gasless build lays its advance (fee payer to wallet) and its repayment (wallet to fee payer). */
+function transfer(m: Msg, from: number, to: number, lamports: bigint): Ix {
+  const data = Uint8Array.from([2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+  le(data, 4, lamports, 8)
+  return { programAddressIndex: m.staticAccounts.includes(SYSTEM) ? m.staticAccounts.indexOf(SYSTEM) : addKey(m, SYSTEM), accountIndices: [from, to], data }
+}
+/** A writable signer in front of the others, key 0 (a gasless build's fee payer); every account index moves up one. */
+function addSigner(m: Msg, key: string): void {
+  m.staticAccounts.unshift(key)
+  m.header.numSignerAccounts++
+  for (const ix of m.instructions) {
+    ix.programAddressIndex++
+    ix.accountIndices = (ix.accountIndices ?? []).map((i) => i + 1)
+  }
+}
+const lamports = (ix: Ix): bigint => read(ix.data!, 4, 8)
 /** The router instruction rewritten in compact form 3: [3][flags][input][quoted out][slippage][legs], then the bytes given. */
 function compact(m: Msg, flags: number, legs: number, bytes: number[]): void {
   const d = router(m), c = new Uint8Array(21 + bytes.length)
@@ -65,7 +85,7 @@ function compact(m: Msg, flags: number, legs: number, bytes: number[]): void {
   c.set(d.subarray(1, 19), 2) // input, quoted out and slippage, verbatim
   c[20] = legs
   c.set(bytes, 21)
-  m.instructions.at(-1)!.data = c
+  routerIx(m).data = c
 }
 
 test('each real swap the service builds passes, version 0 and 1, its integrator fee included when asked', () => {
@@ -100,6 +120,7 @@ test('every venue that carries leg fields: an honest leg passes, an exact-output
 test('a tampered swap is refused before signing, each change for its own reason', () => {
   const m0 = open(clmm), limit = read(m0.instructions[0]!.data!, 1, 4), price = read(m0.instructions[1]!.data!, 1, 8)
   const fee = (limit * price + 999_999n) / 1_000_000n, v1fee = BigInt(open(v1sol).configValues![0]!.value)
+  const g0 = open(gasless), gfee = (read(g0.instructions[0]!.data!, 1, 4) * read(g0.instructions[1]!.data!, 1, 8) + 999_999n) / 1_000_000n
   const cases: Array<[string, Fixture, (m: Msg) => void, RegExp, Partial<SwapCheck>?, boolean?]> = [
     ['a raised input', clmm, (m) => le(router(m), 1, BigInt(clmm.quote.srcAmountIn) + 1n, 8), /an input of \d+, not the quote's/],
     ['a floor one under the minimum', clmm, (m) => le(router(m), 9, BigInt(clmm.quote.minAmountOut) - 1n, 8), /a floor of \d+, under/],
@@ -146,6 +167,40 @@ test('a tampered swap is refused before signing, each change for its own reason'
     ['version 1: another fee payer', v1sol, (m) => { m.staticAccounts[0] = ATTACKER }, /another signer or fee payer/],
     ['version 1: a token account created for another owner', v1usdc, (m) => { const at = addKey(m, ATTACKER); creates(m)[0]!.accountIndices![2] = at }, /an instruction a swap does not need/],
     ['version 1: the router not last', v1usdc, (m) => m.instructions.push(m.instructions.shift()!), /no Carbium Router instruction last/],
+    ['gasless: checked as if you paid', gasless, () => {}, /another signer or fee payer/, { feePayer: gasless.user }],
+    ['gasless: a fee payer you did not name', gasless, () => {}, /another signer or fee payer/, { feePayer: ATTACKER }],
+    ['gasless: another fee payer at key 0', gasless, (m) => { m.staticAccounts[0] = ATTACKER }, /another signer or fee payer/],
+    ['gasless: another wallet at key 1', gasless, (m) => { m.staticAccounts[1] = ATTACKER }, /another signer or fee payer/],
+    ['gasless: a third signer', gasless, (m) => { m.header.numSignerAccounts = 3 }, /another signer or fee payer/],
+    ['gasless: your wallet a read-only signer', gasless, (m) => { m.header.numReadonlySignerAccounts = 1 }, /another signer or fee payer/],
+    ['gasless: the repayment one lamport more', gasless, (m) => le(m.instructions.at(-1)!.data!, 4, lamports(m.instructions.at(-1)!) + 1n, 8), /a repayment of \d+ lamports beyond the advance, over the fees of \d+/],
+    ['gasless: the advance one lamport less', gasless, (m) => le(m.instructions[2]!.data!, 4, lamports(m.instructions[2]!) - 1n, 8), /a repayment of \d+ lamports beyond the advance/],
+    ['gasless: no advance', gasless, (m) => { m.instructions.splice(2, 1) }, /a repayment of \d+ lamports beyond the advance/],
+    ['gasless: no repayment', gasless, (m) => { m.instructions.pop() }, /no repayment of the fee payer last/],
+    ['gasless: the repayment to another wallet', gasless, (m) => { const at = addKey(m, ATTACKER); m.instructions.at(-1)!.accountIndices![1] = at }, /no repayment of the fee payer last/],
+    ['gasless: a second repayment', gasless, (m) => { m.instructions.splice(-1, 0, { ...m.instructions.at(-1)!, data: Uint8Array.from(m.instructions.at(-1)!.data!) }) }, /the fee payer in instruction 5/],
+    ['gasless: a second advance', gasless, (m) => { m.instructions.splice(2, 0, { ...m.instructions[2]!, data: Uint8Array.from(m.instructions[2]!.data!) }) }, /the fee payer in instruction 3/],
+    ['gasless: the advance taken from your wallet', gasless, (m) => { m.instructions[2]!.accountIndices = [1, 0] }, /the fee payer in instruction 2/],
+    ['gasless: a SOL transfer from your wallet', gasless, (m) => { m.instructions.splice(3, 0, transfer(m, 1, addKey(m, ATTACKER), 10n ** 9n)) }, /an instruction a swap does not need \(instruction 3\)/],
+    ['gasless: the router signed by the fee payer', gasless, (m) => { routerIx(m).accountIndices![0] = 0 }, /the fee payer in instruction 4/],
+    ['gasless: a token account create paid by the fee payer', gasless, (m) => { creates(m)[0]!.accountIndices![0] = 0 }, /the fee payer in instruction 3/],
+    ['gasless: a token account create for the fee payer', gasless, (m) => { creates(m)[0]!.accountIndices![2] = 0 }, /the fee payer in instruction 3/],
+    ['gasless: the router last', gasless, (m) => m.instructions.push(m.instructions.splice(4, 1)[0]!), /no Carbium Router instruction before the repayment/],
+    ['gasless: a raised input', gasless, (m) => le(router(m), 1, BigInt(gasless.quote.srcAmountIn) + 1n, 8), /an input of \d+, not the quote's/],
+    ['gasless: a priority fee one lamport over your cap', gasless, () => {}, /a priority fee over the cap/, { maxPriorityLamports: gfee - 1n }],
+    // The runtime holds the limit to 1,400,000: a repayment priced on a larger one is a fee the fee payer never pays.
+    ['gasless: a limit over 1,400,000 and the repayment priced on it', gasless, (m) => {
+      le(m.instructions[0]!.data!, 1, 0xffffffffn, 4)
+      le(m.instructions[1]!.data!, 1, 97n, 8)
+      le(m.instructions.at(-1)!.data!, 4, lamports(m.instructions[2]!) + 10_000n + (0xffffffffn * 97n + 999_999n) / 1_000_000n, 8)
+    }, /a repayment of \d+ lamports beyond the advance, over the fees of 10136/],
+    ['gasless: no compute-unit limit', gasless, (m) => { m.instructions.splice(0, 1) }, /a gasless swap with no compute-unit limit/],
+    ['a System transfer in a build with no fee payer', clmm, (m) => { m.instructions.unshift(transfer(m, 0, 1, 10n ** 9n)) }, /an instruction a swap does not need \(instruction 0\)/],
+    ['gasless: the advance through another program', gasless, (m) => { const at = addKey(m, ATTACKER); m.instructions[2]!.programAddressIndex = at }, /the fee payer in instruction 2/],
+    ['gasless: the repayment through another program', gasless, (m) => { const at = addKey(m, ATTACKER); m.instructions.at(-1)!.programAddressIndex = at }, /no repayment of the fee payer last/],
+    ['gasless: a repayment of another System kind', gasless, (m) => { m.instructions.at(-1)!.data![0] = 8 }, /no repayment of the fee payer last/],
+    ['gasless: a repayment a byte longer', gasless, (m) => { const ix = m.instructions.at(-1)!; ix.data = Uint8Array.from([...ix.data!, 0]) }, /no repayment of the fee payer last/],
+    ['gasless: a repayment naming a third account', gasless, (m) => { m.instructions.at(-1)!.accountIndices!.push(2) }, /no repayment of the fee payer last/],
   ]
   for (const [name, f, change, reason, extra, asked] of cases) {
     const m = open(f)
@@ -162,6 +217,22 @@ test('a tampered swap is refused before signing, each change for its own reason'
   }
   const m = open(meteora)
   assert.deepEqual(swapRefusals(close(m, [0]), check(meteora)), ['bytes past the end of the message'])
+  // Naming your own wallet as the fee payer is a build you pay for, checked as one.
+  assert.deepEqual(swapRefusals(clmm.transaction, check(clmm, { feePayer: clmm.user })), [])
+  // Gasless: a fee at your cap passes, and so does a build with no advance whose repayment is the fees alone.
+  assert.deepEqual(swapRefusals(gasless.transaction, check(gasless, { maxPriorityLamports: gfee })), [])
+  const free = open(gasless)
+  le(free.instructions.at(-1)!.data!, 4, 10_000n + gfee, 8)
+  free.instructions.splice(2, 1)
+  assert.deepEqual(swapRefusals(close(free), check(gasless)), [])
+  // A version 1 build behind a fee payer reads the same, its priority fee from the config: v1usdc with a fee payer in front.
+  const v1g = open(v1usdc), cfg = BigInt(v1g.configValues![0]!.value)
+  addSigner(v1g, FEE_PAYER)
+  v1g.instructions.unshift(transfer(v1g, 0, 1, 2_000_000n))
+  v1g.instructions.push(transfer(v1g, 1, 0, 2_010_000n + cfg))
+  assert.deepEqual(swapRefusals(close(v1g), check(v1usdc, { feePayer: FEE_PAYER })), [])
+  le(v1g.instructions.at(-1)!.data!, 4, 2_010_001n + cfg, 8)
+  assert.deepEqual(swapRefusals(close(v1g), check(v1usdc, { feePayer: FEE_PAYER })), [`a repayment of ${10_001n + cfg} lamports beyond the advance, over the fees of ${10_000n + cfg}`])
   // Version 1: a fee at your cap passes; a byte after its signatures, or a signature cut short, is refused.
   assert.deepEqual(swapRefusals(v1sol.transaction, check(v1sol, { maxPriorityLamports: v1fee })), [])
   // Each config value is there only when its mask bit is set (fee, compute limit, loaded-data limit, heap): any subset reads.
@@ -179,7 +250,8 @@ test('a tampered swap is refused before signing, each change for its own reason'
 
 test('the balance check: your output rises by the minimum and nothing else of yours falls, in one simulation', async (t) => {
   const tb = (accountIndex: number, mint: string, owner: string, amount: bigint | string) => ({ accountIndex, mint, owner, uiTokenAmount: { amount: String(amount), decimals: 6, uiAmount: null, uiAmountString: '' } })
-  // Lamports per account before and after (account 0 is the wallet), the network fee, and the token balances.
+  // Lamports per account before and after (account 0 is the wallet, or behind a fee payer the fee payer, with the wallet at 1),
+  // the network fee, and the token balances.
   const sim = (pre: number[], post: number[], tokensBefore: unknown[], tokensAfter: unknown[], err: unknown = null, fee: number | null = 15_000) =>
     rpcOk({ context: { slot: 1 }, value: { err, logs: [], fee, preBalances: pre, postBalances: post, preTokenBalances: tokensBefore, postTokenBalances: tokensAfter } })
   const OTHER = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', SOL0 = 1_000_000_000, RENT = 2_039_280
@@ -191,6 +263,10 @@ test('the balance check: your output rises by the minimum and nothing else of yo
   const spentUsdc = [tb(1, hUsdc, h.user, hIn)], noUsdc = [tb(1, hUsdc, h.user, 0n)]
   // v1sol is SOL in, USDC out in a version 1 transaction, read the same way.
   const v = v1sol, vMin = BigInt(v.quote.minAmountOut), vPaid = [SOL0 - Number(v.quote.srcAmountIn) - 15_000 - RENT, 0, RENT]
+  // gasless is USDC in, SOL out behind a fee payer (account 0, its lamports unchanged): your wallet is account 1, with no SOL
+  // before. The check reads token balances by owner and mint, so the scripted ones need not sit at the build's own index.
+  const gl = gasless, glIn = BigInt(gl.quote.srcAmountIn), glOut = Number(gl.quote.minAmountOut), FP = 5 * SOL0, glHalf = Math.ceil((glOut + 15_000) / 2)
+  const glSpent = [tb(2, hUsdc, gl.user, glIn)], glNone = [tb(2, hUsdc, gl.user, 0n)]
   const cases: Array<[string, Fixture, ReturnType<typeof rpcOk>, RegExp | null]> = [
     ['an honest token output', g, sim([SOL0, 0, 0], paid, [], [tb(2, USDC, g.user, min)]), null],
     ['the output paid to another wallet', g, sim([SOL0, 0, 0], paid, [], [tb(2, USDC, ATTACKER, min)]), new RegExp(`your ${USDC} rises by 0, under ${min}`)],
@@ -207,6 +283,13 @@ test('the balance check: your output rises by the minimum and nothing else of yo
     ['an RPC with no fee', g, sim([SOL0, 0, 0], paid, [], [tb(2, USDC, g.user, min)], null, null), /a simulation with no balances/],
     ['an honest version 1 swap', v, sim([SOL0, 0, 0], vPaid, [], [tb(2, USDC, v.user, vMin)]), null],
     ['a version 1 output paid to another wallet', v, sim([SOL0, 0, 0], vPaid, [], [tb(2, USDC, ATTACKER, vMin)]), new RegExp(`your ${USDC} rises by 0, under ${vMin}`)],
+    // clmm's create, instruction 2, opens account 4: rent set aside for it must sit in a token account after the swap.
+    ['a create that opens no token account', h, sim([SOL0, 0, 0, 0, 0], [SOL0 + hOut - 15_000 - RENT, 0, 0, 0, RENT], spentUsdc, noUsdc), /a token account create that opens account 4, which is no token account/],
+    ['a create that opens your token account', h, sim([SOL0, 0, 0, 0, 0], [SOL0 + hOut - 15_000 - RENT, 0, 0, 0, RENT], spentUsdc, [...noUsdc, tb(4, OTHER, h.user, 0n)]), null],
+    ['an honest gasless swap', gl, sim([FP, 0, 0], [FP, glOut - 15_000, 0], glSpent, glNone), null],
+    // Just over half: counting your wallet's own new lamports a second time, as rent, would pass it.
+    ['a gasless swap that pays you just over half', gl, sim([FP, 0, 0], [FP, glHalf - 15_000, 0], glSpent, glNone), new RegExp(`your SOL changes by ${glHalf} lamports, under ${glOut}`)],
+    ['a gasless output paid to the fee payer', gl, sim([FP, 0, 0], [FP + glOut, 0, 0], glSpent, glNone), new RegExp(`your SOL changes by 15000 lamports, under ${glOut}`)],
   ]
   for (const [name, f, reply, reason] of cases) {
     const s = new PlantedServer([reply])
@@ -225,5 +308,11 @@ test('the balance check: your output rises by the minimum and nothing else of yo
   const rpc = createCarbium({ endpoint: await s.start(), retry: false }).rpc
   assert.deepEqual(await swapBalanceRefusals(rpc, g.transaction, check(g, { user: ATTACKER })), ['another signer or fee payer'])
   assert.deepEqual(await swapBalanceRefusals(rpc, v.transaction, check(v, { user: ATTACKER })), ['another signer or fee payer'])
+  assert.deepEqual(await swapBalanceRefusals(rpc, gl.transaction, check(gl, { feePayer: gl.user })), ['another signer or fee payer'])
+  assert.deepEqual(await swapBalanceRefusals(rpc, gl.transaction, check(gl, { feePayer: ATTACKER })), ['another signer or fee payer'])
   assert.equal(s.seen.length, 0)
+  // Naming your own wallet as the fee payer is a build you pay for, checked as one.
+  const own = new PlantedServer([sim([SOL0, 0, 0], paid, [], [tb(2, USDC, g.user, min)])])
+  t.after(() => own.stop())
+  assert.deepEqual(await swapBalanceRefusals(createCarbium({ endpoint: await own.start(), retry: false }).rpc, g.transaction, check(g, { feePayer: g.user })), [])
 })

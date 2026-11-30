@@ -97,7 +97,9 @@ wallet, a raised input, a lowered floor, a route leg that spends more than its s
 `swapRefusals` reads the bytes; `swapBalanceRefusals` simulates the swap on an RPC you trust (not the one that built it)
 and checks your own balances, which catches an output paid to an account that is not yours. Sign only when both return
 no reason. Add `integrator: { account, bps }` when you asked the quote for a fee (its bps is checked, not the account the
-fee is paid into). Both checks read v0 and `txVersion: 1` builds.
+fee is paid into). Both checks read v0 and `txVersion: 1` builds. For a gasless swap, add `feePayer`, the fee payer
+you asked for: it signs key 0 and your wallet key 1, and your repayment may return its advance plus the network and
+priority fees, no more.
 
 ```ts
 import { createCarbium, swapBalanceRefusals, swapRefusals } from '@carbium/sdk'
