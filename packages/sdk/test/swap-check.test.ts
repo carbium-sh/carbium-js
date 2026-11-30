@@ -1,7 +1,7 @@
-// The checks before signing a swap. swapRefusals against four real unsigned swap answers (test/swaps.json: router forms 1,
-// 2 and 4, concentrated-liquidity and Whirlpool legs, an integrator fee), the compact form 3 laid out as cqxp-pid compact.rs
-// reads it (the service has not served one), and copies with one thing changed, each refused for its own reason;
-// swapBalanceRefusals through a client against scripted simulation answers.
+// The checks before signing a swap. swapRefusals against seven real unsigned swap answers (test/swaps.json: four version 0
+// with router forms 1, 2 and 4, concentrated-liquidity and Whirlpool legs and an integrator fee, and three version 1), the
+// compact form 3 laid out as cqxp-pid compact.rs reads it (the service has not served one), and copies with one thing
+// changed, each refused for its own reason; swapBalanceRefusals through a client against scripted simulation answers.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -11,24 +11,35 @@ import { PlantedServer, rpcOk } from './helpers/planted.ts'
 
 interface Fixture { name: string; user: string; quote: Quote; transaction: string }
 const { swaps } = JSON.parse(readFileSync(new URL('swaps.json', import.meta.url), 'utf8')) as { swaps: Fixture[] }
-const [meteora, clmm, pancake, integrated] = swaps as [Fixture, Fixture, Fixture, Fixture]
-const SYSTEM = '11111111111111111111111111111111', TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
+const [meteora, clmm, pancake, integrated, v1sol, v1usdc] = swaps as [Fixture, Fixture, Fixture, Fixture, Fixture, Fixture]
+const SYSTEM = '11111111111111111111111111111111', TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', BUDGET = 'ComputeBudget111111111111111111111111111111'
 const ATTACKER = getAddressDecoder().decode(new Uint8Array(32).fill(9))
 const integrator = { account: integrated.quote.integratorFee!.account, bps: integrated.quote.integratorFee!.feeBps }
 const check = (f: Fixture, extra: Partial<SwapCheck> = {}, asked = f === integrated): SwapCheck => ({ user: f.user, quote: f.quote, ...(asked ? { integrator } : {}), ...extra })
 
-// A compiled v0 message as kit reads it, to change one thing and write it back.
+// A compiled message as kit reads it, to change one thing and write it back. A version 1 message keeps its instructions as
+// headers and payloads; open joins them into one list as version 0 has it, and close splits them again.
 interface Ix { programAddressIndex: number; accountIndices?: number[]; data?: Uint8Array }
-interface Msg { version: 0 | 'legacy'; header: { numSignerAccounts: number; numReadonlySignerAccounts: number; numReadonlyNonSignerAccounts: number }; staticAccounts: string[]; instructions: Ix[]; addressTableLookups?: unknown[] }
+interface Msg { version: 0 | 1 | 'legacy'; header: { numSignerAccounts: number; numReadonlySignerAccounts: number; numReadonlyNonSignerAccounts: number }; staticAccounts: string[]; instructions: Ix[]; addressTableLookups?: unknown[]; configMask?: number; configValues?: Array<{ value: number | bigint }> }
+interface V1 { instructionHeaders: Array<{ programAccountIndex: number }>; instructionPayloads: Array<{ instructionAccountIndices: number[]; instructionData: Uint8Array }> }
 function open(f: Fixture): Msg {
   const t = getTransactionDecoder().decode(getBase64Encoder().encode(f.transaction))
-  const m = structuredClone(getCompiledTransactionMessageDecoder().decode(t.messageBytes)) as unknown as Msg
+  const m = structuredClone(getCompiledTransactionMessageDecoder().decode(t.messageBytes)) as unknown as Msg & V1
+  if (m.version === 1) m.instructions = m.instructionHeaders.map((h, i) => ({ programAddressIndex: h.programAccountIndex, accountIndices: m.instructionPayloads[i]!.instructionAccountIndices, data: m.instructionPayloads[i]!.instructionData }))
   for (const ix of m.instructions) if (ix.data) ix.data = Uint8Array.from(ix.data)
   return m
 }
 function close(m: Msg, extra: number[] = []): string {
-  const msg = getCompiledTransactionMessageEncoder().encode(m as never)
-  return Buffer.from([m.header.numSignerAccounts, ...new Array(64 * m.header.numSignerAccounts).fill(0), ...msg, ...extra]).toString('base64')
+  const signatures = new Array(64 * m.header.numSignerAccounts).fill(0), ixs = m.instructions
+  if (m.version !== 1) return Buffer.from([m.header.numSignerAccounts, ...signatures, ...getCompiledTransactionMessageEncoder().encode(m as never), ...extra]).toString('base64')
+  const msg = getCompiledTransactionMessageEncoder().encode({
+    ...m,
+    numInstructions: ixs.length,
+    numStaticAccounts: m.staticAccounts.length,
+    instructionHeaders: ixs.map((ix) => ({ programAccountIndex: ix.programAddressIndex, numInstructionAccounts: ix.accountIndices?.length ?? 0, numInstructionDataBytes: ix.data?.length ?? 0 })),
+    instructionPayloads: ixs.map((ix) => ({ instructionAccountIndices: ix.accountIndices ?? [], instructionData: ix.data ?? new Uint8Array() })),
+  } as never)
+  return Buffer.from([...msg, ...signatures, ...extra]).toString('base64')
 }
 /** A read-only static key at the end; every index past the old static keys (a looked-up account) moves up one. */
 function addKey(m: Msg, key: string): number {
@@ -57,7 +68,7 @@ function compact(m: Msg, flags: number, legs: number, bytes: number[]): void {
   m.instructions.at(-1)!.data = c
 }
 
-test('each real swap the service builds passes, its integrator fee included when asked', () => {
+test('each real swap the service builds passes, version 0 and 1, its integrator fee included when asked', () => {
   for (const f of swaps) assert.deepEqual(swapRefusals(f.transaction, check(f)), [], f.name)
 })
 
@@ -88,7 +99,7 @@ test('every venue that carries leg fields: an honest leg passes, an exact-output
 
 test('a tampered swap is refused before signing, each change for its own reason', () => {
   const m0 = open(clmm), limit = read(m0.instructions[0]!.data!, 1, 4), price = read(m0.instructions[1]!.data!, 1, 8)
-  const fee = (limit * price + 999_999n) / 1_000_000n
+  const fee = (limit * price + 999_999n) / 1_000_000n, v1fee = BigInt(open(v1sol).configValues![0]!.value)
   const cases: Array<[string, Fixture, (m: Msg) => void, RegExp, Partial<SwapCheck>?, boolean?]> = [
     ['a raised input', clmm, (m) => le(router(m), 1, BigInt(clmm.quote.srcAmountIn) + 1n, 8), /an input of \d+, not the quote's/],
     ['a floor one under the minimum', clmm, (m) => le(router(m), 9, BigInt(clmm.quote.minAmountOut) - 1n, 8), /a floor of \d+, under/],
@@ -121,6 +132,20 @@ test('a tampered swap is refused before signing, each change for its own reason'
     ['a compact form with a raised input', clmm, (m) => { compact(m, 0b101, 1, [4]); le(router(m), 2, BigInt(clmm.quote.srcAmountIn) + 1n, 8) }, /an input of \d+, not the quote's/],
     ['a compact form with a floor under the minimum', clmm, (m) => { compact(m, 0b101, 1, [4]); le(router(m), 10, BigInt(clmm.quote.minAmountOut) - 1n, 8) }, /a floor of \d+, under/],
     ['a compact form with an integrator fee not asked for', clmm, (m) => compact(m, 0b1101, 1, [20, 0, 4]), /an integrator fee of 20 bps you did not ask for/],
+    ['version 1: a raised input', v1sol, (m) => le(router(m), 1, BigInt(v1sol.quote.srcAmountIn) + 1n, 8), /an input of \d+, not the quote's/],
+    ['version 1: a floor one under the minimum', v1usdc, (m) => le(router(m), 9, BigInt(v1usdc.quote.minAmountOut) - 1n, 8), /a floor of \d+, under/],
+    ['version 1: an added SOL transfer', v1sol, (m) => m.instructions.unshift({ programAddressIndex: addKey(m, SYSTEM), accountIndices: [0, 0], data: Uint8Array.from([2, 0, 0, 0, 0, 202, 154, 59, 0, 0, 0, 0]) }), /an instruction a swap does not need/],
+    ['version 1: a compute unit price, which sets nothing there', v1sol, (m) => m.instructions.unshift({ programAddressIndex: addKey(m, BUDGET), data: Uint8Array.from([3, 1, 0, 0, 0, 0, 0, 0, 0]) }), /an instruction a swap does not need \(instruction 0\)/],
+    ['version 1: a priority fee of 10^12 lamports', v1sol, (m) => { m.configValues![0]!.value = 10n ** 12n }, /a priority fee over the cap/],
+    ['version 1: a priority fee one lamport over your cap', v1sol, () => {}, /a priority fee over the cap/, { maxPriorityLamports: v1fee - 1n }],
+    ['version 1: a config bit this check does not know', v1sol, (m) => { m.configMask! |= 1 << 5 }, /a transaction config this check does not know/],
+    ['version 1: only bit 0 of the priority fee pair', v1sol, (m) => { m.configMask! &= ~2 }, /a transaction config this check does not know/],
+    ['version 1: only bit 1 of the priority fee pair', v1sol, (m) => { m.configMask! &= ~1 }, /a transaction config this check does not know/],
+    ['version 1: no fee in the config and a compute unit price', v1sol, (m) => { m.configMask = 28; m.configValues = m.configValues!.slice(1); m.instructions.unshift({ programAddressIndex: addKey(m, BUDGET), data: Uint8Array.from([3, 1, 0, 0, 0, 0, 0, 0, 0]) }) }, /an instruction a swap does not need \(instruction 0\)/],
+    ['version 1: a second signer', v1sol, (m) => { m.header.numSignerAccounts = 2 }, /another signer or fee payer/],
+    ['version 1: another fee payer', v1sol, (m) => { m.staticAccounts[0] = ATTACKER }, /another signer or fee payer/],
+    ['version 1: a token account created for another owner', v1usdc, (m) => { const at = addKey(m, ATTACKER); creates(m)[0]!.accountIndices![2] = at }, /an instruction a swap does not need/],
+    ['version 1: the router not last', v1usdc, (m) => m.instructions.push(m.instructions.shift()!), /no Carbium Router instruction last/],
   ]
   for (const [name, f, change, reason, extra, asked] of cases) {
     const m = open(f)
@@ -137,7 +162,17 @@ test('a tampered swap is refused before signing, each change for its own reason'
   }
   const m = open(meteora)
   assert.deepEqual(swapRefusals(close(m, [0]), check(meteora)), ['bytes past the end of the message'])
-  assert.deepEqual(swapRefusals(Buffer.from([0x81, ...Buffer.from(meteora.transaction, 'base64').subarray(65)]).toString('base64'), check(meteora)), ['a version 1 transaction: this check reads version 0 (quote without txVersion 1)'])
+  // Version 1: a fee at your cap passes; a byte after its signatures, or a signature cut short, is refused.
+  assert.deepEqual(swapRefusals(v1sol.transaction, check(v1sol, { maxPriorityLamports: v1fee })), [])
+  // Each config value is there only when its mask bit is set (fee, compute limit, loaded-data limit, heap): any subset reads.
+  for (const keep of [0, 3, 7, 11, 19, 28]) {
+    const v = open(v1sol), bits = [3, 4, 8, 16]
+    v.configValues = v.configValues!.filter((_, i) => (keep & bits[i]!) === bits[i])
+    v.configMask = keep
+    assert.deepEqual(swapRefusals(close(v), check(v1sol)), [], `config mask ${keep}`)
+  }
+  assert.deepEqual(swapRefusals(close(open(v1sol), [0]), check(v1sol)), ['bytes past the end of the transaction'])
+  assert.deepEqual(swapRefusals(Buffer.from(v1sol.transaction, 'base64').subarray(0, -1).toString('base64'), check(v1sol)), ['a transaction that does not decode'])
   assert.deepEqual(swapRefusals(meteora.transaction.slice(0, 100), check(meteora)), ['a transaction that does not decode'])
   assert.deepEqual(swapRefusals('not base64!', check(meteora)), ['a transaction that does not decode'])
 })
@@ -154,6 +189,8 @@ test('the balance check: your output rises by the minimum and nothing else of yo
   // clmm is USDC in, SOL out: the router closes its temporary account to the wallet, so the output shows in lamports.
   const h = clmm, hIn = BigInt(h.quote.srcAmountIn), hOut = Number(h.quote.minAmountOut), hUsdc = h.quote.inputMint
   const spentUsdc = [tb(1, hUsdc, h.user, hIn)], noUsdc = [tb(1, hUsdc, h.user, 0n)]
+  // v1sol is SOL in, USDC out in a version 1 transaction, read the same way.
+  const v = v1sol, vMin = BigInt(v.quote.minAmountOut), vPaid = [SOL0 - Number(v.quote.srcAmountIn) - 15_000 - RENT, 0, RENT]
   const cases: Array<[string, Fixture, ReturnType<typeof rpcOk>, RegExp | null]> = [
     ['an honest token output', g, sim([SOL0, 0, 0], paid, [], [tb(2, USDC, g.user, min)]), null],
     ['the output paid to another wallet', g, sim([SOL0, 0, 0], paid, [], [tb(2, USDC, ATTACKER, min)]), new RegExp(`your ${USDC} rises by 0, under ${min}`)],
@@ -168,6 +205,8 @@ test('the balance check: your output rises by the minimum and nothing else of yo
     ['a swap that fails', g, sim([1], [1], [], [], { InstructionError: [3, { Custom: 6004 }] }), /the swap fails in simulation/],
     ['an RPC with no balances', g, rpcOk({ context: { slot: 1 }, value: { err: null, logs: [] } }), /a simulation with no balances/],
     ['an RPC with no fee', g, sim([SOL0, 0, 0], paid, [], [tb(2, USDC, g.user, min)], null, null), /a simulation with no balances/],
+    ['an honest version 1 swap', v, sim([SOL0, 0, 0], vPaid, [], [tb(2, USDC, v.user, vMin)]), null],
+    ['a version 1 output paid to another wallet', v, sim([SOL0, 0, 0], vPaid, [], [tb(2, USDC, ATTACKER, vMin)]), new RegExp(`your ${USDC} rises by 0, under ${vMin}`)],
   ]
   for (const [name, f, reply, reason] of cases) {
     const s = new PlantedServer([reply])
@@ -183,6 +222,8 @@ test('the balance check: your output rises by the minimum and nothing else of yo
   // Another fee payer is refused from the bytes, before any simulation.
   const s = new PlantedServer([sim([SOL0, 0, 0], paid, [], [tb(2, USDC, g.user, min)])])
   t.after(() => s.stop())
-  assert.deepEqual(await swapBalanceRefusals(createCarbium({ endpoint: await s.start(), retry: false }).rpc, g.transaction, check(g, { user: ATTACKER })), ['another signer or fee payer'])
+  const rpc = createCarbium({ endpoint: await s.start(), retry: false }).rpc
+  assert.deepEqual(await swapBalanceRefusals(rpc, g.transaction, check(g, { user: ATTACKER })), ['another signer or fee payer'])
+  assert.deepEqual(await swapBalanceRefusals(rpc, v.transaction, check(v, { user: ATTACKER })), ['another signer or fee payer'])
   assert.equal(s.seen.length, 0)
 })
