@@ -4,7 +4,7 @@
  */
 import { CarbiumError } from './errors.ts'
 import { httpJson, retryAfterHeaderMs, type HttpAnswer } from './http.ts'
-import type { Account, AccountApiKey, AccountApiKeyActivity, Balance, CreatedKey, CreatedWebhook, CreateWebhookRequest, CryptoIntent, DailyUsageRow, HourlyUsageRow, Invoice, KeyLimits, KeyLimitsView, KeyLoad, KeyScope, KeysUsage, LatencyRow, MethodCap, MethodCapView, ModuleInfo, Payment, Plans, RotatedKey, RotatedWebhookSecret, ServiceKey, UpdateWebhookRequest, Webhook, WebhookDelivery, WebhookTestResult } from './account-types.ts'
+import type { Account, AccountApiKey, AccountApiKeyActivity, Balance, CreatedKey, CreatedWebhook, CreateWebhookRequest, CryptoIntent, DailyUsageRow, HourlyUsageRow, Invoice, KeyLimits, KeyLimitsView, KeyLoad, KeyScope, KeysUsage, LatencyRow, MethodCap, MethodCapView, ModuleInfo, Payment, Plans, QuoteUsage, RotatedKey, RotatedWebhookSecret, ServiceKey, UpdateWebhookRequest, Webhook, WebhookDelivery, WebhookTestResult } from './account-types.ts'
 
 export interface AccountOptions {
   /** An account API key, c_acct_… (made on the dashboard). Never a service key. */
@@ -124,6 +124,8 @@ export class CarbiumAccount {
     hourly: (q: { from?: string; to?: string; key_id?: number } = {}, o: Signal = {}): Promise<HourlyUsageRow[]> => this.#call('usage.hourly', 'GET', `/v1/usage/hourly${CarbiumAccount.#query(q)}`, undefined, o),
     /** GET /v1/usage/latency: p50, p95 and p99 per hour and method class. */
     latency: (q: { from?: string; to?: string; key_id?: number } = {}, o: Signal = {}): Promise<LatencyRow[]> => this.#call('usage.latency', 'GET', `/v1/usage/latency${CarbiumAccount.#query(q)}`, undefined, o),
+    /** GET /v1/usage/quote: quote, swap and prices calls, one line per method and upstream; from and to as YYYY-MM-DD, as daily. */
+    quote: (q: { from?: string; to?: string; key_id?: number } = {}, o: Signal = {}): Promise<QuoteUsage> => this.#call('usage.quote', 'GET', `/v1/usage/quote${CarbiumAccount.#query(q)}`, undefined, o),
   }
 
   /** The account's records: account:read. */

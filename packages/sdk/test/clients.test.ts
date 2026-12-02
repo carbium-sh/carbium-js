@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { inspect } from 'node:util'
 import { readFileSync } from 'node:fs'
-import { createCarbium, CarbiumAccount, CarbiumDca, CarbiumTokens, isCarbiumError, redactSecrets, VERSION, type CarbiumError } from '../dist/index.mjs'
+import { createCarbium, CarbiumAccount, CarbiumDca, CarbiumTokens, isCarbiumError, redactSecrets, VERSION, type CarbiumError, type QuoteUsage, type Swap, type SwapParams } from '../dist/index.mjs'
 import { PlantedServer, rpcErr, rpcOk } from './helpers/planted.ts'
 
 const KEY = 'c_serv_' + 'clients000000000000000'
@@ -65,6 +65,26 @@ test('quote sends the account cap and the integrator fee, types integratorFee, a
   assert.deepEqual((JSON.parse(s.seen[0]!.body) as { params: unknown }).params, ask)
   await assert.rejects(c.quote.quote(ask), isKind('route', (e) => e.code === -32055 && e.retryable === false))
   assert.equal(s.seen.length, 2)
+})
+
+test('swap sends fee_payer as given and types the gasless answer: the payer, and the advance and repayment as strings', async (t) => {
+  // The service's answer to a real gasless swap that landed, its transaction cut.
+  const PAYER = 'cqVSBkuQq8HkkY81uuVbSJGMvV2YJ1inQawDdGjC9P8'
+  const answer: Swap = {
+    transaction: 'AQ==', blockhash: 'DfWfqXQWdkWfvP9YkZdZne7EJyRSGEKFmLWeGiSJzhGv', lastValidBlockHeight: 454458924, minAmountOut: '11928860',
+    computeUnitLimit: 190094, priorityFeeLamports: '9505', rentLamports: '1488440', ataCreates: 1,
+    routeRerouted: { why: 'gasless', quotedOut: '11988805', reroutedOut: '11988805', floor: '11928860' },
+    feePayer: PAYER, gaslessAdvanceLamports: '1488440', gaslessReimburseLamports: '1507945',
+  }
+  const s = new PlantedServer([rpcOk(answer)])
+  t.after(() => s.stop())
+  const c = createCarbium({ apiKey: KEY, endpoint: await s.start() })
+  const ask: SwapParams = { quote_id: '0'.repeat(32), user_pubkey: 'HA7t8N44QvoyGyLMYH7NhgiNFeVeUsYQGhtGgMPoQmKa', fee_payer: PAYER }
+  const swap = await c.quote.swap(ask)
+  assert.deepEqual((JSON.parse(s.seen[0]!.body) as { params: unknown }).params, ask)
+  const payer: string | undefined = swap.feePayer, advance: string | undefined = swap.gaslessAdvanceLamports, repaid: string | undefined = swap.gaslessReimburseLamports
+  assert.deepEqual([payer, advance, repaid], [PAYER, '1488440', '1507945'])
+  assert.deepEqual(swap, answer)
 })
 
 test('batch: answers come back in request order, per-element errors as { ok: false }', async (t) => {
@@ -161,6 +181,34 @@ test('account API: Bearer header, JSON errors with Retry-After, plain-text error
   assert.equal(s.seen[3]?.url, '/v1/webhooks/7/test')
   assert.equal(s.seen[3]?.method, 'POST')
   assert.throws(() => new CarbiumAccount({ apiKey: KEY }), isKind('auth'))
+})
+
+test('account API: usage.quote reads GET /v1/usage/quote with its range, keeps nulls as null, and a key that is not yours is a 404', async (t) => {
+  // The service's answer for a test account, as it came.
+  const body: QuoteUsage = {
+    hours_known: 29, hours_span: 30, unknown: [{ from: '2026-12-02T05:00:00Z', to: '2026-12-02T06:00:00Z' }],
+    lines: [
+      { calls: 5, credits_charged: 0, failed: 0, method: 'prices', p50_ms: 7.512, p99_ms: 7.512, refused: null, upstream: 'prices' },
+      { calls: 1, credits_charged: 0, failed: 0, method: 'quote', p50_ms: 4.096, p99_ms: 4.096, refused: null, upstream: 'cq1' },
+      { calls: 24, credits_charged: 0, failed: 0, method: 'quote', p50_ms: 2.656, p99_ms: 6.889, refused: null, upstream: 'cquote' },
+      { calls: 1, credits_charged: 0, failed: 0, method: 'quote', p50_ms: 5.793, p99_ms: 5.793, refused: null, upstream: 'cquote_usd' },
+      { calls: 12, credits_charged: 0, failed: 0, method: 'swap', p50_ms: 1.024, p99_ms: 4.096, refused: null, upstream: 'swap' },
+      { calls: 1, credits_charged: 0, failed: 0, method: 'swap', p50_ms: 2.896, p99_ms: 2.896, refused: null, upstream: 'swap_gasless' },
+    ],
+  }
+  const s = new PlantedServer([{ status: 200, body }, { status: 200, body }, { status: 404, body: { error: 'not_found', message: 'no such key' } }])
+  t.after(() => s.stop())
+  const a = new CarbiumAccount({ apiKey: ACCT, baseUrl: await s.start() })
+  const u = await a.usage.quote({ from: '2026-12-01', to: '2026-12-02', key_id: 13 })
+  assert.equal(s.seen[0]?.url, '/v1/usage/quote?from=2026-12-01&to=2026-12-02&key_id=13')
+  assert.equal(s.seen[0]?.method, 'GET')
+  assert.equal(s.seen[0]?.headers.authorization, `Bearer ${ACCT}`)
+  assert.deepEqual(u, body)
+  await a.usage.quote()
+  assert.equal(s.seen[1]?.url, '/v1/usage/quote')
+  await assert.rejects(a.usage.quote({ key_id: 99 }), isKind('account', (e) => e.httpStatus === 404))
+  // @ts-expect-error the quote usage takes from, to and key_id; group belongs to GET /v1/usage
+  void (() => a.usage.quote({ group: 'key' }))
 })
 
 test('DCA API: ok:false bodies become dca errors with their code, bigint amounts travel as strings, the key goes in x-api-key', async (t) => {

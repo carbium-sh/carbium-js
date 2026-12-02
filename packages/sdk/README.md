@@ -97,9 +97,10 @@ wallet, a raised input, a lowered floor, a route leg that spends more than its s
 `swapRefusals` reads the bytes; `swapBalanceRefusals` simulates the swap on an RPC you trust (not the one that built it)
 and checks your own balances, which catches an output paid to an account that is not yours. Sign only when both return
 no reason. Add `integrator: { account, bps }` when you asked the quote for a fee (its bps is checked, not the account the
-fee is paid into). Both checks read v0 and `txVersion: 1` builds. For a gasless swap, add `feePayer`, the fee payer
-you asked for: it signs key 0 and your wallet key 1, and your repayment may return its advance plus the network and
-priority fees, no more.
+fee is paid into). Both checks read v0 and `txVersion: 1` builds. For a gasless swap into SOL, send `fee_payer` (a payer
+on Carbium's list) with `swap`: the answer then carries `feePayer`, `gaslessAdvanceLamports` and
+`gaslessReimburseLamports`, and the payer signs key 0, your wallet key 1. Give the checks the same payer as `feePayer`:
+your repayment may return its advance plus the network and priority fees, no more.
 
 ```ts
 import { createCarbium, swapBalanceRefusals, swapRefusals } from '@carbium/sdk'
@@ -130,6 +131,9 @@ const signature = await carbium.rpc.sendTransaction(Buffer.from(tx.serialize()).
 Then poll `getSignatureStatuses` and resend the same bytes until the block height passes `swap.lastValidBlockHeight`.
 The SDK never retries `sendTransaction`. Quote again (never re-sign the old message) when the blockhash expires or
 when `swap` answers a code that asks for a new quote (`-32095`, `-32074`, `-32081` to `-32083`, `-32096`, `-32093`).
+With `fee_payer`, a `-32093` at HTTP 200 is final when its `error.data.code` is `gasless_unsupported`, `gasless_not_to_sol`,
+`payer_not_system` or a `gasless_payer_*` or `token_*` code; `gasless_out_short` needs a larger amount or less slippage;
+any other code still asks for a new quote.
 
 ## Errors and retries
 
@@ -234,7 +238,7 @@ const result = await account.webhooks.test(webhook.webhook_id) // read result.ou
 ```
 
 Groups: `keys` (list, create, rotate, revoke, delete, rename, setScope, setCaps, setAllowlist, setLimits), `webhooks`
-(list, get, deliveries, create, update, delete, rotateSecret, test), `usage` (daily, perKey, load, hourly, latency),
+(list, get, deliveries, create, update, delete, rotateSecret, test), `usage` (daily, perKey, load, hourly, latency, quote),
 `account` (get, balance, invoices, payments, modules, cryptoIntent), `modules.enableFree`, `self`, `activity`. Payments,
 plan changes and making account keys stay on the dashboard.
 
