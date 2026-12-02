@@ -10,10 +10,10 @@ const SERVICE = 'c_serv_' + 'PLANTEDbinservice00000'
 const ACCOUNT = 'c_acct_' + 'PLANTEDbinaccount00000'
 
 /** Writes the messages, keeps stdin open until every request id has an answer (a client does the same), then closes. */
-function drive(env: Record<string, string>, messages: unknown[]): Promise<{ stdout: string; stderr: string; code: number | null }> {
+function drive(env: Record<string, string>, messages: unknown[], args: string[] = []): Promise<{ stdout: string; stderr: string; code: number | null }> {
   const ids = messages.map((m) => (m as { id?: number }).id).filter((i): i is number => typeof i === 'number')
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [BIN], { env: { PATH: process.env['PATH'] ?? '', ...env }, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(process.execPath, [BIN, ...args], { env: { PATH: process.env['PATH'] ?? '', ...env }, stdio: ['pipe', 'pipe', 'pipe'] })
     let stdout = ''
     let stderr = ''
     let closed = false
@@ -44,9 +44,12 @@ test('the bin over stdio: with no key it lists five tools and says the public li
   const urls = doorUrls(base)
   const envUrls = { CARBIUM_ENDPOINT: urls.endpoint, CARBIUM_DASHBOARD_URL: urls.dashboardUrl, CARBIUM_DCA_URL: urls.dcaUrl, CARBIUM_TOKENS_URL: urls.tokensUrl, CARBIUM_DOCS_URLS: urls.docsUrls.join(',') }
   const keyless = await drive(envUrls, [init, inited, list])
+  const shOnly = await drive(envUrls, [init, inited, list], ['--carbium-sh-only'])
   const tools = (l: string): string[] => (JSON.parse(l.trim().split('\n').find((x) => x.includes('"id":2')) as string) as { result: { tools: Array<{ name: string }> } }).result.tools.map((x) => x.name)
   assert.deepEqual(tools(keyless.stdout), ['carbium_docs_search', 'carbium_tokens', 'carbium_dca', 'carbium_rpc', 'carbium_swap'])
   assert.match(keyless.stderr, /service key none \(public methods only, 30 calls a minute per IP address\); account key none; writes off/)
+  assert.deepEqual(tools(shOnly.stdout), ['carbium_docs_search', 'carbium_rpc', 'carbium_swap'])
+  assert.match(shOnly.stderr, /writes off; carbium\.sh tools only/)
   const keyed = await drive({ ...envUrls, CARBIUM_KEY: SERVICE, CARBIUM_ACCOUNT_KEY: ACCOUNT, CARBIUM_MCP_ALLOW_WRITES: '1' }, [
     init, inited, list,
     { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'carbium_rpc', arguments: { method: 'getBalance', params: ['x'] } } },

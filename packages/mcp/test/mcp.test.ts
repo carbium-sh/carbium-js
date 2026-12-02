@@ -159,6 +159,52 @@ test('account API: invoices, payments, crypto_intent, activity, usage_daily by k
   assert.deepEqual(door.seen.filter((s) => s.method === 'PATCH').map((s) => [s.url, JSON.parse(s.body)]), [['/v1/keys/1/limits', { max_inflight: null }], ['/v1/keys/2/limits', { max_connections: 0 }]])
 })
 
+test('prices answers one row per mint asked, up to 64, each row whole', async (t) => {
+  const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+  const fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { id: number; params: { mints: string[] } }
+    const rows = body.params.mints.map((m) => [m, 1.5, 1000, 'So11111111111111111111111111111111111111112'])
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { solUsd: 1, builtUnix: 1, priced: rows.length, stale: false, noroute: 0, total: rows.length, rows } }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }) as typeof globalThis.fetch
+  const { client, close } = await connect({ endpoint: 'http://127.0.0.1:9', fetch })
+  t.after(close)
+  for (const n of [1, 21, 64]) {
+    const mints = Array.from({ length: n }, (_, i) => `So${B58[i % 58]}${B58[Math.floor(i / 58)]}${'1'.repeat(40)}`)
+    const r = await client.callTool({ name: 'carbium_swap', arguments: { action: 'prices', mints } })
+    assert.equal(r.isError, undefined, text(r))
+    const sc = r.structuredContent as { result: { rows: unknown[][] }; truncated?: unknown }
+    assert.equal(sc.truncated, undefined, `${n} mints: ${JSON.stringify(sc.truncated)}`)
+    assert.deepEqual(sc.result.rows.map((row) => row[0]), mints)
+    assert.ok(sc.result.rows.every((row) => row.length === 4), `${n} mints: a row lost a field`)
+  }
+})
+
+test('carbiumShOnly lists and describes the carbium.sh tools only; by default the carbium.io tools are there', async (t) => {
+  const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
+  const base = await door.start()
+  t.after(() => door.stop())
+  const IO = /carbium\.io|carbium_dca|carbium_tokens|\bDCA\b|token API/i
+  const seen = async (options: ServerOptions): Promise<{ names: string[]; visible: string }> => {
+    const { client, close } = await connect(options)
+    try {
+      const { tools } = await client.listTools()
+      return { names: tools.map((x) => x.name), visible: JSON.stringify(tools) + (client.getInstructions() ?? '') }
+    } finally {
+      await close()
+    }
+  }
+  const all = { apiKey: SERVICE, accountKey: ACCOUNT, allowWrites: true, ...doorUrls(base) }
+  const usual = await seen(all)
+  assert.equal(usual.names.length, 8)
+  assert.match(usual.visible, IO)
+  const only = await seen({ ...all, carbiumShOnly: true })
+  assert.deepEqual(only.names, ['carbium_docs_search', 'carbium_rpc', 'carbium_das', 'carbium_swap', 'carbium_account', 'carbium_account_write'])
+  assert.doesNotMatch(only.visible, IO)
+  const keyless = await seen({ ...doorUrls(base), carbiumShOnly: true })
+  assert.deepEqual(keyless.names, ['carbium_docs_search', 'carbium_rpc', 'carbium_swap'])
+  assert.doesNotMatch(keyless.visible, IO)
+})
+
 test('whoami and keys_list show at most 11 prefix characters and a null prefix as null', async (t) => {
   const record = { name: null, access: 'read', scopes: ['account:read'], ip_allow: [], created_at: 'x', expires_at: null, last_used_at: null }
   const answers: Record<string, unknown> = {
@@ -444,6 +490,15 @@ test('gemini-extension.json runs this package at its version, with both keys as 
   assert.equal(ext.version, pkg.version)
   assert.deepEqual(ext.mcpServers, { carbium: { command: 'npx', args: ['-y', pkg.name] } })
   assert.deepEqual(ext.settings.map((s) => [s.envVar, s.sensitive]).sort(), [['CARBIUM_ACCOUNT_KEY', true], ['CARBIUM_KEY', true]])
+})
+
+test('the Antigravity plugin runs this package at its version, carbium.sh tools only, with no env block', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string; name: string }
+  const plugin = JSON.parse(readFileSync(new URL('../../../plugins/carbium/plugin.json', import.meta.url), 'utf8')) as { name: string; version: string }
+  const cfg = JSON.parse(readFileSync(new URL('../../../plugins/carbium/mcp_config.json', import.meta.url), 'utf8')) as { mcpServers: Record<string, { command: string; args: string[]; env?: unknown; enabledTools: string[] }> }
+  assert.equal(plugin.version, pkg.version)
+  assert.deepEqual(Object.values(cfg.mcpServers).map((s) => [s.command, s.args, s.env]), [['npx', ['-y', `${pkg.name}@${pkg.version}`, '--carbium-sh-only'], undefined]])
+  assert.deepEqual(Object.values(cfg.mcpServers)[0]?.enabledTools, ['carbium_docs_search', 'carbium_rpc', 'carbium_swap', 'carbium_das', 'carbium_account', 'carbium_account_write'])
 })
 
 test('the transport backstop redacts a key split by a hidden character, as the guard does', async () => {
