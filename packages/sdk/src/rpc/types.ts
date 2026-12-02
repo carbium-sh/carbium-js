@@ -552,11 +552,17 @@ export interface Quote {
 }
 export interface SwapParams {
   quote_id: string
-  /** The wallet that signs and pays: the only signer of the unsigned transaction returned. */
+  /** The wallet that signs and owns the token accounts: the only signer and the payer, unless fee_payer is sent (then key 1). */
   user_pubkey: Base58
   compute_unit_price_micro_lamports?: number | null
+  /**
+   * A payer on Carbium's list, for a gasless swap to SOL: it signs key 0, pays the fees and is paid back from your SOL out;
+   * null means absent. Some quotes do not qualify (the service answers -32093 with the reason). Give swapRefusals and
+   * swapBalanceRefusals the same payer as feePayer before signing.
+   */
+  fee_payer?: Base58 | null
 }
-/** One unsigned transaction for the user's own wallet to sign and send. */
+/** One unsigned transaction for the user's own wallet to sign and send; with fee_payer, the payer signs key 0 and the wallet key 1. */
 export interface Swap {
   transaction: Base64
   blockhash: Base58
@@ -568,8 +574,15 @@ export interface Swap {
   ataCreates: number
   txVersion?: 1
   swapTag?: 1
-  /** deadPool is left out when the reroute came from an oversized transaction rather than a dead pool. */
+  /**
+   * why is the build refusal that set the reroute off: gasless on a fee_payer build, unless a further reroute names its own.
+   * deadPool is left out when the reroute came from an oversized transaction, the account cap or a gasless build.
+   */
   routeRerouted?: { why: string; deadPool?: Base58; quotedOut: string; reroutedOut: string; floor: string }
+  /** Only when fee_payer was sent: the payer, and the lamports it advances and the swap pays it back, as decimal strings. */
+  feePayer?: Base58
+  gaslessAdvanceLamports?: string
+  gaslessReimburseLamports?: string
   [extra: string]: unknown
 }
 /** GET /cq1/quote: all four are required and no other parameter is offered. */
