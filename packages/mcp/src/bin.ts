@@ -9,6 +9,7 @@ const env = process.env
 const apiKey = env['CARBIUM_KEY'] || undefined
 const accountKey = env['CARBIUM_ACCOUNT_KEY'] || undefined
 const allowWrites = env['CARBIUM_MCP_ALLOW_WRITES'] === '1'
+const carbiumShOnly = process.argv.includes('--carbium-sh-only')
 const redactor = new Redactor()
 redactor.add(apiKey)
 redactor.add(accountKey)
@@ -28,12 +29,13 @@ if (process.argv.includes('--version') || process.argv.includes('-v')) {
 }
 
 const prefix = (k: string | undefined): string => (k ? k.slice(0, 11) : 'none')
-log(`v${VERSION}; service key ${apiKey ? prefix(apiKey) : 'none (public methods only, 30 calls a minute per IP address)'}; account key ${prefix(accountKey)}; writes ${allowWrites ? 'on' : 'off'}`)
+log(`v${VERSION}; service key ${apiKey ? prefix(apiKey) : 'none (public methods only, 30 calls a minute per IP address)'}; account key ${prefix(accountKey)}; writes ${allowWrites ? 'on' : 'off'}${carbiumShOnly ? '; carbium.sh tools only' : ''}`)
 
 const options = {
   ...(apiKey ? { apiKey } : {}),
   ...(accountKey ? { accountKey } : {}),
   allowWrites,
+  carbiumShOnly,
   ...(env['CARBIUM_ENDPOINT'] ? { endpoint: env['CARBIUM_ENDPOINT'] } : {}),
   ...(env['CARBIUM_DASHBOARD_URL'] ? { dashboardUrl: env['CARBIUM_DASHBOARD_URL'] } : {}),
   ...(env['CARBIUM_DCA_URL'] ? { dcaUrl: env['CARBIUM_DCA_URL'] } : {}),

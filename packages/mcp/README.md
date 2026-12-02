@@ -115,7 +115,7 @@ tools. It runs as a non-root user and works with `--read-only`.
   "mcpServers": {
     "carbium": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.3"],
+      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.4"],
       "env": { "CARBIUM_KEY": "${CARBIUM_KEY}" }
     }
   }
@@ -128,6 +128,9 @@ tools. It runs as a non-root user and works with `--read-only`.
 | `CARBIUM_KEY` | a service key (`c_serv_…`) from the carbium.sh dashboard | every method of `carbium_rpc`, `carbium_das`, `carbium_swap` at your plan's limits |
 | `CARBIUM_ACCOUNT_KEY` | an account API key (`c_acct_…`) | `carbium_account` |
 | `CARBIUM_MCP_ALLOW_WRITES=1` | with an account key of full access | `carbium_account_write` |
+
+Started with the argument `--carbium-sh-only`, the server lists and describes only the carbium.sh tools: `carbium_tokens`
+and `carbium_dca` are left out, and no instruction or description names them. Without it, every tool above is listed.
 
 ## Tools
 

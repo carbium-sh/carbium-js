@@ -27,6 +27,7 @@
 !/packages/cli/winget/
 !/packages/mcp/Dockerfile
 !/packages/sdk/jsr.json
+!/plugins/
 
 # Denies last (they win over the allows above).
 dist/

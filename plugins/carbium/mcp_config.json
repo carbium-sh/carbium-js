@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "mcp": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@carbium/mcp@0.1.4",
+        "--carbium-sh-only"
+      ],
+      "enabledTools": [
+        "carbium_docs_search",
+        "carbium_rpc",
+        "carbium_swap",
+        "carbium_das",
+        "carbium_account",
+        "carbium_account_write"
+      ]
+    }
+  }
+}

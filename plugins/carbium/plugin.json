@@ -1,0 +1,29 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "carbium",
+  "displayName": "Carbium",
+  "version": "0.1.4",
+  "description": "Solana JSON-RPC, DAS, router quotes, unsigned router transactions, account usage, and Carbium docs via MCP. Read-only by default.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check the current Solana slot and cluster health on Carbium",
+    "Get a Solana router quote for 1 SOL to USDC and explain the route",
+    "Search the Carbium docs for rate limits and error retry rules"
+  ],
+  "author": {
+    "name": "Carbium",
+    "url": "https://carbium.sh"
+  },
+  "homepage": "https://carbium.sh/docs",
+  "repository": "https://github.com/carbium-sh/carbium-js",
+  "license": "MIT",
+  "keywords": [
+    "solana",
+    "rpc",
+    "das",
+    "quote",
+    "router",
+    "mcp",
+    "carbium"
+  ]
+}
