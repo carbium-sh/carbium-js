@@ -156,7 +156,17 @@ export function failure(redactor: Redactor, e: unknown): CallToolResult {
       KEY_REQUIRED: 'this call needs a key: set CARBIUM_KEY (a free c_serv_ key from carbium.sh) in the MCP client config; with no key only the public methods are served',
       PUBLIC_LIMITED: `the limit for calls with no key is used up: wait${e.retryAfterMs ? ` ${e.retryAfterMs} ms` : ''} before calling again, or set CARBIUM_KEY for a limit of your own`,
     }
-    return errorResult(redactor, e.message, { kind: e.kind, code: e.code, reason: e.reason, httpStatus: e.httpStatus, retryable: e.retryable, retryAfterMs: e.retryAfterMs, requestId: e.requestId, ...(Object.keys(data).length ? { data } : {}), hint: (typeof min === 'string' && /^\d+$/.test(min)) || (Number.isSafeInteger(min) && (min as number) >= 0) ? `send at least ${min} base units of the source mint, or clearly more` : ((e.reason && Object.hasOwn(hints, e.reason) ? hints[e.reason] : hints[e.kind]) ?? '') })
+    // A router refusal at HTTP 200 (-32093, error.data.code): skill.md's Fee payer part names the codes that are final and the two with their own fix.
+    const rc = e.code === -32093 && e.httpStatus === 200 && typeof data['code'] === 'string' ? data['code'] : ''
+    const fixes: Record<string, string> = {
+      gasless_out_short: 'the gasless build falls short: quote again with a larger amount or less slippage',
+      gasless_unsupported: 'this quote cannot be built gasless: quote into SOL again without txVersion 1 or swapTag 1 and with dex pinned, or build without fee_payer',
+      gasless_not_to_sol: 'a gasless build needs a quote into SOL: quote into SOL, or build without fee_payer',
+      swap_tag_unroutable: 'this route has no tagged form: pin dex, change the amount, or quote without swapTag',
+    }
+    const router = Object.hasOwn(fixes, rc) ? fixes[rc]
+      : /^(gasless_payer_|token_)|^payer_not_system$/.test(rc) ? `final (${rc}): quoting again does not help${rc.startsWith('token_') ? '' : '; build without fee_payer, or with a payer on Carbium\'s list'}` : undefined
+    return errorResult(redactor, e.message, { kind: e.kind, code: e.code, reason: e.reason, httpStatus: e.httpStatus, retryable: e.retryable, retryAfterMs: e.retryAfterMs, requestId: e.requestId, ...(Object.keys(data).length ? { data } : {}), hint: (typeof min === 'string' && /^\d+$/.test(min)) || (Number.isSafeInteger(min) && (min as number) >= 0) ? `send at least ${min} base units of the source mint, or clearly more` : (router ?? (e.reason && Object.hasOwn(hints, e.reason) ? hints[e.reason] : hints[e.kind]) ?? '') })
   }
   return errorResult(redactor, e instanceof Error ? e.message : String(e))
 }

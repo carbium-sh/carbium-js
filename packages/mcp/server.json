@@ -5,13 +5,13 @@
   "description": "Solana RPC and DAS reads, swap quotes, unsigned swap and DCA transactions, tokens, account usage.",
   "websiteUrl": "https://carbium.sh",
   "repository": { "url": "https://github.com/carbium-sh/carbium-js", "source": "github", "subfolder": "packages/mcp" },
-  "version": "0.1.2",
+  "version": "0.1.3",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@carbium/mcp",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "runtimeHint": "npx",
       "transport": { "type": "stdio" },
       "environmentVariables": [
@@ -22,7 +22,7 @@
     },
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/carbium-sh/carbium-mcp:0.1.2",
+      "identifier": "ghcr.io/carbium-sh/carbium-mcp:0.1.3",
       "transport": { "type": "stdio" },
       "environmentVariables": [
         { "name": "CARBIUM_KEY", "description": "Service key for services.carbium.sh (RPC, DAS, quote, swap, prices). Optional: five tools work without it, quotes and the public RPC methods at 30 calls a minute per IP address.", "isRequired": false, "isSecret": true, "format": "string" },
