@@ -29,8 +29,8 @@ const FIXTURES: Record<string, Fixture[]> = {
   carbium_dca: [{ action: 'health' }, { action: 'quote', inputMint: 'a', outputMint: 'b', amount: '1' }, { action: 'positions', owner: 'o' }, { action: 'history', owner: 'o' }, { action: 'position', address: 'p' }, { action: 'build_open', owner: 'o', inputMint: 'a', outputMint: 'b', cycles: 2, amountPerCycle: '1', frequency: 'daily' }, { action: 'build_update', owner: 'o', position: 'p', paused: true }, { action: 'build_withdraw', owner: 'o', position: 'p', amount: '0' }, { action: 'build_close', owner: 'o', position: 'p' }],
   carbium_rpc: [{ method: 'getSlot' }, { method: 'getBalance', params: ['x'] }, { method: 'getAsset', params: [{ id: 'x' }] }, { method: 'getProgramAccounts', params: ['p'], confirm_cost: true }, { method: 'getBlock', params: [1] }],
   carbium_das: [{ method: 'getAsset', params: { id: 'x' } }, { method: 'getTokenAccounts', params: { owner: 'o' } }],
-  carbium_swap: [{ action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1', slippage_bps: 50 }, { action: 'build', quote_id: 'q1', user_pubkey: 'w' }, { action: 'prices', mints: ['a'] }, { action: 'health' }],
-  carbium_account: [{ action: 'whoami' }, { action: 'overview' }, { action: 'balance' }, { action: 'keys_list' }, { action: 'usage_daily', from: '2026-11-01', group: 'key' }, { action: 'usage_per_key' }, { action: 'usage_load' }, { action: 'usage_hourly' }, { action: 'usage_latency' }, { action: 'webhooks_list' }, { action: 'webhook_get', id: 3 }, { action: 'webhook_deliveries', id: 3, limit: 5 }, { action: 'modules' }, { action: 'invoices' }, { action: 'payments' }, { action: 'crypto_intent', id: 5 }, { action: 'activity', limit: 100, before: 1700000000000 }],
+  carbium_swap: [{ action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1', slippage_bps: 50 }, { action: 'build', quote_id: 'q1', user_pubkey: 'w' }, { action: 'build', quote_id: 'q1', user_pubkey: 'w', fee_payer: 'P' }, { action: 'prices', mints: ['a'] }, { action: 'health' }],
+  carbium_account: [{ action: 'whoami' }, { action: 'overview' }, { action: 'balance' }, { action: 'keys_list' }, { action: 'usage_daily', from: '2026-11-01', group: 'key' }, { action: 'usage_per_key' }, { action: 'usage_load' }, { action: 'usage_hourly' }, { action: 'usage_latency' }, { action: 'usage_quote', from: '2026-12-01', to: '2026-12-02', key_id: 13 }, { action: 'webhooks_list' }, { action: 'webhook_get', id: 3 }, { action: 'webhook_deliveries', id: 3, limit: 5 }, { action: 'modules' }, { action: 'invoices' }, { action: 'payments' }, { action: 'crypto_intent', id: 5 }, { action: 'activity', limit: 100, before: 1700000000000 }],
   carbium_account_write: [{ action: 'webhook_pause', id: 3 }, { action: 'webhook_resume', id: 3 }, { action: 'webhook_test', id: 3 }, { action: 'key_caps', id: 1, per_method_caps: [] }, { action: 'key_limits', id: 1, max_inflight: null }, { action: 'key_scope', id: 1, scope: ['rpc', 'das'] }, { action: 'key_allowlist', id: 1, ip_allow: [] }, { action: 'module_enable_free', module: 'quote' }],
 }
 const text = (r: Awaited<ReturnType<Client['callTool']>>): string => JSON.stringify(r.content) + JSON.stringify(r.structuredContent ?? null)
@@ -134,16 +134,19 @@ test('key_scope and key_caps keep DAS: the whole-list PATCH bodies carry the das
   assert.deepEqual(patch('/v1/keys/1/caps'), { per_method_caps: [{ method_class: 'das', rps_ceiling: 5 }] })
 })
 
-test('account API: invoices, payments, crypto_intent, activity and usage_daily by key reach their routes; key_limits takes either field, 0 or null', async (t) => {
+test('account API: invoices, payments, crypto_intent, activity, usage_daily by key and usage_quote reach their routes; quote usage keeps nulls as null; key_limits takes either field, 0 or null', async (t) => {
   const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
   const base = await door.start()
   const { client, close } = await connect({ accountKey: ACCOUNT, allowWrites: true, ...doorUrls(base) })
   t.after(async () => { await close(); await door.stop() })
-  const reads = [{ action: 'invoices' }, { action: 'payments' }, { action: 'crypto_intent', id: 5 }, { action: 'activity', limit: 100, before: 1700000000000 }, { action: 'usage_daily', from: '2026-11-01', group: 'key' }]
+  const reads = [{ action: 'invoices' }, { action: 'payments' }, { action: 'crypto_intent', id: 5 }, { action: 'activity', limit: 100, before: 1700000000000 }, { action: 'usage_daily', from: '2026-11-01', group: 'key' }, { action: 'usage_quote', from: '2026-12-01', to: '2026-12-02', key_id: 13 }]
+  let usage: Record<string, unknown> | undefined
   for (const args of reads) {
     const r = await client.callTool({ name: 'carbium_account', arguments: args })
     assert.equal(r.isError, undefined, `${args.action}: ${text(r)}`)
+    if (args.action === 'usage_quote') usage = (r.structuredContent as { result: Record<string, unknown> }).result
   }
+  assert.deepEqual([usage?.['hours_known'], usage?.['unknown'], usage?.['lines']], [29, [{ from: '2026-12-02T05:00:00Z', to: '2026-12-02T06:00:00Z' }], [{ calls: 1, credits_charged: 0, failed: 0, method: 'swap', p50_ms: 2.896, p99_ms: 2.896, refused: null, upstream: 'swap_gasless' }]])
   const over = await client.callTool({ name: 'carbium_account', arguments: { action: 'activity', limit: 101 } })
   assert.equal(over.isError, true, 'a limit over the 100-item list cap is refused, never silently cut')
   const bad = await client.callTool({ name: 'carbium_account', arguments: { action: 'activity', before: 'cursor-1' } })
@@ -152,7 +155,7 @@ test('account API: invoices, payments, crypto_intent, activity and usage_daily b
     const r = await client.callTool({ name: 'carbium_account_write', arguments: args })
     assert.equal(r.isError, undefined, `${JSON.stringify(args)}: ${text(r)}`)
   }
-  assert.deepEqual(door.seen.filter((s) => s.method === 'GET' && s.url !== '/v1/api-key').map((s) => s.url), ['/v1/invoices', '/v1/payments', '/v1/billing/crypto-intent/5', '/v1/account/api-keys/7/activity?limit=100&before=1700000000000', '/v1/usage?from=2026-11-01&group=key'])
+  assert.deepEqual(door.seen.filter((s) => s.method === 'GET' && s.url !== '/v1/api-key').map((s) => s.url), ['/v1/invoices', '/v1/payments', '/v1/billing/crypto-intent/5', '/v1/account/api-keys/7/activity?limit=100&before=1700000000000', '/v1/usage?from=2026-11-01&group=key', '/v1/usage/quote?from=2026-12-01&to=2026-12-02&key_id=13'])
   assert.deepEqual(door.seen.filter((s) => s.method === 'PATCH').map((s) => [s.url, JSON.parse(s.body)]), [['/v1/keys/1/limits', { max_inflight: null }], ['/v1/keys/2/limits', { max_connections: 0 }]])
 })
 
@@ -294,6 +297,29 @@ test('swap and DCA builds: exactly one upstream call each, one unsigned transact
   await new Promise((r) => setTimeout(r, 1200))
   assert.equal(door.seen.length, before, 'no request after the calls returned')
   assert.deepEqual(door.seen.map((s) => `${s.method} ${s.url}`), ['POST /rpc', 'POST /dca/open'])
+})
+
+test('a gasless swap build: fee_payer reaches the service, the answer carries the payer, its advance and its repayment, and each router refusal hints as the guide says', async (t) => {
+  const PAYER = 'cqVSBkuQq8HkkY81uuVbSJGMvV2YJ1inQawDdGjC9P8'
+  const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
+  const base = await door.start()
+  const { client, close } = await connect({ apiKey: SERVICE, ...doorUrls(base) })
+  t.after(async () => { await close(); await door.stop() })
+  const r = await client.callTool({ name: 'carbium_swap', arguments: { action: 'build', quote_id: 'q1', user_pubkey: 'w', fee_payer: PAYER } })
+  assert.equal(r.isError, undefined, text(r))
+  assert.deepEqual((JSON.parse(door.seen[0]!.body) as { params: unknown }).params, { quote_id: 'q1', user_pubkey: 'w', fee_payer: PAYER })
+  const res = (r.structuredContent as { result: Record<string, unknown> }).result
+  assert.deepEqual([res['transaction'], res['feePayer'], res['gaslessAdvanceLamports'], res['gaslessReimburseLamports'], (res['routeRerouted'] as { why: string }).why], ['AQID', PAYER, '1488440', '1507945', 'gasless'])
+  // skill.md, Fee payer: final at HTTP 200 for gasless_payer_*, token_*, gasless_unsupported, gasless_not_to_sol and payer_not_system; gasless_out_short wants a larger amount or less slippage; any other code: quote again.
+  // gasless_quote_stale is a code the router serves that the guide leaves off its final list: quote again.
+  const hints: Array<[string, RegExp]> = [['gasless_payer_unlisted', /^final \(gasless_payer_unlisted\): quoting again does not help; build without fee_payer, or with a payer on Carbium's list$/], ['payer_not_system', /^final \(payer_not_system\)/], ['token_frozen', /^final \(token_frozen\): quoting again does not help$/], ['gasless_unsupported', /quote into SOL again without txVersion 1 or swapTag 1 and with dex pinned, or build without fee_payer/], ['gasless_not_to_sol', /quote into SOL, or build without fee_payer/], ['gasless_out_short', /larger amount or less slippage/], ['swap_tag_unroutable', /without swapTag/], ['gasless_quote_stale', /^no route or an expired quote: quote again/], ['pool_gone', /^no route or an expired quote: quote again/]]
+  for (const [code, hint] of hints) {
+    const e = await client.callTool({ name: 'carbium_swap', arguments: { action: 'build', quote_id: `refuse:${code}`, user_pubkey: 'w', fee_payer: PAYER } })
+    assert.equal(e.isError, true, code)
+    const body = JSON.parse((e.content as Array<{ text: string }>)[0]!.text.replace('[carbium-mcp] error: ', '')) as Record<string, unknown>
+    assert.deepEqual([body['kind'], body['code'], body['httpStatus'], body['data']], ['route', -32093, 200, { code }], code)
+    assert.match(body['hint'] as string, hint, code)
+  }
 })
 
 test('the cost gate refuses expensive shapes without confirm_cost and makes no request', async (t) => {
