@@ -67,6 +67,20 @@ test('quote sends the account cap and the integrator fee, types integratorFee, a
   assert.equal(s.seen.length, 2)
 })
 
+test('quote sends user_pubkey and usd as given and types feeSkipped and the USD values; swap types feeSkipped', async (t) => {
+  const s = new PlantedServer([rpcOk({ quoteId: 'q', feeSkipped: 'waived', srcAmountUsd: 6.55, dstAmountUsd: null }), rpcOk({ transaction: 't', feeSkipped: 'no_sol' })])
+  t.after(() => s.stop())
+  const c = createCarbium({ apiKey: KEY, endpoint: await s.start() })
+  const ask = { src_mint: 'a', dst_mint: 'b', amount_in: '1', slippage_bps: 50, user_pubkey: 'HA7t8N44QvoyGyLMYH7NhgiNFeVeUsYQGhtGgMPoQmKa', usd: true }
+  const quote = await c.quote.quote(ask)
+  const skipped: 'waived' | 'no_sol' | undefined = quote.feeSkipped
+  const usd: number | null | undefined = quote.dstAmountUsd
+  assert.deepEqual([skipped, quote.srcAmountUsd, usd], ['waived', 6.55, null])
+  assert.deepEqual((JSON.parse(s.seen[0]!.body) as { params: unknown }).params, ask)
+  const built: 'waived' | 'no_sol' | undefined = (await c.quote.swap({ quote_id: 'q', user_pubkey: ask.user_pubkey })).feeSkipped
+  assert.equal(built, 'no_sol')
+})
+
 test('swap sends fee_payer as given and types the gasless answer: the payer, and the advance and repayment as strings', async (t) => {
   // The service's answer to a real gasless swap that landed, its transaction cut.
   const PAYER = 'cqVSBkuQq8HkkY81uuVbSJGMvV2YJ1inQawDdGjC9P8'

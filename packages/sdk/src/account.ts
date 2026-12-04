@@ -235,12 +235,12 @@ export class CarbiumSession {
     return open('plans', 'GET', '/v1/plans', undefined, options)
   }
 
-  /** GET /v1/signup/challenge: good for 300 s, opens one account at most. */
+  /** GET /v1/signup/challenge: a one-use proof-of-work puzzle, good for 300 s; every pinStart takes a new one, and so does a first wallet sign-in. */
   static signupChallenge(options: SessionOptions = {}): Promise<SignupChallenge> {
     return open('signupChallenge', 'GET', '/v1/signup/challenge', undefined, options)
   }
 
-  /** POST /v1/login/pin: mails a 6-digit code. Every address sends a proof of work from signupChallenge (400 without a valid one); a new address may get 429 (too many new accounts from its network today) or 403. */
+  /** POST /v1/login/pin: mails a 6-digit code. Every address sends a solved signupChallenge and the current terms_version; a refused request mails nothing: 400 without a valid pow or the terms, 429 after 20 sign-in calls from one IP address in 10 minutes, and for a new address 429 at the registration cap, 403 or 409. */
   static pinStart(request: { email: string; terms_version: string; pow: ProofOfWork }, options: SessionOptions = {}): Promise<{ pin_token: string }> {
     return open('pinStart', 'POST', '/v1/login/pin', request, options)
   }

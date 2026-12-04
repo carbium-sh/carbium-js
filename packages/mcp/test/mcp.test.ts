@@ -277,9 +277,28 @@ test('a quote refused as too small carries the error data the guide acts on and 
   assert.match(body['error'] as string, /^amount too small: the output rounds to nothing \(x-request-id: /)
   assert.equal(body['kind'], 'request')
   assert.equal(body['code'], -32602)
-  assert.deepEqual(body['data'], { code: 'dust_amount', why: 'out_within_rounding', min_amount_in: 612597353645 })
+  assert.deepEqual(body['data'], { code: 'dust_amount', why: 'out_within_rounding', min_out_atoms: 11, min_amount_in: 612597353645, usdUnavailable: true })
   assert.equal(body['hint'], 'send at least 612597353645 base units of the source mint, or clearly more')
   assert.equal(door.seen.filter((s) => s.url === '/rpc').length, 1, 'sent once')
+  const priced = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '2' } })
+  const data = (JSON.parse((priced.content as Array<{ text: string }>)[0]!.text.replace('[carbium-mcp] error: ', '')) as Record<string, unknown>)['data']
+  assert.deepEqual(data, { code: 'dust_amount', why: 'out_within_rounding', min_out_atoms: 11, min_amount_in: 612597353645, srcAmountUsd: 0.0004 })
+})
+
+test('a quote takes 18 venue families and the signing wallet: the pin and user_pubkey reach the service, feeSkipped comes back, and 19 labels are refused before any request', async (t) => {
+  const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
+  const base = await door.start()
+  const { client, close } = await connect({ apiKey: SERVICE, ...doorUrls(base) })
+  t.after(async () => { await close(); await door.stop() })
+  const dex = Array.from({ length: 18 }, (_, i) => `v${i}`)
+  const r = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1', dex, user_pubkey: 'w' } })
+  assert.equal(r.isError, undefined, text(r))
+  assert.deepEqual((JSON.parse(door.seen[0]!.body) as { params: unknown }).params, { src_mint: 'a', dst_mint: 'b', amount_in: '1', slippage_bps: 50, dex, user_pubkey: 'w' })
+  assert.equal((r.structuredContent as { result: { feeSkipped?: string } }).result.feeSkipped, 'waived')
+  const over = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1', dex: [...dex, 'v18'] } })
+  assert.equal(over.isError, true)
+  assert.match(text(over), /Input validation error: Invalid arguments for tool carbium_swap/)
+  assert.equal(door.seen.length, 1, 'the refused call sent nothing')
 })
 
 test('a 501 whose served list runs over 32 entries keeps the first 32 and says how many were left out (the whole list came back)', async (t) => {
@@ -358,7 +377,7 @@ test('a gasless swap build: fee_payer reaches the service, the answer carries th
   assert.deepEqual([res['transaction'], res['feePayer'], res['gaslessAdvanceLamports'], res['gaslessReimburseLamports'], (res['routeRerouted'] as { why: string }).why], ['AQID', PAYER, '1488440', '1507945', 'gasless'])
   // skill.md, Fee payer: final at HTTP 200 for gasless_payer_*, token_*, gasless_unsupported, gasless_not_to_sol and payer_not_system; gasless_out_short wants a larger amount or less slippage; any other code: quote again.
   // gasless_quote_stale is a code the router serves that the guide leaves off its final list: quote again.
-  const hints: Array<[string, RegExp]> = [['gasless_payer_unlisted', /^final \(gasless_payer_unlisted\): quoting again does not help; build without fee_payer, or with a payer on Carbium's list$/], ['payer_not_system', /^final \(payer_not_system\)/], ['token_frozen', /^final \(token_frozen\): quoting again does not help$/], ['gasless_unsupported', /quote into SOL again without txVersion 1 or swapTag 1 and with dex pinned, or build without fee_payer/], ['gasless_not_to_sol', /quote into SOL, or build without fee_payer/], ['gasless_out_short', /larger amount or less slippage/], ['swap_tag_unroutable', /without swapTag/], ['gasless_quote_stale', /^no route or an expired quote: quote again/], ['pool_gone', /^no route or an expired quote: quote again/]]
+  const hints: Array<[string, RegExp]> = [['gasless_payer_unlisted', /^final \(gasless_payer_unlisted\): quoting again does not help; build without fee_payer, or with a payer on Carbium's list$/], ['payer_not_system', /^final \(payer_not_system\)/], ['token_frozen', /^final \(token_frozen\): quoting again does not help$/], ['gasless_unsupported', /quote into SOL again without txVersion 1, swapTag 1 or a dex "xmm" pin, or build without fee_payer/], ['gasless_not_to_sol', /quote into SOL, or build without fee_payer/], ['gasless_out_short', /larger amount or less slippage/], ['swap_tag_unroutable', /without swapTag/], ['gasless_quote_stale', /^no route or an expired quote: quote again/], ['pool_gone', /^no route or an expired quote: quote again/]]
   for (const [code, hint] of hints) {
     const e = await client.callTool({ name: 'carbium_swap', arguments: { action: 'build', quote_id: `refuse:${code}`, user_pubkey: 'w', fee_payer: PAYER } })
     assert.equal(e.isError, true, code)

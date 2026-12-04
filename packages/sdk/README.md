@@ -92,6 +92,11 @@ The fee is taken in the token `integratorFee.mint` names. A token fee goes to th
 which must already exist; a fee that cannot be paid is skipped and the swap still lands. A quote with no route under
 `maxAccounts` answers `-32055` (kind `route`): change the ask, a retry gives the same answer.
 
+Name the wallet that will sign with `user_pubkey`: a wallet on Carbium's fee list is quoted with no router fee
+(`platformFee` absent, `feeSkipped: 'waived'`) unless you ask an integrator fee, and a buy of a token whose hook admits
+only holders of a gate token answers `-32098` (`error.data.code` `hook_token_gate`). `usd: true` adds `srcAmountUsd`
+and `dstAmountUsd`, or `usdUnavailable`.
+
 Check the transaction before your wallet signs it. A tampered answer can carry an instruction that takes from your
 wallet, a raised input, a lowered floor, a route leg that spends more than its share, or an output paid to someone else.
 `swapRefusals` reads the bytes; `swapBalanceRefusals` simulates the swap on an RPC you trust (not the one that built it)

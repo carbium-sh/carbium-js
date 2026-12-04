@@ -22,6 +22,15 @@ export function base58Decode(s: string): Uint8Array {
   return new Uint8Array([...new Array<number>(zeros).fill(0), ...bytes.reverse()])
 }
 
+/** A base58 string of exactly 32 bytes: a Solana public key. */
+export function isPublicKey(s: string): boolean {
+  try {
+    return base58Decode(s).length === 32
+  } catch {
+    return false
+  }
+}
+
 export function base58Encode(bytes: Uint8Array): string {
   let zeros = 0
   while (zeros < bytes.length && bytes[zeros] === 0) zeros++

@@ -399,6 +399,27 @@ test('quote --rest asks GET /cq1/quote with the four params and the key in x-api
   assert.ok(get.headers['x-api-key'])
   const both = await run(['quote', 'a', 'b', '1', '--rest', '--dex', 'r-amm'], ENV)
   assert.equal(both.status, 2)
+  const signer = await run(['quote', 'a', 'b', '1', '--rest', '--user-pubkey', 'HA7t8N44QvoyGyLMYH7NhgiNFeVeUsYQGhtGgMPoQmKa'], ENV)
+  assert.equal(signer.status, 2)
+  assert.match(signer.stderr, /drop --dex, --tx-version and --user-pubkey, or drop --rest/)
+})
+
+test('quote --user-pubkey sends the signing wallet and prints feeSkipped; a key that is not 32 base58 bytes ends 2 before any call; --vote says it delivers nothing', async (t) => {
+  const { door: d, run } = await door(t)
+  const W = 'HA7t8N44QvoyGyLMYH7NhgiNFeVeUsYQGhtGgMPoQmKa'
+  const r = await run(['quote', 'a', 'b', '1000', '--user-pubkey', W, '--json'], ENV)
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal((JSON.parse(r.stdout) as { feeSkipped?: string }).feeSkipped, 'waived')
+  const rpc = d.seen.filter((s) => s.url === '/rpc')
+  assert.deepEqual((JSON.parse(rpc.at(-1)!.body) as { params: unknown }).params, { src_mint: 'a', dst_mint: 'b', amount_in: '1000', slippage_bps: 50, user_pubkey: W })
+  for (const bad of ['abc', W + 'x', '0OIl']) {
+    const e = await run(['quote', 'a', 'b', '1000', '--user-pubkey', bad], ENV)
+    assert.equal(e.status, 2, bad)
+    assert.match(e.stderr, /--user-pubkey must be a base58 32-byte public key/)
+  }
+  assert.equal(d.seen.filter((s) => s.url === '/rpc').length, rpc.length, 'no call for a bad key')
+  const help = await run(['stream', 'tail', '--help'])
+  assert.match(help.stdout, /--vote\s+vote transactions: accepted, but since Alpenglow blocks carry none/)
 })
 
 test('stream tail --tx-exclude alone says it is a heavy stream; ws tail block refuses --commitment processed', async (t) => {

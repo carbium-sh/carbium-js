@@ -9,7 +9,7 @@ export interface DoorOptions {
   access?: 'full' | 'read'
   /** Calls with no key have used up the public limit: each gets 429 PUBLIC_LIMITED. */
   publicLimited?: boolean
-  /** quote is refused as too small, as the service answers a dust amount: 400 -32602 with error.data.min_amount_in. */
+  /** quote is refused as too small, as the service answers a dust amount: 400 -32602 with error.data.min_amount_in, and srcAmountUsd, or usdUnavailable for an amount_in of 1. */
   quoteDust?: boolean
   /** getProgramAccounts is refused as a shape the door does not serve: 501 -32004 with error.data field, value and 100 served values. */
   unservedShape?: boolean
@@ -26,6 +26,7 @@ export function plantedDoor(o: DoorOptions): PlantedServer {
     if (p === '/rpc') {
       const body = JSON.parse(req.body) as { id: number; method: string; params?: unknown[] }
       const ok = (result: unknown): Reply => ({ status: 200, body: { jsonrpc: '2.0', id: body.id, result } })
+      const quote = (body.params ?? {}) as unknown as { amount_in?: string; user_pubkey?: string }
       if (!req.headers['x-api-key']) {
         if (!PUBLIC_METHODS.includes(body.method)) return { status: 401, body: { jsonrpc: '2.0', id: body.id, error: { code: -32001, message: 'this call needs an api key: calls with no key serve only the public methods; get a free key at carbium.sh', data: { reason: 'KEY_REQUIRED', retryable: false } } } }
         if (o.publicLimited) return { status: 429, headers: { 'retry-after': '1', 'retry-after-ms': '600' }, body: { jsonrpc: '2.0', id: body.id, error: { code: -32005, message: 'no-key limit for your address reached; retry after Retry-After, or use a free api key for a limit of your own', data: { reason: 'PUBLIC_LIMITED', retryable: true } } } }
@@ -39,8 +40,9 @@ export function plantedDoor(o: DoorOptions): PlantedServer {
         case 'getProgramAccounts': if (o.unservedShape) return { status: 501, body: { jsonrpc: '2.0', id: body.id, error: { code: -32004, message: "commitment 'root' is not served for getProgramAccounts; use processed, confirmed or finalized", data: { reason: 'UNSUPPORTED_SHAPE', field: 'commitment', value: 'root', served: Array.from({ length: 100 }, (_, i) => `v${i}`) } } } }
           return ok([{ pubkey: 'p', account: { lamports: 1, owner: 'o', data: ['', 'base64'], executable: false, rentEpoch: 0 } }])
         case 'getBlock': return ok({ blockhash: 'b', previousBlockhash: 'a', parentSlot: 1, blockHeight: 1, blockTime: 1, signatures: ['s1', 's2'] })
-        case 'quote': if (o.quoteDust) return { status: 400, body: { jsonrpc: '2.0', id: body.id, error: { code: -32602, message: 'amount too small: the output rounds to nothing', data: { status: 422, code: 'dust_amount', why: 'out_within_rounding', min_out_atoms: 11, min_amount_in: 612597353645 } } } }
-          return ok({ quoteId: 'q1', srcAmountIn: '1', destAmountOut: '2', minAmountOut: '1', slippageBps: 50, swapMode: 'BaseIn', inputMint: 'a', outputMint: 'b', routePlan: [] })
+        case 'quote': if (o.quoteDust) return { status: 400, body: { jsonrpc: '2.0', id: body.id, error: { code: -32602, message: 'amount too small: the output rounds to nothing', data: { status: 422, code: 'dust_amount', why: 'out_within_rounding', min_out_atoms: 11, min_amount_in: 612597353645, ...(quote.amount_in === '1' ? { usdUnavailable: true } : { srcAmountUsd: 0.0004 }) } } } }
+          // A user_pubkey on the fee list is quoted with no router fee.
+          return ok({ quoteId: 'q1', srcAmountIn: '1', destAmountOut: '2', minAmountOut: '1', slippageBps: 50, swapMode: 'BaseIn', inputMint: 'a', outputMint: 'b', routePlan: [], ...(quote.user_pubkey ? { feeSkipped: 'waived' } : {}) })
         case 'swap': {
           // quote_id refuse:<code> answers the router's refusal as services.carbium.sh served it on 2 Dec 2026; fee_payer adds the gasless fields.
           const ask = (body.params ?? {}) as unknown as { quote_id?: string; fee_payer?: string }

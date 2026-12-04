@@ -514,7 +514,7 @@ export interface QuoteParams {
   /** Base units; a decimal string above 2^53. */
   amount_in: number | string
   slippage_bps: number
-  /** One venue family label or 1 to 17 of them; `dexes` is its alias. */
+  /** One venue family label or 1 to 18 of them; `dexes` is its alias. */
   dex?: string | string[]
   dexes?: string | string[]
   txVersion?: 0 | 1
@@ -525,6 +525,14 @@ export interface QuoteParams {
   integrator_fee_bps?: number | string
   /** The wallet that receives the fee: a wallet address, not a token account. A token fee goes to the wallet's associated token account for integratorFee.mint, which must already exist; a fee that cannot be paid is skipped and the swap still lands. */
   integrator_fee_account?: Base58
+  /**
+   * The wallet that will sign the swap. One on Carbium's fee list is quoted with no router fee (platformFee absent, feeSkipped
+   * 'waived') unless an integrator fee is asked; a buy of a token whose hook admits only holders of a gate token answers
+   * -32098 (error.data.code hook_token_gate). Not a valid key: -32602.
+   */
+  user_pubkey?: Base58
+  /** true adds srcAmountUsd and dstAmountUsd, or usdUnavailable, to the answer and to a refusal's error.data. Slower: ask it only where you show the value. */
+  usd?: boolean
 }
 export interface RouteLeg {
   hop: number
@@ -541,7 +549,15 @@ export interface Quote {
   outputMint: Base58
   routePlan: RouteLeg[]
   quoteId: string
+  /** The router fee; absent when feeSkipped names why none is taken. */
   platformFee?: { amount: string; feeBps: number; mint: Base58 }
+  /** Only when the route carries no router fee: 'waived', user_pubkey is on Carbium's fee list; 'no_sol', none is due on this route. */
+  feeSkipped?: 'waived' | 'no_sol'
+  /** Only with usd: true. The USD value of amount_in and of destAmountOut (net of fees); null where that side has no market price. */
+  srcAmountUsd?: number | null
+  dstAmountUsd?: number | null
+  /** Only with usd: true, when the engine could not price the quote; then neither USD field is sent. */
+  usdUnavailable?: true
   /** Present when an integrator fee above 0 was asked, in the token mint names; destAmountOut and minAmountOut are what the trader receives after it. */
   integratorFee?: { amount: string; feeBps: number; mint: Base58; account: Base58 }
   txVersion?: 1
@@ -574,6 +590,8 @@ export interface Swap {
   ataCreates: number
   txVersion?: 1
   swapTag?: 1
+  /** Only when the transaction carries no router fee: 'waived', user_pubkey is on Carbium's fee list; 'no_sol', none is due on this route. */
+  feeSkipped?: 'waived' | 'no_sol'
   /**
    * why is the build refusal that set the reroute off: gasless on a fee_payer build, unless a further reroute names its own.
    * deadPool is left out when the reroute came from an oversized transaction, the account cap or a gasless build.

@@ -130,10 +130,10 @@ export function errorResult(redactor: Redactor, message: string, detail?: Record
   return { content: [{ type: 'text', text: `[carbium-mcp] error: ${JSON.stringify(body)}` }], isError: true }
 }
 
-// The error.data fields skill.md tells a caller to act on (reason and retryAfterMs travel on their own); a string or a
-// number, and only a 501's served values as a list of them, never an object or the logs.
-const DATA_FIELDS = ['code', 'why', 'direct_why', 'min_amount_in', 'max_amount_in', 'max_out', 'contextSlot', 'gate_mint', 'gate_min', 'holding', 'gate_decimals', 'field', 'value', 'served'] as const
-const plain = (v: unknown): boolean => typeof v === 'string' || typeof v === 'number'
+// The error.data fields skill.md tells a caller to act on (reason and retryAfterMs travel on their own); a string, a
+// number or a boolean, and only a 501's served values as a list of them, never an object or the logs.
+const DATA_FIELDS = ['code', 'why', 'direct_why', 'min_amount_in', 'max_amount_in', 'max_out', 'min_out_atoms', 'srcAmountUsd', 'usdUnavailable', 'contextSlot', 'gate_mint', 'gate_min', 'holding', 'gate_decimals', 'field', 'value', 'served'] as const
+const plain = (v: unknown): boolean => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
 
 /** Turns anything thrown by a tool into an isError result with the service's own fields and one hint. */
 export function failure(redactor: Redactor, e: unknown): CallToolResult {
@@ -160,7 +160,7 @@ export function failure(redactor: Redactor, e: unknown): CallToolResult {
     const rc = e.code === -32093 && e.httpStatus === 200 && typeof data['code'] === 'string' ? data['code'] : ''
     const fixes: Record<string, string> = {
       gasless_out_short: 'the gasless build falls short: quote again with a larger amount or less slippage',
-      gasless_unsupported: 'this quote cannot be built gasless: quote into SOL again without txVersion 1 or swapTag 1 and with dex pinned, or build without fee_payer',
+      gasless_unsupported: 'this quote cannot be built gasless: quote into SOL again without txVersion 1, swapTag 1 or a dex "xmm" pin, or build without fee_payer',
       gasless_not_to_sol: 'a gasless build needs a quote into SOL: quote into SOL, or build without fee_payer',
       swap_tag_unroutable: 'this route has no tagged form: pin dex, change the amount, or quote without swapTag',
     }

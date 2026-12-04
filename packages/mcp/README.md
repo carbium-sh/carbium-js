@@ -141,7 +141,7 @@ and `carbium_dca` are left out, and no instruction or description names them. Wi
 | `carbium_dca` | DCA reads (quote, positions, history, position, health) and unsigned builds (open, update, withdraw, close) | none |
 | `carbium_rpc` | any served Solana JSON-RPC read method with positional params; `sendTransaction` is not offered | service; none for `getHealth`, `getVersion`, `getSlot`, `getBlockHeight`, `getEpochInfo`, `getLatestBlockhash`, `isBlockhashValid`, `getGenesisHash` |
 | `carbium_das` | the ten DAS methods with one params object (Helius field names) | service |
-| `carbium_swap` | quote, prices, health, and `build`: one unsigned swap transaction for `user_pubkey`; with `fee_payer` (a payer on Carbium's list), a gasless swap into SOL that the payer and the wallet both sign, its answer carrying `feePayer`, `gaslessAdvanceLamports` and `gaslessReimburseLamports` | none, or service (quote scope) |
+| `carbium_swap` | quote (with `user_pubkey`, a wallet on Carbium's fee list is quoted with no router fee), prices, health, and `build`: one unsigned swap transaction for `user_pubkey`; with `fee_payer` (a payer on Carbium's list), a gasless swap into SOL that the payer and the wallet both sign, its answer carrying `feePayer`, `gaslessAdvanceLamports` and `gaslessReimburseLamports` | none, or service (quote scope) |
 | `carbium_account` | whoami, overview, balance, keys_list, usage (daily, per key, load, hourly, latency, quote), webhooks, modules, invoices, payments, crypto_intent, activity | account |
 | `carbium_account_write` | webhook pause, resume and test; key caps, limits, scope and allowlist; enable a free module plan | account, full access, writes on |
 
@@ -158,8 +158,8 @@ short untrusted-data note, and over 60,000 characters only that note and a hint 
 are stripped from every string before keys are redacted, and free-text fields (names, symbols, descriptions, URIs,
 memos, log lines) are capped. Failures come back as `isError`
 results with the service's kind, code, reason, request id, the error data fields carbium.sh/skill.md tells a caller to act
-on (code, why, direct_why, min_amount_in, max_amount_in, max_out, contextSlot, gate_mint, gate_min, holding,
-gate_decimals, and a 501's field, value and served) and one hint; a swap refusal the guide calls final says that quoting
+on (code, why, direct_why, min_amount_in, max_amount_in, max_out, min_out_atoms, srcAmountUsd, usdUnavailable,
+contextSlot, gate_mint, gate_min, holding, gate_decimals, and a 501's field, value and served) and one hint; a swap refusal the guide calls final says that quoting
 again does not help. Keys, account keys and webhook secrets are
 redacted from every byte that leaves the server, errors included.
 
