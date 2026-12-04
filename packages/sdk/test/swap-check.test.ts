@@ -13,6 +13,7 @@ import { PlantedServer, rpcOk } from './helpers/planted.ts'
 interface Fixture { name: string; user: string; feePayer?: string; quote: Quote; transaction: string }
 const { swaps } = JSON.parse(readFileSync(new URL('swaps.json', import.meta.url), 'utf8')) as { swaps: Fixture[] }
 const [meteora, clmm, pancake, integrated, v1sol, v1usdc, , gasless] = swaps as [Fixture, Fixture, Fixture, Fixture, Fixture, Fixture, Fixture, Fixture]
+const xmm = swaps.find((f) => f.name.includes('one leg on xMM'))!
 const SYSTEM = '11111111111111111111111111111111', TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', BUDGET = 'ComputeBudget111111111111111111111111111111'
 const ATTACKER = getAddressDecoder().decode(new Uint8Array(32).fill(9)), FEE_PAYER = getAddressDecoder().decode(new Uint8Array(32).fill(7))
 const ROUTER = 'cqXpiki8fwAWY72xtzqPLmstzf3MZ4kjJBhRatZrWMs'
@@ -125,6 +126,10 @@ test('a tampered swap is refused before signing, each change for its own reason'
     ['a raised input', clmm, (m) => le(router(m), 1, BigInt(clmm.quote.srcAmountIn) + 1n, 8), /an input of \d+, not the quote's/],
     ['a floor one under the minimum', clmm, (m) => le(router(m), 9, BigInt(clmm.quote.minAmountOut) - 1n, 8), /a floor of \d+, under/],
     ['a slippage of 100%', meteora, (m) => le(router(m), 17, 10000n, 2), /a floor of 0, under/],
+    ['an xMM leg: a raised input', xmm, (m) => le(router(m), 1, BigInt(xmm.quote.srcAmountIn) + 1n, 8), /an input of \d+, not the quote's/],
+    ['an xMM leg: a floor one under the minimum', xmm, (m) => le(router(m), 9, BigInt(xmm.quote.minAmountOut) - 1n, 8), /a floor of \d+, under/],
+    // Venue 39 as the router read it before 2 Dec 2026, with one field byte after the venue: no longer a leg the router takes.
+    ['an xMM leg with a field byte', xmm, (m) => { const d = router(m); assert.equal(d[23], 39); routerIx(m).data = Uint8Array.from([...d.slice(0, 24), 0, ...d.slice(24)]) }, /bytes past the end of the router instruction/],
     ['a minimum of your own above the quote', clmm, () => {}, new RegExp(`a floor of ${clmm.quote.minAmountOut}, under ${BigInt(clmm.quote.minAmountOut) + 1n}`), { minAmountOut: BigInt(clmm.quote.minAmountOut) + 1n }],
     ['an added SOL transfer', clmm, (m) => m.instructions.unshift({ programAddressIndex: addKey(m, SYSTEM), accountIndices: [0, 0], data: Uint8Array.from([2, 0, 0, 0, 0, 202, 154, 59, 0, 0, 0, 0]) }), /an instruction a swap does not need/],
     ['an added token approve', clmm, (m) => m.instructions.unshift({ programAddressIndex: addKey(m, TOKEN), accountIndices: [4, 0, 0], data: Uint8Array.from([4, 255, 255, 255, 255, 255, 255, 255, 255]) }), /an instruction a swap does not need/],
