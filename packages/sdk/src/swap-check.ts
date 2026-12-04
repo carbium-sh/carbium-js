@@ -163,10 +163,10 @@ function messageV1(r: Reader): Message {
 
 // The router's venues (cqxp-pid route.rs) by the bytes of their leg fields. Venues 3, 4, 24 and 25 (concentrated liquidity)
 // and 10 and 32 (Whirlpool) carry an exact-output flag or a price limit and are read field by field. 16 was never built.
-const EMPTY = new Set([0, 1, 2, 5, 6, 7, 8, 9, 11, 12, 13, 14, 28, 29, 30, 31, 33, 36, 37])
+const EMPTY = new Set([0, 1, 2, 5, 6, 7, 8, 9, 11, 12, 13, 14, 28, 29, 30, 31, 33, 36, 37, 39])
 const CLMM = new Set([3, 4, 24, 25])
 const WHIRLPOOL = new Set([10, 32])
-const FIELDS: Record<number, number> = { 15: 2, 17: 3, 18: 2, 19: 3, 20: 2, 21: 2, 22: 2, 23: 2, 26: 1, 27: 2, 34: 2, 35: 1, 38: 1, 39: 1 }
+const FIELDS: Record<number, number> = { 15: 2, 17: 3, 18: 2, 19: 3, 20: 2, 21: 2, 22: 2, 23: 2, 26: 1, 27: 2, 34: 2, 35: 1, 38: 1 }
 
 /** One leg of a full route body: its venue and fields, then percent, input index, output index and last-percent flag. */
 function leg(r: Reader, why: string[]): void {

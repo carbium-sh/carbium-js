@@ -1,8 +1,8 @@
-// The checks before signing a swap. swapRefusals against nine real unsigned swap answers (test/swaps.json: four version 0
-// with router forms 1, 2 and 4, concentrated-liquidity and Whirlpool legs and an integrator fee, three version 1, and two
-// gasless builds behind a fee payer), the compact form 3 laid out as cqxp-pid compact.rs reads it (the service has not served
-// one), and copies with one thing changed, each refused for its own reason; swapBalanceRefusals through a client against
-// scripted simulation answers.
+// The checks before signing a swap. swapRefusals against ten real unsigned swap answers (test/swaps.json: four version 0
+// with router forms 1, 2 and 4, concentrated-liquidity and Whirlpool legs and an integrator fee, three version 1, two
+// gasless builds behind a fee payer, and one leg on xMM, venue 39, which has no leg fields), the compact form 3 laid out
+// as cqxp-pid compact.rs reads it (the service has not served one), and copies with one thing changed, each refused for
+// its own reason; swapBalanceRefusals through a client against scripted simulation answers.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -210,7 +210,7 @@ test('a tampered swap is refused before signing, each change for its own reason'
   }
   // A priority fee at your cap passes; honest compact legs pass (a Whirlpool leg and venue 38 carry one byte more).
   assert.deepEqual(swapRefusals(clmm.transaction, check(clmm, { maxPriorityLamports: fee })), [])
-  for (const [legs, bytes] of [[1, [4]], [2, [9, 3]], [2, [10, 1, 24]], [1, [38, 2]]] as Array<[number, number[]]>) {
+  for (const [legs, bytes] of [[1, [4]], [2, [9, 3]], [2, [10, 1, 24]], [1, [38, 2]], [1, [39]]] as Array<[number, number[]]>) {
     const m = open(clmm)
     compact(m, 0b101, legs, bytes)
     assert.deepEqual(swapRefusals(close(m), check(clmm)), [], `compact ${bytes}`)
