@@ -775,10 +775,12 @@ test('swap build --fee-payer sends fee_payer and prints the payer, its advance a
   const j = await run(['swap', 'build', 'q1', 'w', '--fee-payer', P, '--json'], ENV)
   const built = JSON.parse(j.stdout) as Record<string, unknown>
   assert.deepEqual([built['feePayer'], built['gaslessAdvanceLamports'], built['gaslessReimburseLamports']], [P, '1488440', '1507945'])
-  const plain = await run(['swap', 'build', 'q1', 'w'], ENV)
+  const plain = await run(['swap', 'build', 'q1', 'w', '--out', join(dir, 'plain.b64')], ENV)
   assert.equal(plain.status, 0, plain.stderr)
   assert.deepEqual(swaps().at(-1), { quote_id: 'q1', user_pubkey: 'w' })
   assert.doesNotMatch(plain.stdout, /feePayer|gasless/)
+  assert.match(plain.stderr, /sign it with your wallet and send it before block height 5/)
+  assert.doesNotMatch(plain.stderr, /fee payer/)
   const calls = swaps().length
   for (const bad of ['P', P + 'x', '0OIl']) {
     const e = await run(['swap', 'build', 'q1', 'w', '--fee-payer', bad], ENV)
@@ -804,7 +806,7 @@ test('usage --quote reads GET /v1/usage/quote with --from, --to and --key-id, sh
 test('a router refusal (-32093 at HTTP 200) says what to do by its error.data.code, as carbium.sh\'s guide does; --json carries the code', async (t) => {
   const { run } = await door(t)
   // gasless_quote_stale is a code the router serves that the guide leaves off its final list: quote again.
-  const hints: Array<[string, RegExp]> = [['gasless_payer_unlisted', /^final \(gasless_payer_unlisted\): quoting again does not help; build without fee_payer, or with a payer on Carbium's list$/], ['payer_not_system', /^final \(payer_not_system\)/], ['token_frozen', /^final \(token_frozen\): quoting again does not help$/], ['gasless_unsupported', /quote into SOL again without txVersion 1, swapTag 1 or a dex "xmm" pin, or build without fee_payer/], ['gasless_not_to_sol', /quote into SOL, or build without fee_payer/], ['gasless_out_short', /larger amount or less slippage/], ['swap_tag_unroutable', /without swapTag/], ['gasless_quote_stale', /^no route or an expired quote: quote again/], ['pool_gone', /^no route or an expired quote: quote again/]]
+  const hints: Array<[string, RegExp]> = [['gasless_payer_unlisted', /^final \(gasless_payer_unlisted\): quoting again does not help; build without fee_payer, or with a payer on Carbium's list$/], ['payer_not_system', /^final \(payer_not_system\)/], ['token_frozen', /^final \(token_frozen\): quoting again does not help$/], ['gasless_unsupported', /quote into SOL again without txVersion 1, swapTag 1, maxAccounts, an integrator fee or a dex "xmm" pin, or build without fee_payer/], ['gasless_not_to_sol', /quote into SOL, or build without fee_payer/], ['gasless_out_short', /larger amount or less slippage/], ['swap_tag_unroutable', /without swapTag/], ['gasless_quote_stale', /^no route or an expired quote: quote again/], ['pool_gone', /^no route or an expired quote: quote again/]]
   for (const [code, hint] of hints) {
     const r = await run(['swap', 'build', `refuse:${code}`, 'w'], ENV)
     assert.equal(r.status, 1, r.stderr); noKey(r, code)

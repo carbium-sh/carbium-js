@@ -108,7 +108,7 @@ New service keys and webhook secrets are stored in the profile or written to a n
 `webhooks update` refuses it when the webhook has one. `swap build` and `dca build ...` return one unsigned transaction as
 base64 for your own wallet to sign and send; the CLI never sends. With `--fee-payer` (a payer on Carbium's list), the
 build is gasless into SOL: the payer signs too, and the answer names it with its advance and repayment. A build the router
-refuses prints what to do: stop, change the quote, or quote again. `sendTransaction` and the DCA send route are not
+refuses with `-32093` names what to do: stop, change the quote, or quote again. `sendTransaction` and the DCA send route are not
 offered. Expensive shapes (`getProgramAccounts` without filters, token scans without a mint, `getTransactionsForAddress`
 walks, a full `getBlock`, `getMultipleAccounts` over 100 keys at 10 credits a key) stop with their cost unless you pass `--confirm-cost`.
 

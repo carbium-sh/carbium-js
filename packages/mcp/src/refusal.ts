@@ -8,7 +8,7 @@ export const ROUTE_AGAIN = 'no route or an expired quote: quote again with anoth
 
 const FIXES: Readonly<Record<string, string>> = {
   gasless_out_short: 'the gasless build falls short: quote again with a larger amount or less slippage',
-  gasless_unsupported: 'this quote cannot be built gasless: quote into SOL again without txVersion 1, swapTag 1 or a dex "xmm" pin, or build without fee_payer',
+  gasless_unsupported: 'this quote cannot be built gasless: quote into SOL again without txVersion 1, swapTag 1, maxAccounts, an integrator fee or a dex "xmm" pin, or build without fee_payer',
   gasless_not_to_sol: 'a gasless build needs a quote into SOL: quote into SOL, or build without fee_payer',
   swap_tag_unroutable: 'this route has no tagged form: pin dex, change the amount, or quote without swapTag',
 }
