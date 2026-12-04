@@ -271,7 +271,7 @@ test('a quote refused as too small carries the error data the guide acts on and 
   const base = await door.start()
   const { client, close } = await connect({ apiKey: SERVICE, ...doorUrls(base) })
   t.after(async () => { await close(); await door.stop() })
-  const r = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1' } })
+  const r = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1', usd: true } })
   assert.equal(r.isError, true)
   const body = JSON.parse((r.content as Array<{ text: string }>)[0]!.text.replace('[carbium-mcp] error: ', '')) as Record<string, unknown>
   assert.match(body['error'] as string, /^amount too small: the output rounds to nothing \(x-request-id: /)
@@ -280,9 +280,13 @@ test('a quote refused as too small carries the error data the guide acts on and 
   assert.deepEqual(body['data'], { code: 'dust_amount', why: 'out_within_rounding', min_out_atoms: 11, min_amount_in: 612597353645, usdUnavailable: true })
   assert.equal(body['hint'], 'send at least 612597353645 base units of the source mint, or clearly more')
   assert.equal(door.seen.filter((s) => s.url === '/rpc').length, 1, 'sent once')
-  const priced = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '2' } })
-  const data = (JSON.parse((priced.content as Array<{ text: string }>)[0]!.text.replace('[carbium-mcp] error: ', '')) as Record<string, unknown>)['data']
-  assert.deepEqual(data, { code: 'dust_amount', why: 'out_within_rounding', min_out_atoms: 11, min_amount_in: 612597353645, srcAmountUsd: 0.0004 })
+  const data = async (args: Record<string, unknown>): Promise<unknown> => {
+    const e = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '2', ...args } })
+    return (JSON.parse((e.content as Array<{ text: string }>)[0]!.text.replace('[carbium-mcp] error: ', '')) as Record<string, unknown>)['data']
+  }
+  assert.deepEqual(await data({ usd: true }), { code: 'dust_amount', why: 'out_within_rounding', min_out_atoms: 11, min_amount_in: 612597353645, srcAmountUsd: 0.0004 })
+  assert.equal(JSON.parse(door.seen.at(-1)!.body).params.usd, true, 'usd reaches the service')
+  assert.deepEqual(await data({}), { code: 'dust_amount', why: 'out_within_rounding', min_out_atoms: 11, min_amount_in: 612597353645 }, 'no usd, no USD values')
 })
 
 test('a quote takes 18 venue families, the signing wallet and xmm: the pin, user_pubkey and xmm reach the service, feeSkipped comes back, and 19 labels are refused before any request', async (t) => {

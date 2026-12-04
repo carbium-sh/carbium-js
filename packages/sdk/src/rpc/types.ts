@@ -527,11 +527,11 @@ export interface QuoteParams {
   integrator_fee_account?: Base58
   /**
    * The wallet that will sign the swap. One on Carbium's fee list is quoted with no router fee (platformFee absent, feeSkipped
-   * 'waived') unless an integrator fee is asked; a buy of a token whose hook admits only holders of a gate token answers
-   * -32098 (error.data.code hook_token_gate). Not a valid key: -32602.
+   * 'waived') unless an integrator fee is asked; a buy of a token whose hook admits only holders of a gate token this wallet
+   * lacks answers -32098 (error.data.code hook_token_gate). Not a valid key: -32602.
    */
   user_pubkey?: Base58
-  /** true adds srcAmountUsd and dstAmountUsd, or usdUnavailable, to the answer and to a refusal's error.data. Slower: ask it only where you show the value. */
+  /** true adds srcAmountUsd and dstAmountUsd, or usdUnavailable, to the answer, and srcAmountUsd or usdUnavailable to the error.data of the engine's -32051, -32053 and amount-too-small refusals. Slower: ask it only where you show the value. */
   usd?: boolean
   /** 0 keeps the xMM venue (SOL/USDC) out of the route; 1 or absent lets the router take an xMM leg where it pays more. A quote with txVersion 1, swapTag 1 or an integrator fee never takes one. */
   xmm?: 0 | 1
