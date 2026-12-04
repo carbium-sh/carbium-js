@@ -562,7 +562,7 @@ test('every command path runs against the local servers: one fixture each, the p
     logout: [{}], whoami: [{}, { args: ['--activity'] }], 'keys save': [{ args: ['main'], input: SERVICE + '\n' }],
     rpc: [...['getSlot', 'getHealth', 'getVersion', 'getLatestBlockhash', 'getBlock 7', 'getTransaction sig', 'getSignaturesForAddress a', 'getProgramAccounts p --confirm-cost', 'getEpochInfo', 'getVoteAccounts', 'getClusterNodes', 'getAccountInfo 11111111111111111111111111111111'].map((m) => ({ args: m.split(' ') })), { args: ['getBalance', 'x'], status: 1, check: (r) => assert.match(r.stderr, /Invalid param/) }],
     'rpc list': [{}], das: [{ args: ['getAsset', 'id=x'] }, { args: ['getTokenAccounts', 'owner=o', 'limit=5'] }], 'das list': [{}],
-    quote: [{ args: ['a', 'b', '1000'] }, { args: ['a', 'b', '1000', '--rest'] }], 'swap build': [{ args: ['q1', 'w'] }, { args: ['q1', 'w', '--fee-payer', 'P'] }, { args: ['refuse:token_x', 'w'], status: 1 }], prices: [{ args: ['a', 'b'] }], health: [{}], test: [{}],
+    quote: [{ args: ['a', 'b', '1000'] }, { args: ['a', 'b', '1000', '--rest'] }], 'swap build': [{ args: ['q1', 'w'] }, { args: ['q1', 'w', '--fee-payer', 'cqVSBkuQq8HkkY81uuVbSJGMvV2YJ1inQawDdGjC9P8'] }, { args: ['refuse:token_x', 'w'], status: 1 }], prices: [{ args: ['a', 'b'] }], health: [{}], test: [{}],
     'ws tail': [tail('slot', '--count', '2'), tail('root', '--count', '1'), tail('slotsUpdates', '--count', '1'), tail('account', 'Acc1', '--count', '1'), tail('program', 'Prog1', '--count', '1'), tail('logs', 'all', '--count', '1'), tail('signature', 'Sig1'), tail('block', 'all', '--count', '1', '--commitment', 'finalized')],
     'stream tail': [nonzero('--slots', '--count', '1')], 'stream slot': [nonzero()], 'stream block-height': [nonzero()], 'stream latest-blockhash': [nonzero()], 'stream blockhash-valid': [nonzero('h')], 'stream version': [nonzero()], 'stream ping': [nonzero('1')], 'stream replay-info': [nonzero()],
     'keys list': [{}], 'keys create': [{ args: ['--name', 'x'] }], 'keys rotate': [{ args: ['42'] }], 'keys revoke': [{ args: ['42'] }], 'keys delete': [{ args: ['42'] }], 'keys rename': [{ args: ['1', 'n'] }], 'keys scope': [{ args: ['1', 'rpc,das'] }], 'keys caps': [{ args: ['1'] }, { args: ['1', '--set', 'das=5'] }], 'keys allowlist': [{ args: ['1'] }, { args: ['1', '--add', '203.0.113.7'] }], 'keys limits': [{ args: ['1', '--max-inflight', '0'] }],
@@ -763,7 +763,7 @@ test('a quote refused as too small names the least amount in to send (it showed 
   assert.equal((JSON.parse(j.stderr.trim().split('\n').at(-1) ?? '') as { error: { data: { min_amount_in: number } } }).error.data.min_amount_in, 612597353645)
 })
 
-test('swap build --fee-payer sends fee_payer and prints the payer, its advance and its repayment; --out says both sign; without it no fee_payer goes out', async (t) => {
+test('swap build --fee-payer sends fee_payer and prints the payer, its advance and its repayment; --out says both sign; without it no fee_payer goes out; a payer that is not 32 base58 bytes ends 2 before any call', async (t) => {
   const { door: d, run, dir } = await door(t)
   const P = 'cqVSBkuQq8HkkY81uuVbSJGMvV2YJ1inQawDdGjC9P8'
   const swaps = (): Array<Record<string, unknown>> => rpcCalls(d).filter((c) => c.method === 'swap').map((c) => c.params as unknown as Record<string, unknown>)
@@ -779,6 +779,13 @@ test('swap build --fee-payer sends fee_payer and prints the payer, its advance a
   assert.equal(plain.status, 0, plain.stderr)
   assert.deepEqual(swaps().at(-1), { quote_id: 'q1', user_pubkey: 'w' })
   assert.doesNotMatch(plain.stdout, /feePayer|gasless/)
+  const calls = swaps().length
+  for (const bad of ['P', P + 'x', '0OIl']) {
+    const e = await run(['swap', 'build', 'q1', 'w', '--fee-payer', bad], ENV)
+    assert.equal(e.status, 2, bad)
+    assert.match(e.stderr, /--fee-payer must be a base58 32-byte public key/)
+  }
+  assert.equal(swaps().length, calls, 'no call for a bad payer')
   noSend(d.seen)
 })
 

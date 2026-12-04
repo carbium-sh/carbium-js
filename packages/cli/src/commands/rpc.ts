@@ -124,6 +124,7 @@ const rpcCommands: Command[] = [
       if (!quote_id || !user_pubkey) throw new CliError(EXIT.usage, 'usage: carbium swap build <quote_id> <user_pubkey>')
       const cu = ctx.str('cu-price')
       const payer = ctx.str('fee-payer')
+      if (payer !== undefined && !isPublicKey(payer)) throw new CliError(EXIT.usage, '--fee-payer must be a base58 32-byte public key')
       const built = await ctx.carbium().quote.swap({ quote_id, user_pubkey, ...(cu ? { compute_unit_price_micro_lamports: Number(cu) } : {}), ...(payer ? { fee_payer: payer } : {}) })
       const out = ctx.str('out')
       if (out) {
