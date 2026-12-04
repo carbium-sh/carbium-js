@@ -91,7 +91,7 @@ register([
       'tx-required': { type: 'string', value: '<pubkeys>', help: 'transactions that include all of these accounts' },
       'tx-exclude': { type: 'string', value: '<pubkeys>', help: 'transactions that include none of these accounts' },
       'tx-status': { type: 'boolean', help: 'transaction statuses instead of full transactions' },
-      vote: { type: 'boolean', help: 'include vote transactions' },
+      vote: { type: 'boolean', help: 'vote transactions: accepted, but since Alpenglow blocks carry none' },
       failed: { type: 'boolean', help: 'include failed transactions' },
       slots: { type: 'boolean', help: 'slot updates' },
       'blocks-meta': { type: 'boolean', help: 'block metadata' },
