@@ -533,6 +533,8 @@ export interface QuoteParams {
   user_pubkey?: Base58
   /** true adds srcAmountUsd and dstAmountUsd, or usdUnavailable, to the answer and to a refusal's error.data. Slower: ask it only where you show the value. */
   usd?: boolean
+  /** 0 keeps the xMM venue (SOL/USDC) out of the route; 1 or absent lets the router take an xMM leg where it pays more. A quote with txVersion 1, swapTag 1 or an integrator fee never takes one. */
+  xmm?: 0 | 1
 }
 export interface RouteLeg {
   hop: number

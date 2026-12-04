@@ -95,7 +95,7 @@ which must already exist; a fee that cannot be paid is skipped and the swap stil
 Name the wallet that will sign with `user_pubkey`: a wallet on Carbium's fee list is quoted with no router fee
 (`platformFee` absent, `feeSkipped: 'waived'`) unless you ask an integrator fee, and a buy of a token whose hook admits
 only holders of a gate token answers `-32098` (`error.data.code` `hook_token_gate`). `usd: true` adds `srcAmountUsd`
-and `dstAmountUsd`, or `usdUnavailable`.
+and `dstAmountUsd`, or `usdUnavailable`. `xmm: 0` keeps the xMM venue (SOL/USDC) out of the route.
 
 Check the transaction before your wallet signs it. A tampered answer can carry an instruction that takes from your
 wallet, a raised input, a lowered floor, a route leg that spends more than its share, or an output paid to someone else.
