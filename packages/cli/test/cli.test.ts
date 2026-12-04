@@ -562,12 +562,12 @@ test('every command path runs against the local servers: one fixture each, the p
     logout: [{}], whoami: [{}, { args: ['--activity'] }], 'keys save': [{ args: ['main'], input: SERVICE + '\n' }],
     rpc: [...['getSlot', 'getHealth', 'getVersion', 'getLatestBlockhash', 'getBlock 7', 'getTransaction sig', 'getSignaturesForAddress a', 'getProgramAccounts p --confirm-cost', 'getEpochInfo', 'getVoteAccounts', 'getClusterNodes', 'getAccountInfo 11111111111111111111111111111111'].map((m) => ({ args: m.split(' ') })), { args: ['getBalance', 'x'], status: 1, check: (r) => assert.match(r.stderr, /Invalid param/) }],
     'rpc list': [{}], das: [{ args: ['getAsset', 'id=x'] }, { args: ['getTokenAccounts', 'owner=o', 'limit=5'] }], 'das list': [{}],
-    quote: [{ args: ['a', 'b', '1000'] }, { args: ['a', 'b', '1000', '--rest'] }], 'swap build': [{ args: ['q1', 'w'] }], prices: [{ args: ['a', 'b'] }], health: [{}], test: [{}],
+    quote: [{ args: ['a', 'b', '1000'] }, { args: ['a', 'b', '1000', '--rest'] }], 'swap build': [{ args: ['q1', 'w'] }, { args: ['q1', 'w', '--fee-payer', 'cqVSBkuQq8HkkY81uuVbSJGMvV2YJ1inQawDdGjC9P8'] }, { args: ['refuse:token_x', 'w'], status: 1 }], prices: [{ args: ['a', 'b'] }], health: [{}], test: [{}],
     'ws tail': [tail('slot', '--count', '2'), tail('root', '--count', '1'), tail('slotsUpdates', '--count', '1'), tail('account', 'Acc1', '--count', '1'), tail('program', 'Prog1', '--count', '1'), tail('logs', 'all', '--count', '1'), tail('signature', 'Sig1'), tail('block', 'all', '--count', '1', '--commitment', 'finalized')],
     'stream tail': [nonzero('--slots', '--count', '1')], 'stream slot': [nonzero()], 'stream block-height': [nonzero()], 'stream latest-blockhash': [nonzero()], 'stream blockhash-valid': [nonzero('h')], 'stream version': [nonzero()], 'stream ping': [nonzero('1')], 'stream replay-info': [nonzero()],
     'keys list': [{}], 'keys create': [{ args: ['--name', 'x'] }], 'keys rotate': [{ args: ['42'] }], 'keys revoke': [{ args: ['42'] }], 'keys delete': [{ args: ['42'] }], 'keys rename': [{ args: ['1', 'n'] }], 'keys scope': [{ args: ['1', 'rpc,das'] }], 'keys caps': [{ args: ['1'] }, { args: ['1', '--set', 'das=5'] }], 'keys allowlist': [{ args: ['1'] }, { args: ['1', '--add', '203.0.113.7'] }], 'keys limits': [{ args: ['1', '--max-inflight', '0'] }],
     'webhooks list': [{}], 'webhooks get': [{ args: ['3'] }], 'webhooks deliveries': [{ args: ['3'] }], 'webhooks create': [{ args: ['--key-id', '1', '--url', 'https://h.test/x', '--address', 'a', '--secret-file', '{home}/wh.secret'] }], 'webhooks update': [{ args: ['3', '--name', 'n'] }], 'webhooks pause': [{ args: ['3'] }], 'webhooks resume': [{ args: ['3'] }], 'webhooks test': [{ args: ['3'] }], 'webhooks rotate': [{ args: ['3', '--secret-file', '{home}/rot.secret'] }], 'webhooks delete': [{ args: ['3'] }],
-    usage: [{}, { args: ['--daily'] }, { args: ['--hourly'] }, { args: ['--latency'] }, { args: ['--load'] }], balance: [{}], account: [{}], 'account invoices': [{}], 'account payments': [{}], 'account crypto-intent': [{ args: ['5'] }], modules: [{}], 'modules enable': [{ args: ['quote'] }], plans: [{}],
+    usage: [{}, { args: ['--daily'] }, { args: ['--hourly'] }, { args: ['--latency'] }, { args: ['--load'] }, { args: ['--quote'] }], balance: [{}], account: [{}], 'account invoices': [{}], 'account payments': [{}], 'account crypto-intent': [{ args: ['5'] }], modules: [{}], 'modules enable': [{ args: ['quote'] }], plans: [{}],
     'dca quote': [{ args: ['a', 'b', '1'] }], 'dca positions': [{ args: ['o'] }], 'dca history': [{ args: ['o'] }], 'dca position': [{ args: ['p'] }], 'dca health': [{}],
     'dca build open': [{ args: ['--owner', 'o', '--in', 'a', '--out', 'b', '--cycles', '2', '--total', '10', '--frequency', 'daily'] }], 'dca build update': [{ args: ['--owner', 'o', '--position', 'p', '--pause'] }], 'dca build withdraw': [{ args: ['--owner', 'o', '--position', 'p', '--amount', '0'] }], 'dca build close': [{ args: ['--owner', 'o', '--position', 'p'] }],
     'tokens lookup': [{ args: ['m'] }], 'tokens search': [{ args: ['sol', '--no-token22'] }], 'tokens batch': [{ args: ['a', 'b'] }], 'tokens image': [{ args: ['m'] }],
@@ -761,6 +761,61 @@ test('a quote refused as too small names the least amount in to send (it showed 
   const j = await run(['quote', 'a', 'b', '1000', '--json'], ENV)
   assert.equal(j.status, 1, j.stderr)
   assert.equal((JSON.parse(j.stderr.trim().split('\n').at(-1) ?? '') as { error: { data: { min_amount_in: number } } }).error.data.min_amount_in, 612597353645)
+})
+
+test('swap build --fee-payer sends fee_payer and prints the payer, its advance and its repayment; --out says both sign; without it no fee_payer goes out; a payer that is not 32 base58 bytes ends 2 before any call', async (t) => {
+  const { door: d, run, dir } = await door(t)
+  const P = 'cqVSBkuQq8HkkY81uuVbSJGMvV2YJ1inQawDdGjC9P8'
+  const swaps = (): Array<Record<string, unknown>> => rpcCalls(d).filter((c) => c.method === 'swap').map((c) => c.params as unknown as Record<string, unknown>)
+  const r = await run(['swap', 'build', 'q1', 'w', '--fee-payer', P, '--out', join(dir, 'tx.b64')], ENV)
+  assert.equal(r.status, 0, r.stderr); noKey(r, 'swap build --fee-payer')
+  assert.deepEqual(swaps().at(-1), { quote_id: 'q1', user_pubkey: 'w', fee_payer: P })
+  for (const line of [`feePayer: ${P}`, 'gaslessAdvanceLamports: 1488440', 'gaslessReimburseLamports: 1507945']) assert.ok(r.stdout.includes(line), `${line} in ${r.stdout}`)
+  assert.match(r.stderr, /sign it with the fee payer \(key 0\) and your wallet \(key 1\) and send it before block height 5/)
+  const j = await run(['swap', 'build', 'q1', 'w', '--fee-payer', P, '--json'], ENV)
+  const built = JSON.parse(j.stdout) as Record<string, unknown>
+  assert.deepEqual([built['feePayer'], built['gaslessAdvanceLamports'], built['gaslessReimburseLamports']], [P, '1488440', '1507945'])
+  const plain = await run(['swap', 'build', 'q1', 'w', '--out', join(dir, 'plain.b64')], ENV)
+  assert.equal(plain.status, 0, plain.stderr)
+  assert.deepEqual(swaps().at(-1), { quote_id: 'q1', user_pubkey: 'w' })
+  assert.doesNotMatch(plain.stdout, /feePayer|gasless/)
+  assert.match(plain.stderr, /sign it with your wallet and send it before block height 5/)
+  assert.doesNotMatch(plain.stderr, /fee payer/)
+  const calls = swaps().length
+  for (const bad of ['P', P + 'x', '0OIl']) {
+    const e = await run(['swap', 'build', 'q1', 'w', '--fee-payer', bad], ENV)
+    assert.equal(e.status, 2, bad)
+    assert.match(e.stderr, /--fee-payer must be a base58 32-byte public key/)
+  }
+  assert.equal(swaps().length, calls, 'no call for a bad payer')
+  noSend(d.seen)
+})
+
+test('usage --quote reads GET /v1/usage/quote with --from, --to and --key-id, shows the hours not counted yet, and --json keeps a null as null', async (t) => {
+  const { door: d, run } = await door(t)
+  const r = await run(['usage', '--quote', '--from', '2026-12-01', '--to', '2026-12-02', '--key-id', '13'], ENV)
+  assert.equal(r.status, 0, r.stderr); noKey(r, 'usage --quote')
+  assert.deepEqual(d.seen.filter((s) => s.url.startsWith('/v1/usage')).map((s) => `${s.method} ${s.url}`), ['GET /v1/usage/quote?from=2026-12-01&to=2026-12-02&key_id=13'])
+  for (const line of ['hours_known: 29', 'hours_span: 30', '2026-12-02T05:00:00Z', 'swap_gasless']) assert.ok(r.stdout.includes(line), `${line} in ${r.stdout}`)
+  assert.doesNotMatch(r.stdout, /refused/, 'a column with no count shows nothing, never 0')
+  const j = await run(['usage', '--quote', '--json'], ENV)
+  assert.equal(j.status, 0, j.stderr)
+  assert.equal((JSON.parse(j.stdout) as { lines: Array<{ refused: unknown }> }).lines[0]?.refused, null)
+})
+
+test('a router refusal (-32093 at HTTP 200) says what to do by its error.data.code, as carbium.sh\'s guide does; --json carries the code', async (t) => {
+  const { run } = await door(t)
+  // gasless_quote_stale is a code the router serves that the guide leaves off its final list: quote again.
+  const hints: Array<[string, RegExp]> = [['gasless_payer_unlisted', /^final \(gasless_payer_unlisted\): quoting again does not help; build without fee_payer, or with a payer on Carbium's list$/], ['payer_not_system', /^final \(payer_not_system\)/], ['token_frozen', /^final \(token_frozen\): quoting again does not help$/], ['gasless_unsupported', /quote into SOL again without txVersion 1, swapTag 1, maxAccounts, an integrator fee or a dex "xmm" pin, or build without fee_payer/], ['gasless_not_to_sol', /quote into SOL, or build without fee_payer/], ['gasless_out_short', /larger amount or less slippage/], ['swap_tag_unroutable', /without swapTag/], ['gasless_quote_stale', /^no route or an expired quote: quote again/], ['pool_gone', /^no route or an expired quote: quote again/]]
+  for (const [code, hint] of hints) {
+    const r = await run(['swap', 'build', `refuse:${code}`, 'w'], ENV)
+    assert.equal(r.status, 1, r.stderr); noKey(r, code)
+    assert.match(r.stderr, /route error -32093: swap upstream refused for an unmapped reason/)
+    assert.match(r.stderr.match(/what to do: (.*)/)?.[1] ?? '', hint, `${code}: ${r.stderr}`)
+  }
+  const j = await run(['swap', 'build', 'refuse:gasless_payer_unlisted', 'w', '--json'], ENV)
+  assert.equal(j.status, 1, j.stderr)
+  assert.equal((JSON.parse(j.stderr.trim().split('\n').at(-1) ?? '') as { error: { data: { code: string } } }).error.data.code, 'gasless_payer_unlisted')
 })
 
 test('--version is the package.json version, so a binary prints what npm ships', async () => {

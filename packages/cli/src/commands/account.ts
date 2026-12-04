@@ -217,14 +217,15 @@ register([
   },
   // usage and the account
   {
-    path: ['usage'], summary: 'credits and calls: this period per key (default), --daily, --hourly, --latency or --load', access: 'account',
-    options: { daily: { type: 'boolean', help: 'per UTC day and method (--from, --to as YYYY-MM-DD, at most 90 days)' }, hourly: { type: 'boolean', help: 'per hour and method class (--from, --to RFC 3339, at most 7 days)' }, latency: { type: 'boolean', help: 'p50, p95 and p99 per hour' }, load: { type: 'boolean', help: 'requests per second per key now' }, from: { type: 'string', value: '<date>', help: 'start' }, to: { type: 'string', value: '<date>', help: 'end' }, 'key-id': { type: 'string', value: '<id>', help: 'one key only' }, group: { type: 'boolean', help: 'with --daily: one row per key' } },
+    path: ['usage'], summary: 'credits and calls: this period per key (default), --daily, --hourly, --latency, --load or --quote', access: 'account',
+    options: { daily: { type: 'boolean', help: 'per UTC day and method (--from, --to as YYYY-MM-DD, at most 90 days)' }, hourly: { type: 'boolean', help: 'per hour and method class (--from, --to RFC 3339, at most 7 days)' }, latency: { type: 'boolean', help: 'p50, p95 and p99 per hour' }, load: { type: 'boolean', help: 'requests per second per key now' }, quote: { type: 'boolean', help: 'quote, swap and prices calls per method and route (--from, --to as YYYY-MM-DD); hours not counted yet are listed under unknown' }, from: { type: 'string', value: '<date>', help: 'start' }, to: { type: 'string', value: '<date>', help: 'end' }, 'key-id': { type: 'string', value: '<id>', help: 'one key only' }, group: { type: 'boolean', help: 'with --daily: one row per key' } },
     run: async (ctx) => {
       const u = ctx.account().usage
       if (ctx.bool('daily')) return u.daily({ ...range(ctx), ...(ctx.bool('group') ? { group: 'key' as const } : {}) })
       if (ctx.bool('hourly')) return u.hourly(range(ctx))
       if (ctx.bool('latency')) return u.latency(range(ctx))
       if (ctx.bool('load')) return u.load()
+      if (ctx.bool('quote')) return u.quote(range(ctx))
       return u.perKey()
     },
   },

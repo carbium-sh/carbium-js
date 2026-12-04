@@ -2,6 +2,7 @@ import { parseArgs, type ParseArgsConfig } from 'node:util'
 import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { createCarbium, CarbiumAccount, CarbiumDca, CarbiumTokens, isCarbiumError, redactSecrets, type Carbium, type SessionOptions, type AccountApiKey } from '@carbium/sdk'
+import { routerHint } from '../../mcp/src/refusal.ts'
 import { Store, type Profile } from './config.ts'
 import { updateCheck } from './update.ts'
 import { VERSION } from './version.ts'
@@ -419,7 +420,7 @@ function report(e: unknown, ctx: Ctx): number {
     else {
       const lines = [`carbium: ${e.kind} error${e.reason ? ` ${e.reason}` : e.code !== null ? ` ${e.code}` : ''}: ${e.message}`, `  retryable: ${e.retryable ? 'yes' : 'no'}${e.retryAfterMs ? `, after ${e.retryAfterMs} ms` : ''}${e.httpStatus ? `  http: ${e.httpStatus}` : ''}${e.requestId ? `  request id: ${e.requestId}` : ''}`]
       const min = e.kind === 'request' ? (e.data as { min_amount_in?: unknown } | null | undefined)?.min_amount_in : undefined
-      const hint = (typeof min === 'string' && /^\d+$/.test(min)) || (Number.isSafeInteger(min) && (min as number) >= 0) ? `send at least ${min} base units of the source mint, or clearly more` : refused ? `the service refused the account key or session (revoked, expired or unknown): ${ACCOUNT_HINT}` : HINTS.find(([re]) => re.test(e.message))?.[1]
+      const hint = (typeof min === 'string' && /^\d+$/.test(min)) || (Number.isSafeInteger(min) && (min as number) >= 0) ? `send at least ${min} base units of the source mint, or clearly more` : refused ? `the service refused the account key or session (revoked, expired or unknown): ${ACCOUNT_HINT}` : (routerHint(e) ?? HINTS.find(([re]) => re.test(e.message))?.[1])
       if (hint) lines.push(`  what to do: ${hint}`)
       ctx.io.stderr(ctx.redact(lines.join('\n')) + '\n')
     }

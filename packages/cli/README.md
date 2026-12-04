@@ -93,12 +93,12 @@ services host name on port 9443, or `config set streamUrl`), `--key-file <path>`
 | sign-in | `login --key` / `--email` / `--wallet` (`--full`, `--accept-terms`), `logout`, `whoami` | |
 | rpc | `rpc <method> [params...]` for 53 served methods (`rpc list`), `--params-json`, `--confirm-cost` | service; none for `getHealth`, `getVersion`, `getSlot`, `getBlockHeight`, `getEpochInfo`, `getLatestBlockhash`, `isBlockhashValid`, `getGenesisHash` |
 | das | `das <method> key=value...` for the 10 DAS methods (`das list`) | service |
-| quote plane | `quote <src> <dst> <amount>` (`--dex`, `--tx-version`, `--user-pubkey <wallet>`, `--xmm 0\|1`), `swap build <quote_id> <pubkey> [--out file]`, `prices <mint...>`, `health` | none (30 calls a minute per IP address in all), or service (quote scope) |
+| quote plane | `quote <src> <dst> <amount>` (`--dex`, `--tx-version`, `--user-pubkey <wallet>`, `--xmm 0\|1`), `swap build <quote_id> <pubkey> [--fee-payer pubkey] [--out file]`, `prices <mint...>`, `health` | none (30 calls a minute per IP address in all), or service (quote scope) |
 | tails | `ws tail account\|program\|logs\|signature\|slot\|root\|slotsUpdates\|block [arg] --count`, `stream tail --accounts\|--owners\|--tx-include\|--slots\|--blocks-meta\|--blocks\|--entry`, `stream slot\|block-height\|latest-blockhash\|blockhash-valid\|version\|ping\|replay-info` | service |
 | test | `test [--ws]`, `doctor`, `endpoints` | none; service for `--ws` |
 | keys | `keys list`, `keys save <name>`, `keys create`, `keys rotate`, `keys revoke`, `keys delete`, `keys rename`, `keys scope`, `keys caps`, `keys allowlist`, `keys limits` | account (writes for changes) |
 | webhooks | `webhooks list\|get\|deliveries`, `webhooks create --key-id --url --address... --secret-file`, `update <id> [--url] [--address...] [--name] [--tx-status] [--key-id] [--auth-header-env VAR\|--clear-auth-header]`, `pause`, `resume`, `test`, `rotate --secret-file`, `delete` | account (writes for changes) |
-| account | `usage [--daily\|--hourly\|--latency\|--load]`, `balance`, `account`, `account invoices\|payments\|crypto-intent`, `modules`, `modules enable <module>`, `plans` | account |
+| account | `usage [--daily\|--hourly\|--latency\|--load\|--quote]`, `balance`, `account`, `account invoices\|payments\|crypto-intent`, `modules`, `modules enable <module>`, `plans` | account |
 | dca | `dca quote\|positions\|history\|position\|health`, `dca build open\|update\|withdraw\|close [--tx-out file]` | none |
 | tokens | `tokens lookup\|search\|batch\|image` | none |
 | local | `config list\|get\|set\|reset\|profiles\|use`, `completion bash\|zsh\|fish` | |
@@ -106,7 +106,9 @@ services host name on port 9443, or `config set streamUrl`), `--key-file <path>`
 New service keys and webhook secrets are stored in the profile or written to a new 0600 file you name
 (`--save-as`, `--secret-file`), never printed. A new `--url` with no header flag clears a webhook's Authorization header, so
 `webhooks update` refuses it when the webhook has one. `swap build` and `dca build ...` return one unsigned transaction as
-base64 for your own wallet to sign and send; the CLI never sends. `sendTransaction` and the DCA send route are not
+base64 for your own wallet to sign and send; the CLI never sends. With `--fee-payer` (a payer on Carbium's list), the
+build is gasless into SOL: the payer signs too, and the answer names it with its advance and repayment. A build the router
+refuses with `-32093` names what to do: stop, change the quote, or quote again. `sendTransaction` and the DCA send route are not
 offered. Expensive shapes (`getProgramAccounts` without filters, token scans without a mint, `getTransactionsForAddress`
 walks, a full `getBlock`, `getMultipleAccounts` over 100 keys at 10 credits a key) stop with their cost unless you pass `--confirm-cost`.
 

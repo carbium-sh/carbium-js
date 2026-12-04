@@ -118,17 +118,19 @@ const rpcCommands: Command[] = [
   },
   {
     path: ['swap', 'build'], summary: 'build ONE unsigned swap transaction from a quote for your own wallet to sign and send; the CLI never signs or sends', usage: '<quote_id> <user_pubkey>', access: 'public',
-    options: { 'cu-price': { type: 'string', value: '<micro-lamports>', help: 'priority price per compute unit (default: the network price)' }, out: { type: 'string', value: '<path>', help: 'also write the base64 transaction to this new file' } },
+    options: { 'cu-price': { type: 'string', value: '<micro-lamports>', help: 'priority price per compute unit (default: the network price)' }, 'fee-payer': { type: 'string', value: '<pubkey>', help: "a payer on Carbium's list, for a gasless build into SOL: it signs key 0 and pays the fees, your wallet signs key 1, and the transaction repays it from your SOL out, at most the advance plus 10,000 lamports and the priority fee, priced at 100,000 micro-lamports per compute unit at most; not from a quote with --tx-version 1 or --dex xmm" }, out: { type: 'string', value: '<path>', help: 'also write the base64 transaction to this new file' } },
     run: async (ctx) => {
       const [quote_id, user_pubkey] = ctx.positionals
       if (!quote_id || !user_pubkey) throw new CliError(EXIT.usage, 'usage: carbium swap build <quote_id> <user_pubkey>')
       const cu = ctx.str('cu-price')
-      const built = await ctx.carbium().quote.swap({ quote_id, user_pubkey, ...(cu ? { compute_unit_price_micro_lamports: Number(cu) } : {}) })
+      const payer = ctx.str('fee-payer')
+      if (payer !== undefined && !isPublicKey(payer)) throw new CliError(EXIT.usage, '--fee-payer must be a base58 32-byte public key')
+      const built = await ctx.carbium().quote.swap({ quote_id, user_pubkey, ...(cu ? { compute_unit_price_micro_lamports: Number(cu) } : {}), ...(payer ? { fee_payer: payer } : {}) })
       const out = ctx.str('out')
       if (out) {
         const { writeFileSync } = await import('node:fs')
         writeFileSync(out, built.transaction + '\n', { flag: 'wx' })
-        ctx.err(`unsigned transaction written to ${out}; sign it with your wallet and send it before block height ${built.lastValidBlockHeight}`)
+        ctx.err(`unsigned transaction written to ${out}; sign it with ${built.feePayer ? 'the fee payer (key 0) and your wallet (key 1)' : 'your wallet'} and send it before block height ${built.lastValidBlockHeight}`)
       }
       return built
     },
