@@ -1,3 +1,4 @@
+import { checkEndpoint } from '@carbium/sdk'
 import { CliError, EXIT, allCommands, register, type Command } from '../main.ts'
 import { checkOff, latest } from '../update.ts'
 import { VERSION } from '../version.ts'
@@ -53,7 +54,11 @@ register([
         if (!ctx.profile.serviceKeys?.[val]) throw new CliError(EXIT.usage, `no stored service key named ${val}`)
         ctx.profile.defaultServiceKey = val
       } else {
-        if (!/^https?:\/\//.test(val)) throw new CliError(EXIT.usage, `${k} must be a URL`)
+        try {
+          checkEndpoint(val, k)
+        } catch (e) {
+          throw new CliError(EXIT.usage, (e as Error).message)
+        }
         if (/[?&](api[-_]?key|apiKey)=/i.test(val)) throw new CliError(EXIT.usage, 'never put a key in a URL')
         ;(ctx.profile as Record<string, unknown>)[k] = val
       }

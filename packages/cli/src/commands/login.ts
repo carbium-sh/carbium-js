@@ -38,7 +38,7 @@ async function finishLogin(ctx: Ctx, session: SessionResult): Promise<Record<str
   let serviceKey: string | null = null
   try {
     const keys = await s.listKeys()
-    const live = keys.find((k) => k.revoked_at === null && k.status === 'active') ?? keys[0]
+    const live = keys.find((k) => k.revoked_at === null && k.status === 'active')
     if (live) {
       const secret = await s.revealKeySecret(live.key_id)
       if (secret.available && secret.raw_key) {

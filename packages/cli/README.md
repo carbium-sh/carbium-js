@@ -86,7 +86,12 @@ Global options go before or after the command: `--json`, `-y`/`--yes`, `-q`/`--q
 `--allow-writes` (write commands for this run), `--profile <name>` (for this run; `config use` sets the default),
 `--endpoint`, `--dashboard`, `--dca-url`, `--tokens-url`, `--stream-url <url>` (the Carbon Stream host; by default the
 services host name on port 9443, or `config set streamUrl`), `--key-file <path>`, `--service-key <name>`, `-h`/`--help`,
-`-v`/`--version`.
+`-v`/`--version`. A URL given by flag or `config set` must be `https://`; `http://` is taken only for `localhost`,
+`127.x.x.x` and `[::1]`.
+
+`keys allowlist <id> --set a,b` replaces the whole list. A change that would leave it empty (an empty `--set`, or
+`--remove` of the last entry) is refused, because the key would then work from any address: `--clear` is the one way
+to empty it.
 
 | Group | Commands | Key |
 |---|---|---|

@@ -17,6 +17,10 @@ export interface CliDoorOptions extends DoorOptions {
   emptyTerms?: boolean
   /** The wallet sign-in's verify step is refused as the service refuses a used nonce or a bad signature: 401. */
   walletRefused?: boolean
+  /** GET /v1/keys lists one key, revoked: the account holds no live service key. */
+  noLiveKey?: boolean
+  /** GET /v1/keys lists key 1 with one allowlist entry, 203.0.113.7. */
+  oneAllowed?: boolean
 }
 
 const listen = (server: { listen(port: number, host: string, cb: () => void): unknown; address(): unknown }): Promise<string> =>
@@ -60,6 +64,8 @@ export class CliDoor {
     if (p.startsWith('/v1/') && String(req.headers['authorization'] ?? '').includes('REVOKED')) return { status: 401, body: { error: 'unauthorized', message: 'authentication required' } }
     if (p === '/rpc/cq1/quote' && req.method === 'GET') return { status: 200, body: { srcAmountIn: '1000', destAmountOut: '7', destAmountOutMin: '6', swapMode: 'ExactIn', slippage: '50', priceImpactPct: '0', routePlan: [], feeMint: 'm', feeBps: '5', signatureFeeLamports: '5000', prioritizationFeeLamports: '0', rentFeeLamports: '0', inputMint: 'a', outputMint: 'b', swapType: 'aggregator', router: 'carbium', requestId: 'r1', priceImpact: '0' } }
     if (p === '/v1/terms' && this.#o.emptyTerms) return { status: 200, body: { version: '', url: '' } }
+    if (p === '/v1/keys' && req.method === 'GET' && this.#o.oneAllowed) return { status: 200, body: [{ key_id: 1, prefix: 'c_serv_AbCd', name: 'default', tier: 'free', scope: ['rpc'], status: 'active', per_method_caps: [], max_connections: null, max_inflight: null, ip_allow: ['203.0.113.7'], created_at: 'x', rotated_at: null, revoked_at: null }] }
+    if (p === '/v1/keys' && req.method === 'GET' && this.#o.noLiveKey) return { status: 200, body: [{ key_id: 1, prefix: 'c_serv_AbCd', name: 'old', tier: 'free', scope: ['rpc'], status: 'revoked', per_method_caps: [], max_connections: null, max_inflight: null, ip_allow: [], created_at: 'x', rotated_at: null, revoked_at: 'x' }] }
     if (p === '/v1/auth/wallet') {
       const b = JSON.parse(req.body) as { step: string; wallet: string }
       if (b.step === 'challenge') return { status: 200, body: { nonce_token: 'nt-1', message: WALLET_MESSAGE } }

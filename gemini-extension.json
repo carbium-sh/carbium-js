@@ -1,6 +1,6 @@
 {
   "name": "carbium",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Solana RPC and DAS reads, quotes, unsigned router and DCA transactions, token data and account usage from Carbium. Nothing is signed or sent.",
   "mcpServers": {
     "carbium": {

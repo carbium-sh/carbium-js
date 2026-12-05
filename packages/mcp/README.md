@@ -115,7 +115,7 @@ tools. It runs as a non-root user and works with `--read-only`.
   "mcpServers": {
     "carbium": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.5"],
+      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.6"],
       "env": { "CARBIUM_KEY": "${CARBIUM_KEY}" }
     }
   }
@@ -143,7 +143,7 @@ and `carbium_dca` are left out, and no instruction or description names them. Wi
 | `carbium_das` | the ten DAS methods with one params object (Helius field names) | service |
 | `carbium_swap` | quote (with `user_pubkey`, a wallet on Carbium's fee list is quoted with no router fee; `xmm` 0 keeps the xMM venue out; `usd` true adds the USD values), prices, health, and `build`: one unsigned swap transaction for `user_pubkey`; with `fee_payer` (a payer on Carbium's list), a gasless swap into SOL that the payer and the wallet both sign, its answer carrying `feePayer`, `gaslessAdvanceLamports` and `gaslessReimburseLamports` | none, or service (quote scope) |
 | `carbium_account` | whoami, overview, balance, keys_list, usage (daily, per key, load, hourly, latency, quote), webhooks, modules, invoices, payments, crypto_intent, activity | account |
-| `carbium_account_write` | webhook pause, resume and test; key caps, limits, scope and allowlist; enable a free module plan | account, full access, writes on |
+| `carbium_account_write` | webhook pause, resume and test; key caps, limits, scope and allowlist (each replaces the whole list; an empty cap list or allowlist, or a range wider than /8 (IPv4) or /16 (IPv6), is refused); enable a free module plan. Listed as destructive | account, full access, writes on |
 
 Costly shapes state their cost and need `confirm_cost: true`: `getProgramAccounts` without filters,
 `getMultipleAccounts` over 100 keys (10 credits per key), `getTokenAccountsByOwner` or `ByDelegate` without a mint

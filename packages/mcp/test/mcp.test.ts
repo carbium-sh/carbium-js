@@ -31,7 +31,7 @@ const FIXTURES: Record<string, Fixture[]> = {
   carbium_das: [{ method: 'getAsset', params: { id: 'x' } }, { method: 'getTokenAccounts', params: { owner: 'o' } }],
   carbium_swap: [{ action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1', slippage_bps: 50 }, { action: 'build', quote_id: 'q1', user_pubkey: 'w' }, { action: 'build', quote_id: 'q1', user_pubkey: 'w', fee_payer: 'P' }, { action: 'prices', mints: ['a'] }, { action: 'health' }],
   carbium_account: [{ action: 'whoami' }, { action: 'overview' }, { action: 'balance' }, { action: 'keys_list' }, { action: 'usage_daily', from: '2026-11-01', group: 'key' }, { action: 'usage_per_key' }, { action: 'usage_load' }, { action: 'usage_hourly' }, { action: 'usage_latency' }, { action: 'usage_quote', from: '2026-12-01', to: '2026-12-02', key_id: 13 }, { action: 'webhooks_list' }, { action: 'webhook_get', id: 3 }, { action: 'webhook_deliveries', id: 3, limit: 5 }, { action: 'modules' }, { action: 'invoices' }, { action: 'payments' }, { action: 'crypto_intent', id: 5 }, { action: 'activity', limit: 100, before: 1700000000000 }],
-  carbium_account_write: [{ action: 'webhook_pause', id: 3 }, { action: 'webhook_resume', id: 3 }, { action: 'webhook_test', id: 3 }, { action: 'key_caps', id: 1, per_method_caps: [] }, { action: 'key_limits', id: 1, max_inflight: null }, { action: 'key_scope', id: 1, scope: ['rpc', 'das'] }, { action: 'key_allowlist', id: 1, ip_allow: [] }, { action: 'module_enable_free', module: 'quote' }],
+  carbium_account_write: [{ action: 'webhook_pause', id: 3 }, { action: 'webhook_resume', id: 3 }, { action: 'webhook_test', id: 3 }, { action: 'key_caps', id: 1, per_method_caps: [{ method_class: 'gpa', rps_ceiling: 1 }] }, { action: 'key_limits', id: 1, max_inflight: null }, { action: 'key_scope', id: 1, scope: ['rpc', 'das'] }, { action: 'key_allowlist', id: 1, ip_allow: ['203.0.113.7'] }, { action: 'module_enable_free', module: 'quote' }],
 }
 const text = (r: Awaited<ReturnType<Client['callTool']>>): string => JSON.stringify(r.content) + JSON.stringify(r.structuredContent ?? null)
 
@@ -534,4 +534,36 @@ test('the transport backstop redacts a key split by a hidden character, as the g
   const split = 'c_serv_' + '​' + 'ABCDEFGHJKLMNPQRSTU'
   const out = JSON.stringify(r.deep({ error: { message: `unknown key ${split}`, data: [split] } }))
   assert.doesNotMatch(out.replace(/\\u200b|​/g, ''), /c_serv_[A-Za-z0-9]{5}/)
+})
+
+test('the write tool lists as destructive and says what it replaces; a list that would clear a protection is refused before any request', async (t) => {
+  const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT, access: 'full' })
+  const base = await door.start()
+  t.after(() => door.stop())
+  const off = await connect({ accountKey: ACCOUNT, ...doorUrls(base) })
+  assert.match(off.client.getInstructions() ?? '', /the account API, read-only\./)
+  await off.close()
+  const on = await connect({ accountKey: ACCOUNT, allowWrites: true, ...doorUrls(base) })
+  t.after(() => on.close())
+  const tool = (await on.client.listTools()).tools.find((x) => x.name === 'carbium_account_write')
+  assert.deepEqual(tool?.annotations, { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true })
+  assert.doesNotMatch(`${tool?.title} ${tool?.description}`, /non-destructive|destroy nothing/)
+  assert.match(tool?.description ?? '', /key_allowlist \(id, ip_allow\) replaces the whole IP allowlist/)
+  assert.match(on.client.getInstructions() ?? '', /read-only except carbium_account_write/)
+  assert.match(on.client.getInstructions() ?? '', /only when the user asks for that change/)
+  const clearing = [{ action: 'key_allowlist', id: 1, ip_allow: [] }, { action: 'key_allowlist', id: 1, ip_allow: [' '] }, { action: 'key_allowlist', id: 1, ip_allow: ['203.0.113.7', '0.0.0.0/0'] }, { action: 'key_allowlist', id: 1, ip_allow: ['::/0'] }, { action: 'key_allowlist', id: 1, ip_allow: ['0.0.0.0/1', '128.0.0.0/1'] }, { action: 'key_allowlist', id: 1, ip_allow: ['2000::/3'] }, { action: 'key_caps', id: 1, per_method_caps: [] }]
+  for (const args of clearing) {
+    const r = await on.client.callTool({ name: 'carbium_account_write', arguments: args })
+    assert.equal(r.isError, true, JSON.stringify(args))
+    assert.match(text(r), args.action === 'key_caps' ? /removes every cap/ : /work from any address/, JSON.stringify(args))
+  }
+  assert.equal(door.seen.length, 0, 'nothing left for the door')
+  // The server itself takes no clear-text URL: the service endpoint, the dashboard and the documentation.
+  for (const bad of [{ endpoint: 'http://example.com' }, { dashboardUrl: 'http://example.com' }, { docsUrls: ['http://example.com/skill.md'] }]) {
+    await assert.rejects(connect({ accountKey: ACCOUNT, ...doorUrls(base), ...bad }), /is taken only for localhost/, JSON.stringify(bad))
+  }
+  assert.equal(door.seen.length, 0, 'nothing left for the door')
+  const kept = await on.client.callTool({ name: 'carbium_account_write', arguments: { action: 'key_allowlist', id: 1, ip_allow: ['203.0.113.7', '203.0.0.0/8'] } })
+  assert.equal(kept.isError, undefined, text(kept))
+  assert.deepEqual(door.seen.filter((x) => x.method === 'PATCH').map((x) => `${x.url} ${x.body}`), ['/v1/keys/1/allowlist {"ip_allow":["203.0.113.7","203.0.0.0/8"]}'])
 })

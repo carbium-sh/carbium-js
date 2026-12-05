@@ -4,6 +4,7 @@
  * @module
  */
 export { CarbiumError, isCarbiumError, redactSecrets, type CarbiumErrorInit, type CarbiumErrorKind } from './errors.ts'
+export { checkEndpoint } from './endpoint.ts'
 export { decideRetry, backoffDelayMs, serverHintMs, type RetryOptions, type RetryPlan, type RetryContext } from './retry.ts'
 export { JsonRpcTransport, LIMITS, DEFAULT_ENDPOINT, type ClientOptions, type CallOptions, type JsonRpcCall, type BatchResult } from './transport.ts'
 export { METHODS, SUBSCRIPTIONS, type MethodName, type MethodTable, type MethodSpec, type Plane, type SubscriptionName } from './rpc/methods.gen.ts'

@@ -2,6 +2,7 @@
  * Client for the DCA API on dex.carbium.io. Each build call returns one unsigned transaction for your own wallet.
  * @module
  */
+import { checkEndpoint } from './endpoint.ts'
 import { CarbiumError } from './errors.ts'
 import { httpJson, retryAfterHeaderMs, type HttpAnswer } from './http.ts'
 import type { DcaBuild, DcaClosedRecord, DcaCloseRequest, DcaHealth, DcaHistory, DcaOpenBuild, DcaOpenRequest, DcaPositionDetail, DcaPositions, DcaQuote, DcaQuoteRequest, DcaSendRequest, DcaSent, DcaUpdateRequest, DcaWithdrawRequest } from './dca-types.ts'
@@ -47,6 +48,7 @@ export class CarbiumDca {
 
   constructor(options: DcaOptions = {}) {
     this.baseUrl = (options.baseUrl ?? 'https://dex.carbium.io/api/dca').replace(/\/$/, '')
+    checkEndpoint(this.baseUrl, 'baseUrl')
     this.#apiKey = options.apiKey
     this.#http = { ...(options.fetch ? { fetch: options.fetch } : {}), ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }) }
   }

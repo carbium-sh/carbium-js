@@ -427,7 +427,7 @@ function report(e: unknown, ctx: Ctx): number {
     const stream = e.kind === 'stream' ? e.reason : undefined
     if (e.kind === 'auth' || refused || stream === 'UNAUTHENTICATED' || stream === 'PERMISSION_DENIED') return EXIT.auth
     if (e.kind === 'credits' || e.kind === 'rate_limit' || e.httpStatus === 429 || stream === 'RESOURCE_EXHAUSTED') return EXIT.limits
-    if (stream === 'TLS_ROOTS') return EXIT.usage // a setup problem on this machine, like a missing stream client
+    if (stream === 'TLS_ROOTS' || CLEAR_TEXT.test(e.message)) return EXIT.usage // a setup problem on this machine, like a missing stream client or a clear-text URL
     return EXIT.service
   }
   if ((e as { name?: string }).name === 'AbortError') return EXIT.interrupted
@@ -440,7 +440,10 @@ const ACCOUNT_HINT = 'run carbium login --key, --email or --wallet; or set CARBI
 /** The sign-in steps: their 401 is a wrong code, signature or nonce, not a refused key. */
 const SIGN_IN = new Set(['pinStart', 'pinVerify', 'walletChallenge', 'walletVerify', 'linkWallet'])
 
+/** The SDK's refusal of a clear-text URL (checkEndpoint): the value came from a flag or from the profile. */
+const CLEAR_TEXT = /is taken only for localhost/
 const HINTS: ReadonlyArray<[RegExp, string]> = [
+  [CLEAR_TEXT, 'fix the --endpoint, --dashboard, --dca-url, --tokens-url or --stream-url value, or the stored one: carbium config set <key> <https url>'],
   [/needs an api key/i, KEY_HINT],
   [/no-key limit/i, `wait the time shown, or ${KEY_HINT}`],
   [/unknown api key/i, 'send the full key: carbium login, or carbium keys save <name>'],

@@ -1,3 +1,5 @@
+import { checkEndpoint } from '@carbium/sdk'
+
 /** A keyless search over carbium.sh/skill.md and llms.txt, fetched on first use and split by heading. */
 export interface DocSection {
   source: string
@@ -24,6 +26,7 @@ export class DocsIndex {
 
   constructor(options: { urls?: readonly string[]; fetch?: typeof fetch } = {}) {
     this.#urls = options.urls ?? DEFAULT_DOCS_URLS
+    for (const url of this.#urls) checkEndpoint(url, 'a documentation URL')
     this.#fetch = options.fetch ?? globalThis.fetch
   }
 

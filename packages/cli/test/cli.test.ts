@@ -988,3 +988,64 @@ test('the built command in a pipe makes no version check: it leaves no stamp', a
   assert.equal(r.status, 0, r.stderr)
   assert.equal(existsSync(join(dir, 'cfg', 'carbium', 'update-check')), false)
 })
+
+test('keys allowlist: an empty --set (an unset shell variable) and a change that leaves no entry are refused; only --clear empties the list', async (t) => {
+  const { door: d, run } = await door(t, { access: 'full', oneAllowed: true })
+  const env = { CARBIUM_ACCOUNT_KEY: ACCOUNT }
+  for (const args of [['--set', ''], ['--set', ' , ']]) {
+    const r = await run(['keys', 'allowlist', '1', ...args, '--allow-writes'], env)
+    assert.equal(r.status, 2, `${JSON.stringify(args)}: ${r.stderr}`)
+    assert.match(r.stderr, /would then work from any address/)
+    assert.match(r.stderr, /keys allowlist <id> --clear/)
+  }
+  assert.deepEqual([...new Set(d.seen.map((x) => `${x.method} ${x.url}`))], ['GET /v1/api-key'], 'the access read only: no key list read, no change')
+  const last = await run(['keys', 'allowlist', '1', '--remove', '203.0.113.7', '--allow-writes'], env)
+  assert.equal(last.status, 2, last.stderr)
+  assert.match(last.stderr, /would then work from any address/)
+  const both = await run(['keys', 'allowlist', '1', '--set', '203.0.113.7', '--clear', '--allow-writes'], env)
+  assert.equal(both.status, 2, both.stderr)
+  assert.match(both.stderr, /--clear goes alone/)
+  assert.equal(d.seen.filter((x) => x.method === 'PATCH').length, 0, 'no change reached the door')
+  assert.equal((await run(['keys', 'allowlist', '1', '--set', '203.0.113.7, 203.0.0.0/8', '--allow-writes'], env)).status, 0)
+  assert.equal((await run(['keys', 'allowlist', '1', '--clear', '--allow-writes'], env)).status, 0)
+  assert.deepEqual(d.seen.filter((x) => x.method === 'PATCH').map((x) => `${x.url} ${x.body}`), ['/v1/keys/1/allowlist {"ip_allow":["203.0.113.7","203.0.0.0/8"]}', '/v1/keys/1/allowlist {"ip_allow":[]}'])
+})
+
+test('a clear-text endpoint on another host is refused by every flag and by config set before any request; this machine passes', async (t) => {
+  const { door: d, run } = await door(t)
+  for (const [args, env] of [
+    [['rpc', 'getSlot', '--endpoint', 'http://203.0.113.10:8899'], ENV],
+    [['whoami', '--dashboard', 'http://example.com'], ENV],
+    [['tokens', 'lookup', 'So11111111111111111111111111111111111111112', '--tokens-url', 'http://example.com'], {}],
+    [['dca', 'health', '--dca-url', 'http://example.com'], {}],
+    [['stream', 'tail', '--slots', '--stream-url', 'http://example.com'], ENV],
+    [['stream', 'tail', '--slots', '--stream-url', 'wss://example.com'], ENV],
+  ] as Array<[string[], Record<string, string>]>) {
+    const r = await run(args, env, undefined, 10_000)
+    assert.equal(r.status, 2, `${args.join(' ')}: ${r.stderr}`)
+    assert.match(r.stderr, /must start with https:\/\//, args.join(' '))
+    assert.match(r.stderr, /carbium config set <key> <https url>/, args.join(' '))
+    noKey(r, args.join(' '))
+  }
+  for (const k of ['endpoint', 'dashboard', 'dcaUrl', 'tokensUrl', 'streamUrl']) {
+    for (const url of ['http://example.com', 'wss://example.com']) {
+      const r = await run(['config', 'set', k, url])
+      assert.equal(r.status, 2, `${k} ${url}: ${r.stderr}`)
+      assert.match(r.stderr, /must start with https:\/\//)
+    }
+  }
+  assert.equal((await run(['config', 'set', 'endpoint', 'http://127.0.0.1:8899'])).status, 0)
+  assert.equal((await run(['config', 'set', 'dashboard', 'https://carbium.sh'])).status, 0)
+  assert.deepEqual(d.seen, [], 'nothing reached the door')
+})
+
+test('login stores no service key when the account has no live one (a revoked key was revealed and stored)', async (t) => {
+  const { door: d, run, dir } = await door(t, { noLiveKey: true })
+  const r = await run(['login', '--email', 'a@b.c', '--accept-terms', '--json'], {}, '123456\n')
+  assert.equal(r.status, 0, r.stderr)
+  const paths = d.seen.map((x) => `${x.method} ${x.url}`)
+  assert.ok(paths.includes('GET /v1/keys'))
+  assert.ok(!paths.some((x) => x.endsWith('/secret')), 'no secret asked for a revoked key')
+  const creds = JSON.parse(readFileSync(join(dir, 'cfg', 'carbium', 'credentials.json'), 'utf8')) as { profiles: { default: { serviceKeys?: Record<string, unknown> } } }
+  assert.equal(creds.profiles.default.serviceKeys?.['default'], undefined)
+})
