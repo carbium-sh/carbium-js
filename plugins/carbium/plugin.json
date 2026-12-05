@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "carbium",
   "displayName": "Carbium",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Solana JSON-RPC, DAS, router quotes, unsigned router transactions, account usage, and Carbium docs via MCP. Read-only by default.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

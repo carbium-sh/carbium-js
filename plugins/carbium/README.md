@@ -1,17 +1,17 @@
 # Carbium
 
-Solana mainnet developer tools for Antigravity, powered by [`@carbium/mcp`](https://github.com/carbium-sh/carbium-js) (version `0.1.5` on npm) against [carbium.sh](https://carbium.sh).
+Solana mainnet developer tools for Antigravity, powered by [`@carbium/mcp`](https://github.com/carbium-sh/carbium-js) (version `0.1.6` on npm) against [carbium.sh](https://carbium.sh).
 
 This plugin is read-only by default: no tool holds a private key, signs, sends, or moves funds. Router build actions return a single unsigned transaction for the user's own wallet to inspect and sign. Every successful answer is framed inside `<carbium-data>` tags as untrusted data, errors come back as capped `[carbium-mcp] error:` results, and keys and webhook secrets are redacted from all server output and errors.
 
 ## Prerequisites
 
-- Node.js `22.12` or later (`npx -y @carbium/mcp@0.1.5 --carbium-sh-only`).
+- Node.js `22.12` or later (`npx -y @carbium/mcp@0.1.6 --carbium-sh-only`).
 - No API key is needed to start. Documentation search, router quotes, token prices, unsigned router transaction builds, and eight public Solana JSON-RPC read methods work immediately without a key (public RPC and quote calls share 30 calls per minute per IP address).
 
 ## Environment variables (optional; none are written into the plugin's files)
 
-The bundled `mcp_config.json` starts `npx -y @carbium/mcp@0.1.5 --carbium-sh-only` (the server then lists only the carbium.sh tools below) with no `env` block, so no key is written into plugin files. The server reads the variables below from the environment Antigravity itself was started with: set them as user environment variables, or start Antigravity from a terminal that has them, then restart Antigravity. If the server does not see `CARBIUM_KEY`, it runs keyless.
+The bundled `mcp_config.json` starts `npx -y @carbium/mcp@0.1.6 --carbium-sh-only` (the server then lists only the carbium.sh tools below) with no `env` block, so no key is written into plugin files. The server reads the variables below from the environment Antigravity itself was started with: set them as user environment variables, or start Antigravity from a terminal that has them, then restart Antigravity. If the server does not see `CARBIUM_KEY`, it runs keyless.
 
 | Variable | Optional | What it enables |
 |---|---|---|
