@@ -4,6 +4,7 @@
  */
 import type * as Yellowstone from '@triton-one/yellowstone-grpc'
 import type { ClientDuplexStream, CommitmentLevel, GetBlockHeightResponse, GetLatestBlockhashResponse, GetSlotResponse, GetVersionResponse, IsBlockhashValidResponse, PongResponse, SubscribeReplayInfoResponse, SubscribeRequest, SubscribeUpdate } from '@triton-one/yellowstone-grpc'
+import { checkEndpoint } from './endpoint.ts'
 import { CarbiumError } from './errors.ts'
 import { buildRequest, classifyStreamError, DEFAULT_STREAM_ENDPOINT, type StreamFilters } from './stream-core.ts'
 
@@ -72,6 +73,7 @@ export class CarbiumStream {
   /** Loads the stock client, connects with the key as x-token and returns the wrapper. Node only. */
   static async connect(options: StreamOptions): Promise<CarbiumStream> {
     if (!/^c_serv_[A-Za-z0-9]+$/.test(options.apiKey)) throw new CarbiumError({ kind: 'auth', message: 'apiKey must be the full service key (c_serv_…) with the grpc scope' })
+    checkEndpoint(options.endpoint ?? DEFAULT_STREAM_ENDPOINT)
     let mod: { default: new (endpoint: string, xToken: string | undefined, channelOptions: { grpcMaxDecodingMessageSize?: number }) => Client }
     try {
       mod = (await import('@triton-one/yellowstone-grpc')) as unknown as typeof mod

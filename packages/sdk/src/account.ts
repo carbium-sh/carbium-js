@@ -2,6 +2,7 @@
  * Client for the account API on carbium.sh: service keys, webhooks and usage.
  * @module
  */
+import { checkEndpoint } from './endpoint.ts'
 import { CarbiumError } from './errors.ts'
 import { httpJson, retryAfterHeaderMs, type HttpAnswer } from './http.ts'
 import type { Account, AccountApiKey, AccountApiKeyActivity, Balance, CreatedKey, CreatedWebhook, CreateWebhookRequest, CryptoIntent, DailyUsageRow, HourlyUsageRow, Invoice, KeyLimits, KeyLimitsView, KeyLoad, KeyScope, KeysUsage, LatencyRow, MethodCap, MethodCapView, ModuleInfo, Payment, Plans, QuoteUsage, RotatedKey, RotatedWebhookSecret, ServiceKey, UpdateWebhookRequest, Webhook, WebhookDelivery, WebhookTestResult } from './account-types.ts'
@@ -51,6 +52,7 @@ export class CarbiumAccount {
   constructor(options: AccountOptions) {
     if (!/^c_acct_[A-Za-z0-9]+$/.test(options.apiKey)) throw new CarbiumError({ kind: 'auth', message: 'apiKey must be an account API key (c_acct_…) from the dashboard; a service key (c_serv_) is for services.carbium.sh' })
     this.baseUrl = (options.baseUrl ?? 'https://carbium.sh').replace(/\/$/, '')
+    checkEndpoint(this.baseUrl, 'baseUrl')
     this.#apiKey = options.apiKey
     this.#http = { ...(options.fetch ? { fetch: options.fetch } : {}), ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }) }
   }
@@ -199,7 +201,9 @@ export interface SessionResult {
 }
 
 function baseOf(options: SessionOptions): string {
-  return (options.baseUrl ?? 'https://carbium.sh').replace(/\/$/, '')
+  const base = (options.baseUrl ?? 'https://carbium.sh').replace(/\/$/, '')
+  checkEndpoint(base, 'baseUrl')
+  return base
 }
 
 async function open<T>(method: string, httpMethod: string, path: string, body: unknown, options: SessionOptions, bearer?: string): Promise<T> {

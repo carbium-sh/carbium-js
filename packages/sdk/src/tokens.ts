@@ -2,6 +2,7 @@
  * Client for the token metadata API on tokens.carbium.io.
  * @module
  */
+import { checkEndpoint } from './endpoint.ts'
 import { CarbiumError } from './errors.ts'
 import { httpJson, retryAfterHeaderMs, type HttpAnswer } from './http.ts'
 import type { Token, TokenBatch, TokenSearch, TokenSearchOptions } from './tokens-types.ts'
@@ -42,6 +43,7 @@ export class CarbiumTokens {
 
   constructor(options: TokensOptions = {}) {
     this.baseUrl = (options.baseUrl ?? 'https://tokens.carbium.io').replace(/\/$/, '')
+    checkEndpoint(this.baseUrl, 'baseUrl')
     this.#http = { ...(options.fetch ? { fetch: options.fetch } : {}), ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }) }
   }
 

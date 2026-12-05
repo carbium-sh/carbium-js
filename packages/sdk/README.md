@@ -284,6 +284,12 @@ the retry waits whole seconds there. `@carbium/sdk/stream` and the DCA API are s
 
 ## Limits the SDK checks before sending
 
+Every `endpoint`, `baseUrl` and socket `url` must be `https://` or `wss://`. `http://` and `ws://` are taken only for
+`localhost`, `127.x.x.x` and `[::1]`, so a stand-in on your own machine still works. Any other clear-text host, and a URL
+with a user or password in it, is refused before a request or a socket is made: a key sent there would travel
+unencrypted, and an answer could be changed on the way. `checkEndpoint(url)` is the same check for your own code. It
+reads the URL only: a `fetch` of your own or a proxy set in the environment is outside it.
+
 Body 51,200 bytes; batch 1 to 100 calls with at most two permit methods; DAS only with DAS; scans, `getSupply`,
 `getLargestAccounts`, the fee extras, `getTransactionsForAddress` and the quote plane never batch; a method the services
 do not serve is refused before it is sent; token `batch` up to 500 mints.

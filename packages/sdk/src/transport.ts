@@ -1,3 +1,4 @@
+import { checkEndpoint } from './endpoint.ts'
 import { CarbiumError, isCarbiumError, type CarbiumErrorInit, type CarbiumErrorKind } from './errors.ts'
 import { backoffDelayMs, decideRetry, serverHintMs, type RetryOptions, type RetryPlan } from './retry.ts'
 import { METHODS } from './rpc/methods.gen.ts'
@@ -169,6 +170,7 @@ export class JsonRpcTransport {
     if (/[?&](api[-_]?key|apiKey)=/i.test(endpoint) || /^https?:\/\/[^/]+\/c_serv_/.test(endpoint)) {
       throw new CarbiumError({ kind: 'request', message: 'put the key in apiKey, not in the endpoint URL: a key in a URL ends up in logs and referers' })
     }
+    checkEndpoint(endpoint)
     this.endpoint = endpoint
     this.#apiKey = apiKey
     this.#fetch = options.fetch ?? globalThis.fetch

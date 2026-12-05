@@ -30,7 +30,7 @@ For agents running with a service key, create a dedicated key with per-key caps 
 | `carbium_swap` | None (30 calls/min/IP); once `CARBIUM_KEY` is set, that key with the quote scope and the account's Quote module | Fetches router `quote`, `prices`, `health`, or `build` (one unsigned router transaction for `user_pubkey`; with `fee_payer`, a payer on Carbium's list, a gasless router transaction into SOL that the payer and the wallet both sign, returning `feePayer`, `gaslessAdvanceLamports`, and `gaslessReimburseLamports`). |
 | `carbium_das` | `CARBIUM_KEY` | Queries ten DAS methods using Helius-compatible field names (1 credit per call). |
 | `carbium_account` | `CARBIUM_ACCOUNT_KEY` | Reads account status, balance, keys, usage (daily, per key, load, hourly, latency, quote), webhooks, modules, invoices, payments, crypto intents, and activity. |
-| `carbium_account_write` | `CARBIUM_ACCOUNT_KEY` and `CARBIUM_MCP_ALLOW_WRITES=1`; each change needs a full-access key with its write scope | Opt-in account mutations (webhook pause/resume/test, key caps/limits/scope/allowlist, enable free module plan). Disabled by default. |
+| `carbium_account_write` | `CARBIUM_ACCOUNT_KEY` and `CARBIUM_MCP_ALLOW_WRITES=1`; each change needs a full-access key with its write scope | Opt-in account mutations (webhook pause/resume/test, key caps/limits/scope/allowlist, enable free module plan). Caps, scope and allowlist replace the whole list; an empty cap list or allowlist is refused. Disabled by default. |
 
 Costly RPC queries (`getProgramAccounts` without filters, `getMultipleAccounts` over 100 keys, `getTokenAccountsByOwner` or `ByDelegate` without a mint, `getTransactionsForAddress` walks, and full `getBlock`) report their credit cost and require `confirm_cost: true`.
 

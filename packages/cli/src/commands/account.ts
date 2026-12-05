@@ -133,13 +133,21 @@ register([
     options: { set: { type: 'string', value: '<ip,ip>', help: 'the new list, comma separated' }, add: { type: 'string', value: '<ip>', help: 'add one entry to the current list' }, remove: { type: 'string', value: '<ip>', help: 'remove one entry' }, clear: { type: 'boolean', help: 'remove every entry' } },
     run: async (ctx) => {
       const keyId = id(ctx, 'usage: carbium keys allowlist <id> [--set a,b | --add ip | --remove ip | --clear]')
+      // An empty list lets the key work from any address, so only --clear writes one (an unset shell variable in --set must not).
+      const open = (list?: string[]): void => {
+        if (list && !list.length && !ctx.bool('clear')) throw new CliError(EXIT.usage, 'this would leave no entries, and the key would then work from any address', 'to do that on purpose: carbium keys allowlist <id> --clear')
+      }
+      if (ctx.bool('clear') && (ctx.str('set') !== undefined || ctx.str('add') || ctx.str('remove'))) throw new CliError(EXIT.usage, '--clear goes alone: it removes every entry')
+      const set = ctx.str('set')?.split(',').map((x) => x.trim()).filter(Boolean)
+      open(set)
       const current = (await ctx.account().keys.list()).find((k) => k.key_id === keyId)?.ip_allow ?? []
       let next: string[] | undefined
       if (ctx.bool('clear')) next = []
-      else if (ctx.str('set') !== undefined) next = (ctx.str('set') as string).split(',').map((x) => x.trim()).filter(Boolean)
+      else if (set) next = set
       else if (ctx.str('add')) next = [...new Set([...current, ctx.str('add') as string])]
       else if (ctx.str('remove')) next = current.filter((x) => x !== ctx.str('remove'))
       if (next === undefined) return { key_id: keyId, ip_allow: current }
+      open(next)
       if (next.length > 16) throw new CliError(EXIT.usage, 'at most 16 allowlist entries')
       return ctx.account().keys.setAllowlist(keyId, next)
     },

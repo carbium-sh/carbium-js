@@ -1,3 +1,4 @@
+import { checkEndpoint } from './endpoint.ts'
 import { CarbiumError } from './errors.ts'
 import { SUBSCRIPTIONS, type SubscriptionName } from './rpc/methods.gen.ts'
 import type { AccountInfo, Base58, Block, Commitment, DataSlice, Encoding, KeyedAccount, MemcmpEncoding, TransactionError, WithContext } from './rpc/types.ts'
@@ -150,6 +151,7 @@ export class CarbiumSocket {
     }
     this.url = (options.url ?? 'wss://services.carbium.sh').replace(/^http/, 'ws').replace(/\/$/, '')
     if (/[?&](api[-_]?key|apiKey)=/i.test(this.url)) throw new CarbiumError({ kind: 'request', message: 'put the key in apiKey, not in the url' })
+    checkEndpoint(this.url, 'url', 'ws')
     this.#apiKey = apiKey
     this.#ctor = options.WebSocket ?? (globalThis as { WebSocket?: WebSocketConstructor }).WebSocket
     this.#carrier = options.carrier ?? 'subprotocol'
