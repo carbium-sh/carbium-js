@@ -67,6 +67,14 @@ test('quote sends the account cap and the integrator fee, types integratorFee, a
   assert.equal(s.seen.length, 2)
 })
 
+test('a plain-text 400 from the door is kind request, its text kept with an echoed key cut, and sent once', async (t) => {
+  const s = new PlantedServer([{ status: 400, headers: { 'content-type': 'text/plain' }, body: `Failed to parse the request body near ${KEY}Leaked` }])
+  t.after(() => s.stop())
+  const c = createCarbium({ apiKey: KEY, endpoint: await s.start() })
+  await assert.rejects(c.rpc.getSlot(), isKind('request', (e) => e.httpStatus === 400 && e.message.startsWith('Failed to parse the request body near') && !e.message.includes(KEY) && e.message.includes('c_serv_')))
+  assert.equal(s.seen.length, 1)
+})
+
 test('a 200 -32051 no route is a route error sent once, its why as served (curve_room_exceeded)', async (t) => {
   const s = new PlantedServer([rpcErr(200, -32051, 'no route', { reason: 'no_route', why: 'curve_room_exceeded' })])
   t.after(() => s.stop())

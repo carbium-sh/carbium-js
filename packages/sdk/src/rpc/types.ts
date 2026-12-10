@@ -605,36 +605,6 @@ export interface Swap {
   gaslessReimburseLamports?: string
   [extra: string]: unknown
 }
-/** GET /cq1/quote: all four are required and no other parameter is offered. */
-export interface Cq1QuoteParams {
-  src_mint: Base58
-  dst_mint: Base58
-  /** Base units of src_mint. */
-  amount_in: string | number | bigint
-  slippage_bps: number
-}
-/** The REST quote's answer: one JSON object, every value a string. Fields not listed here may appear and are kept. */
-export interface Cq1Quote {
-  srcAmountIn: string
-  destAmountOut: string
-  destAmountOutMin: string
-  swapMode: string
-  slippage: string
-  priceImpactPct: string
-  routePlan: Array<{ swapInfo: { ammKey: Base58; label: string; inputMint: Base58; outputMint: Base58; inAmount: string; outAmount: string; feeAmount: string; feeMint: Base58 }; percent: string; bps: string }>
-  feeMint: Base58
-  feeBps: string
-  signatureFeeLamports: string
-  prioritizationFeeLamports: string
-  rentFeeLamports: string
-  inputMint: Base58
-  outputMint: Base58
-  swapType: string
-  router: string
-  requestId: string
-  priceImpact: string
-  [extra: string]: unknown
-}
 export interface PricesParams {
   mints?: Base58[]
 }

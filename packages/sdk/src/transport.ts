@@ -2,7 +2,6 @@ import { checkEndpoint } from './endpoint.ts'
 import { CarbiumError, isCarbiumError, type CarbiumErrorInit, type CarbiumErrorKind } from './errors.ts'
 import { backoffDelayMs, decideRetry, serverHintMs, type RetryOptions, type RetryPlan } from './retry.ts'
 import { METHODS } from './rpc/methods.gen.ts'
-import type { Cq1Quote, Cq1QuoteParams } from './rpc/types.ts'
 import { VERSION } from './version.ts'
 
 /** Wire limits of the services.carbium.sh door. bodyMaxBytes, maxBatch and maxPermitPerBatch are checked locally before a request is sent; the rest are the service's own caps. */
@@ -237,34 +236,14 @@ export class JsonRpcTransport {
     })
   }
 
-  /**
-   * GET /cq1/quote, the old quote path, kept for callers already on it: the same scope, plan, rate and 0 credits as
-   * the JSON-RPC quote, one plain JSON object back with every value a string. The key goes in x-api-key, never in the
-   * query.
-   * @deprecated Use the quote method (quote.quote).
-   */
-  async cq1Quote(params: Cq1QuoteParams, options: CallOptions = {}): Promise<Cq1Quote> {
-    const query = new URLSearchParams({ src_mint: params.src_mint, dst_mint: params.dst_mint, amount_in: String(params.amount_in), slippage_bps: String(params.slippage_bps) })
-    let a: Answer
-    try {
-      a = await this.#send('', 'cq1Quote', options, false, `${this.endpoint.replace(/\/$/, '')}/cq1/quote?${query}`)
-    } catch (e) {
-      // 422 in plain text is a pair or size with no route ("No valid routes found"): a route error, never retried
-      if (isCarbiumError(e) && e.httpStatus === 422) throw new CarbiumError({ kind: 'route', method: 'cq1Quote', httpStatus: 422, code: e.code, retryable: false, message: e.message.replace(/ \(x-request-id: [^)]*\)$/, ''), ...(e.requestId ? { requestId: e.requestId } : {}) })
-      throw e
-    }
-    if (typeof a.body !== 'object' || a.body === null || Array.isArray(a.body)) throw new CarbiumError({ kind: 'upstream', method: 'cq1Quote', httpStatus: a.status, message: 'malformed /cq1/quote answer: not one JSON object' })
-    return a.body as Cq1Quote
-  }
-
-  async #send(body: string, method: string, options: CallOptions, isBatch: boolean, getUrl?: string): Promise<Answer> {
+  async #send(body: string, method: string, options: CallOptions, isBatch: boolean): Promise<Answer> {
     const bytes = new TextEncoder().encode(body).byteLength
     if (bytes > LIMITS.bodyMaxBytes) throw new CarbiumError({ kind: 'request', method, message: `request body is ${bytes} bytes; the cap is ${LIMITS.bodyMaxBytes}: split the batch or narrow the call` })
     const retry = options.retry ?? this.#retry
     const userMax = retry === false ? 1 : retry.maxAttempts
     const maxHintMs = retry === false ? 0 : (retry.maxHintMs ?? 30_000)
     const random = retry === false ? Math.random : (retry.random ?? Math.random)
-    const headers: Record<string, string> = getUrl === undefined ? { 'content-type': 'application/json', 'solana-client': `js/@carbium/sdk@${VERSION}` } : { 'solana-client': `js/@carbium/sdk@${VERSION}` }
+    const headers: Record<string, string> = { 'content-type': 'application/json', 'solana-client': `js/@carbium/sdk@${VERSION}` }
     if (this.#apiKey !== undefined) headers['x-api-key'] = this.#apiKey
     const stop = (plan: RetryPlan | null, attempt: number): boolean => plan === null || attempt >= (userMax === undefined ? plan.maxAttempts : Math.min(userMax, plan.maxAttempts))
     for (let attempt = 1; ; attempt++) {
@@ -273,7 +252,7 @@ export class JsonRpcTransport {
       const signals: AbortSignal[] = [AbortSignal.timeout(this.#timeoutMs)]
       if (options.signal) signals.push(options.signal)
       try {
-        res = await this.#fetch(getUrl ?? this.endpoint, getUrl === undefined ? { method: 'POST', headers, body, redirect: 'manual', signal: AbortSignal.any(signals) } : { method: 'GET', headers, redirect: 'manual', signal: AbortSignal.any(signals) })
+        res = await this.#fetch(this.endpoint, { method: 'POST', headers, body, redirect: 'manual', signal: AbortSignal.any(signals) })
         refuseRedirect(res, method)
         text = await res.text()
       } catch (cause) {

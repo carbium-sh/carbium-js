@@ -387,24 +387,6 @@ test('stream calls on a machine with no CA certificates say how to fix it, exit 
   }
 })
 
-test('quote --rest asks GET /cq1/quote with the four params and the key in x-api-key; --dex with --rest is refused', async (t) => {
-  const { door: d, run } = await door(t)
-  const r = await run(['quote', 'So11111111111111111111111111111111111111112', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', '1000', '--rest', '--json'], ENV)
-  assert.equal(r.status, 0, r.stderr)
-  assert.equal((JSON.parse(r.stdout) as { destAmountOutMin: string }).destAmountOutMin, '6')
-  const get = d.seen.find((s) => s.method === 'GET' && s.url.startsWith('/rpc/cq1/quote'))
-  assert.ok(get, 'the REST route was asked')
-  assert.deepEqual([...new URL(get.url, 'http://x').searchParams.keys()].sort(), ['amount_in', 'dst_mint', 'slippage_bps', 'src_mint'])
-  assert.doesNotMatch(get.url, /api[-_]?key|c_serv_/i)
-  assert.ok(get.headers['x-api-key'])
-  const both = await run(['quote', 'a', 'b', '1', '--rest', '--dex', 'r-amm'], ENV)
-  assert.equal(both.status, 2)
-  const signer = await run(['quote', 'a', 'b', '1', '--rest', '--user-pubkey', 'HA7t8N44QvoyGyLMYH7NhgiNFeVeUsYQGhtGgMPoQmKa'], ENV)
-  assert.equal(signer.status, 2)
-  assert.match(signer.stderr, /drop --dex, --tx-version, --user-pubkey and --xmm, or drop --rest/)
-  assert.equal((await run(['quote', 'a', 'b', '1', '--rest', '--xmm', '0'], ENV)).status, 2)
-})
-
 test('quote --user-pubkey and --xmm send the signing wallet and the xMM choice and print feeSkipped; a key that is not 32 base58 bytes or an xmm other than 0 or 1 ends 2 before any call; --vote says it delivers nothing', async (t) => {
   const { door: d, run } = await door(t)
   const W = 'HA7t8N44QvoyGyLMYH7NhgiNFeVeUsYQGhtGgMPoQmKa'
@@ -578,7 +560,7 @@ test('every command path runs against the local servers: one fixture each, the p
     logout: [{}], whoami: [{}, { args: ['--activity'] }], 'keys save': [{ args: ['main'], input: SERVICE + '\n' }],
     rpc: [...['getSlot', 'getHealth', 'getVersion', 'getLatestBlockhash', 'getBlock 7', 'getTransaction sig', 'getSignaturesForAddress a', 'getProgramAccounts p --confirm-cost', 'getEpochInfo', 'getVoteAccounts', 'getClusterNodes', 'getAccountInfo 11111111111111111111111111111111'].map((m) => ({ args: m.split(' ') })), { args: ['getBalance', 'x'], status: 1, check: (r) => assert.match(r.stderr, /Invalid param/) }],
     'rpc list': [{}], das: [{ args: ['getAsset', 'id=x'] }, { args: ['getTokenAccounts', 'owner=o', 'limit=5'] }], 'das list': [{}],
-    quote: [{ args: ['a', 'b', '1000'] }, { args: ['a', 'b', '1000', '--rest'] }], 'swap build': [{ args: ['q1', 'w'] }, { args: ['q1', 'w', '--fee-payer', 'cqVSBkuQq8HkkY81uuVbSJGMvV2YJ1inQawDdGjC9P8'] }, { args: ['refuse:token_x', 'w'], status: 1 }], prices: [{ args: ['a', 'b'] }], health: [{}], test: [{}],
+    quote: [{ args: ['a', 'b', '1000'] }], 'swap build': [{ args: ['q1', 'w'] }, { args: ['q1', 'w', '--fee-payer', 'cqVSBkuQq8HkkY81uuVbSJGMvV2YJ1inQawDdGjC9P8'] }, { args: ['refuse:token_x', 'w'], status: 1 }], prices: [{ args: ['a', 'b'] }], health: [{}], test: [{}],
     'ws tail': [tail('slot', '--count', '2'), tail('root', '--count', '1'), tail('slotsUpdates', '--count', '1'), tail('account', 'Acc1', '--count', '1'), tail('program', 'Prog1', '--count', '1'), tail('logs', 'all', '--count', '1'), tail('signature', 'Sig1'), tail('block', 'all', '--count', '1', '--commitment', 'finalized'), tail('price', 'MintA', '--count', '1')],
     'stream tail': [nonzero('--slots', '--count', '1')], 'stream slot': [nonzero()], 'stream block-height': [nonzero()], 'stream latest-blockhash': [nonzero()], 'stream blockhash-valid': [nonzero('h')], 'stream version': [nonzero()], 'stream ping': [nonzero('1')], 'stream replay-info': [nonzero()],
     'keys list': [{}], 'keys create': [{ args: ['--name', 'x'] }], 'keys rotate': [{ args: ['42'] }], 'keys revoke': [{ args: ['42'] }], 'keys delete': [{ args: ['42'] }], 'keys rename': [{ args: ['1', 'n'] }], 'keys scope': [{ args: ['1', 'rpc,das'] }], 'keys caps': [{ args: ['1'] }, { args: ['1', '--set', 'das=5'] }], 'keys allowlist': [{ args: ['1'] }, { args: ['1', '--add', '203.0.113.7'] }], 'keys limits': [{ args: ['1', '--max-inflight', '0'] }],

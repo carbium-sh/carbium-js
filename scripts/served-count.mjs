@@ -41,21 +41,14 @@ function compare(surface, servedNames, typedNames) {
   compare('rpc', served.rpc, typed)
 }
 
-// REST: every REST call on the client, by the method and path it puts on the wire. A client function with no probe here
-// fails the count, so a new REST call cannot slip past it.
+// REST: the services offer no REST route beside JSON-RPC (served.rest is empty). A client function besides call, batch
+// and socket fails the count, so a REST call cannot slip back in; a route in served.rest fails it until one is typed.
 {
-  const wire = []
-  const fetch = async (url, init = {}) => {
-    wire.push(`${init.method ?? 'GET'} ${new URL(url).pathname}`)
-    return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } })
-  }
-  const c = createCarbium({ apiKey: KEY, fetch, retry: false })
-  const probes = { cq1Quote: () => c.cq1Quote({ src_mint: 'a', dst_mint: 'b', amount_in: '1', slippage_bps: 50 }) }
+  const c = createCarbium({ apiKey: KEY, retry: false })
   for (const k of Object.keys(c).filter((k) => typeof c[k] === 'function' && !['call', 'batch', 'socket'].includes(k))) {
-    if (!probes[k]) { report.push({ surface: 'rest', note: `${k} has no wire probe in served-count` }); bad++ }
+    report.push({ surface: 'rest', note: `${k} is a REST call the services do not offer` }); bad++
   }
-  for (const probe of Object.values(probes)) await probe()
-  compare('rest', served.rest ?? [], [...new Set(wire)])
+  for (const route of served.rest ?? []) { report.push({ surface: 'rest', note: `${route} is served and has no call` }); bad++ }
 }
 
 // WebSocket: a fake WebSocket records each subscribe frame and acknowledges it.

@@ -67,8 +67,7 @@ Token scans (`getTokenAccountsByOwner`, `getTokenAccountsByDelegate`) are billed
 `limit` 1000. Name a mint, keep `limit` small, and read the method notes at https://carbium.sh/skill.md before running
 one in a loop.
 
-`GET /cq1/quote` is the old quote path, kept for callers already on it (`carbium.cq1Quote`, deprecated); new code
-uses `quote`.
+Quote with `quote`; coming from the old REST path, see "Moving off `GET /cq1/quote`" in https://carbium.sh/skill.md.
 
 ### Swap: quote, build, sign with your own wallet, send
 

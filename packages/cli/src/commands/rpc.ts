@@ -98,8 +98,8 @@ const rpcCommands: Command[] = [
   },
   { path: ['das', 'list'], summary: 'the served DAS methods (offline)', access: 'local', run: async () => DAS_METHODS },
   {
-    path: ['quote'], summary: 'a swap quote: amount in base units of the source mint (--rest: the old path, GET /cq1/quote)', usage: '<src_mint> <dst_mint> <amount_in>', access: 'public',
-    options: { 'slippage-bps': { type: 'string', value: '<n>', help: 'slippage in basis points (default 50)' }, dex: { type: 'string', value: '<labels>', help: 'pin venue families, 1 to 18, comma separated' }, 'tx-version': { type: 'string', value: '0|1', help: 'v0 with lookup tables (default) or v1' }, 'user-pubkey': { type: 'string', value: '<pubkey>', help: "the wallet that will sign: one on Carbium's fee list is quoted with no router fee" }, xmm: { type: 'string', value: '0|1', help: '0 keeps the xMM venue out of the route' }, rest: { type: 'boolean', help: 'ask GET /cq1/quote instead: one plain object, every value a string; takes no --dex, --tx-version, --user-pubkey or --xmm' } },
+    path: ['quote'], summary: 'a swap quote: amount in base units of the source mint', usage: '<src_mint> <dst_mint> <amount_in>', access: 'public',
+    options: { 'slippage-bps': { type: 'string', value: '<n>', help: 'slippage in basis points (default 50)' }, dex: { type: 'string', value: '<labels>', help: 'pin venue families, 1 to 18, comma separated' }, 'tx-version': { type: 'string', value: '0|1', help: 'v0 with lookup tables (default) or v1' }, 'user-pubkey': { type: 'string', value: '<pubkey>', help: "the wallet that will sign: one on Carbium's fee list is quoted with no router fee" }, xmm: { type: 'string', value: '0|1', help: '0 keeps the xMM venue out of the route' } },
     run: async (ctx) => {
       const [src, dst, amount] = ctx.positionals
       if (!src || !dst || !amount) throw new CliError(EXIT.usage, 'usage: carbium quote <src_mint> <dst_mint> <amount_in>')
@@ -107,10 +107,6 @@ const rpcCommands: Command[] = [
       const txv = ctx.str('tx-version')
       const user = ctx.str('user-pubkey')
       const xmm = ctx.str('xmm')
-      if (ctx.bool('rest')) {
-        if (dex || txv || user || xmm) throw new CliError(EXIT.usage, 'the old path takes only the pair, the amount and --slippage-bps; drop --dex, --tx-version, --user-pubkey and --xmm, or drop --rest')
-        return ctx.carbium().cq1Quote({ src_mint: src, dst_mint: dst, amount_in: amount, slippage_bps: Number(ctx.str('slippage-bps') ?? 50) })
-      }
       if (user !== undefined && !isPublicKey(user)) throw new CliError(EXIT.usage, '--user-pubkey must be a base58 32-byte public key')
       if (xmm !== undefined && xmm !== '0' && xmm !== '1') throw new CliError(EXIT.usage, '--xmm must be 0 or 1')
       return ctx.carbium().quote.quote({ src_mint: src, dst_mint: dst, amount_in: amount, slippage_bps: Number(ctx.str('slippage-bps') ?? 50), ...(dex ? { dex: dex.split(',') } : {}), ...(txv ? { txVersion: Number(txv) as 0 | 1 } : {}), ...(user ? { user_pubkey: user } : {}), ...(xmm ? { xmm: Number(xmm) as 0 | 1 } : {}) })
