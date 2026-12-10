@@ -292,7 +292,18 @@ export interface Plans {
   /** The credits blocks a running paid plan can add: 1, 2 or 5 times its monthly credits at as many times its price. */
   credit_blocks: number[]
 }
-/** A crypto payment intent (USDC or USDT on Solana) made by a session; an account key reads its state. */
+/** What an account key sends to buy credits on its running paid plan (POST /v1/billing/crypto-intent). */
+export interface CreditsIntentRequest {
+  /** The running paid plan's name. */
+  credits: string
+  /** 1, 2 or 5 times the plan's monthly credits, at as many times its price; 1 when left out. */
+  blocks?: 1 | 2 | 5
+  /** The USDC or USDT mint; USDC when left out. */
+  mint?: string
+  /** The wallet that will sign: with it the answer carries tx. */
+  payer?: string
+}
+/** A crypto payment intent (USDC or USDT on Solana): a session makes one for a plan or module, an account key for credits. */
 export interface CryptoIntent {
   intent_id: number
   status: 'open' | 'paid' | 'held' | 'expired'

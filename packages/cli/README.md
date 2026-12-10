@@ -98,7 +98,7 @@ to empty it.
 | sign-in | `login --key` / `--email` / `--wallet` (`--full`, `--accept-terms`), `logout`, `whoami` | |
 | rpc | `rpc <method> [params...]` for 53 served methods (`rpc list`), `--params-json`, `--confirm-cost` | service; none for `getHealth`, `getVersion`, `getSlot`, `getBlockHeight`, `getEpochInfo`, `getLatestBlockhash`, `isBlockhashValid`, `getGenesisHash` |
 | das | `das <method> key=value...` for the 10 DAS methods (`das list`) | service |
-| quote plane | `quote <src> <dst> <amount>` (`--dex`, `--tx-version`, `--user-pubkey <wallet>`, `--xmm 0\|1`), `swap build <quote_id> <pubkey> [--fee-payer pubkey] [--out file]`, `prices <mint...>`, `health` | none (30 calls a minute per IP address in all), or service (quote scope) |
+| quote plane | `quote <src> <dst> <amount>` (`--dex`, `--tx-version`, `--user-pubkey <wallet>`, `--xmm 0\|1`, `--usd`), `swap build <quote_id> <pubkey> [--fee-payer pubkey] [--out file]`, `prices <mint...>`, `health` | none (30 calls a minute per IP address in all), or service (quote scope) |
 | tails | `ws tail account\|program\|logs\|signature\|slot\|root\|slotsUpdates\|block [arg] --count`, `ws tail price [mint...]`, `stream tail --accounts\|--owners\|--tx-include\|--slots\|--blocks-meta\|--blocks\|--entry`, `stream slot\|block-height\|latest-blockhash\|blockhash-valid\|version\|ping\|replay-info` | service |
 | test | `test [--ws]`, `doctor`, `endpoints` | none; service for `--ws` |
 | keys | `keys list`, `keys save <name>`, `keys create`, `keys rotate`, `keys revoke`, `keys delete`, `keys rename`, `keys scope`, `keys caps`, `keys allowlist`, `keys limits` | account (writes for changes) |

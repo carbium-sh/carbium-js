@@ -5,7 +5,7 @@
 import { checkEndpoint } from './endpoint.ts'
 import { CarbiumError } from './errors.ts'
 import { httpJson, retryAfterHeaderMs, type HttpAnswer } from './http.ts'
-import type { Account, AccountApiKey, AccountApiKeyActivity, Balance, CreatedKey, CreatedWebhook, CreateWebhookRequest, CryptoIntent, DailyUsageRow, HourlyUsageRow, Invoice, KeyLimits, KeyLimitsView, KeyLoad, KeyScope, KeysUsage, LatencyRow, MethodCap, MethodCapView, ModuleInfo, Payment, Plans, QuoteUsage, RotatedKey, RotatedWebhookSecret, ServiceKey, UpdateWebhookRequest, Webhook, WebhookDelivery, WebhookTestResult } from './account-types.ts'
+import type { Account, AccountApiKey, AccountApiKeyActivity, Balance, CreatedKey, CreatedWebhook, CreateWebhookRequest, CreditsIntentRequest, CryptoIntent, DailyUsageRow, HourlyUsageRow, Invoice, KeyLimits, KeyLimitsView, KeyLoad, KeyScope, KeysUsage, LatencyRow, MethodCap, MethodCapView, ModuleInfo, Payment, Plans, QuoteUsage, RotatedKey, RotatedWebhookSecret, ServiceKey, UpdateWebhookRequest, Webhook, WebhookDelivery, WebhookTestResult } from './account-types.ts'
 
 export interface AccountOptions {
   /** An account API key, c_acct_… (made on the dashboard). Never a service key. */
@@ -134,7 +134,7 @@ export class CarbiumAccount {
   readonly account = {
     /** GET /v1/account */
     get: (o: Signal = {}): Promise<Account> => this.#call('account.get', 'GET', '/v1/account', undefined, o),
-    /** GET /v1/balance: credits granted, used and remaining. */
+    /** GET /v1/balance: credits granted, used and remaining, and runway_secs, how long the remaining last at the last 24 hours' use. */
     balance: (o: Signal = {}): Promise<Balance> => this.#call('account.balance', 'GET', '/v1/balance', undefined, o),
     /** GET /v1/invoices */
     invoices: (o: Signal = {}): Promise<Invoice[]> => this.#call('account.invoices', 'GET', '/v1/invoices', undefined, o),
@@ -142,8 +142,14 @@ export class CarbiumAccount {
     payments: (o: Signal = {}): Promise<Payment[]> => this.#call('account.payments', 'GET', '/v1/payments', undefined, o),
     /** GET /v1/modules: every module with its plans and what the account holds. */
     modules: (o: Signal = {}): Promise<ModuleInfo[]> => this.#call('account.modules', 'GET', '/v1/modules', undefined, o),
-    /** GET /v1/billing/crypto-intent/{id}: the state of a crypto payment intent made on the dashboard or by an agent session. */
+    /** GET /v1/billing/crypto-intent/{id}: the state of a crypto payment intent, made on the dashboard, by a session or with a key. */
     cryptoIntent: (id: number, o: Signal = {}): Promise<CryptoIntent> => this.#call('account.cryptoIntent', 'GET', `/v1/billing/crypto-intent/${id}`, undefined, o),
+    /**
+     * POST /v1/billing/crypto-intent with a full key: credits on the running paid plan, as one USDC or USDT payment to make.
+     * With payer the answer carries tx, an unsigned transaction for that wallet to sign; nothing here signs or sends it.
+     * Any other body from a key is 403, and over 10 in 10 minutes 429.
+     */
+    createCryptoIntent: (request: CreditsIntentRequest, o: Signal = {}): Promise<CryptoIntent> => this.#call('account.createCryptoIntent', 'POST', '/v1/billing/crypto-intent', request, o),
   }
 
   /** Modules: modules:write. */

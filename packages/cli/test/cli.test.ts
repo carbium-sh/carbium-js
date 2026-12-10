@@ -387,6 +387,12 @@ test('stream calls on a machine with no CA certificates say how to fix it, exit 
   }
 })
 
+test('quote --usd asks the USD values: usd true goes in the params, and without it no usd is sent', async (t) => {
+  const { door: d, run } = await door(t)
+  for (const args of [['--usd'], []]) assert.equal((await run(['quote', 'a', 'b', '1000', ...args, '--json'], ENV)).status, 0, args.join(' '))
+  assert.deepEqual(d.seen.filter((s) => s.url === '/rpc').map((s) => (JSON.parse(s.body) as { params: { usd?: boolean } }).params.usd), [true, undefined])
+})
+
 test('quote --user-pubkey and --xmm send the signing wallet and the xMM choice and print feeSkipped; a key that is not 32 base58 bytes or an xmm other than 0 or 1 ends 2 before any call; --vote says it delivers nothing', async (t) => {
   const { door: d, run } = await door(t)
   const W = 'HA7t8N44QvoyGyLMYH7NhgiNFeVeUsYQGhtGgMPoQmKa'
