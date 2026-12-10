@@ -237,7 +237,7 @@ register([
       return u.perKey()
     },
   },
-  { path: ['balance'], summary: 'credits granted, used and remaining', access: 'account', run: async (ctx) => ctx.account().account.balance() },
+  { path: ['balance'], summary: 'credits granted, used and remaining, and runway_secs: how long the remaining last at the last 24 hours\' use', access: 'account', run: async (ctx) => ctx.account().account.balance() },
   { path: ['account'], summary: 'the account record: tier, term, status', access: 'account', run: async (ctx) => ctx.account().account.get() },
   { path: ['account', 'invoices'], summary: 'the credit periods', access: 'account', run: async (ctx) => ctx.account().account.invoices() },
   { path: ['account', 'payments'], summary: 'the payments made', access: 'account', run: async (ctx) => ctx.account().account.payments() },

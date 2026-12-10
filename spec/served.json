@@ -70,13 +70,12 @@
     "simulateTransaction",
     "swap"
   ],
-  "rest": [
-    "GET /cq1/quote"
-  ],
+  "rest": [],
   "ws": [
     "accountSubscribe",
     "blockSubscribe",
     "logsSubscribe",
+    "priceSubscribe",
     "programSubscribe",
     "rootSubscribe",
     "signatureSubscribe",

@@ -387,22 +387,10 @@ test('stream calls on a machine with no CA certificates say how to fix it, exit 
   }
 })
 
-test('quote --rest asks GET /cq1/quote with the four params and the key in x-api-key; --dex with --rest is refused', async (t) => {
+test('quote --usd asks the USD values: usd true goes in the params, and without it no usd is sent', async (t) => {
   const { door: d, run } = await door(t)
-  const r = await run(['quote', 'So11111111111111111111111111111111111111112', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', '1000', '--rest', '--json'], ENV)
-  assert.equal(r.status, 0, r.stderr)
-  assert.equal((JSON.parse(r.stdout) as { destAmountOutMin: string }).destAmountOutMin, '6')
-  const get = d.seen.find((s) => s.method === 'GET' && s.url.startsWith('/rpc/cq1/quote'))
-  assert.ok(get, 'the REST route was asked')
-  assert.deepEqual([...new URL(get.url, 'http://x').searchParams.keys()].sort(), ['amount_in', 'dst_mint', 'slippage_bps', 'src_mint'])
-  assert.doesNotMatch(get.url, /api[-_]?key|c_serv_/i)
-  assert.ok(get.headers['x-api-key'])
-  const both = await run(['quote', 'a', 'b', '1', '--rest', '--dex', 'r-amm'], ENV)
-  assert.equal(both.status, 2)
-  const signer = await run(['quote', 'a', 'b', '1', '--rest', '--user-pubkey', 'HA7t8N44QvoyGyLMYH7NhgiNFeVeUsYQGhtGgMPoQmKa'], ENV)
-  assert.equal(signer.status, 2)
-  assert.match(signer.stderr, /drop --dex, --tx-version, --user-pubkey and --xmm, or drop --rest/)
-  assert.equal((await run(['quote', 'a', 'b', '1', '--rest', '--xmm', '0'], ENV)).status, 2)
+  for (const args of [['--usd'], []]) assert.equal((await run(['quote', 'a', 'b', '1000', ...args, '--json'], ENV)).status, 0, args.join(' '))
+  assert.deepEqual(d.seen.filter((s) => s.url === '/rpc').map((s) => (JSON.parse(s.body) as { params: { usd?: boolean } }).params.usd), [true, undefined])
 })
 
 test('quote --user-pubkey and --xmm send the signing wallet and the xMM choice and print feeSkipped; a key that is not 32 base58 bytes or an xmm other than 0 or 1 ends 2 before any call; --vote says it delivers nothing', async (t) => {
@@ -442,6 +430,22 @@ test('stream tail --tx-exclude alone says it is a heavy stream; ws tail block re
   assert.equal(confirmed.status, 0, confirmed.stderr)
   assert.deepEqual(ws.seen.map((s) => s.method), ['blockSubscribe'])
   assert.equal(((ws.seen[0]?.params as unknown[])[1] as { commitment?: string }).commitment, 'confirmed')
+})
+
+test('ws tail price sends the mints named as one object, none for the whole table, and prints the snapshot then the changed rows', async (t) => {
+  const ws = new FakeSocket('notify')
+  const url = await ws.start()
+  t.after(() => ws.stop())
+  const run = runner(url, home())
+  const named = await run(['ws', 'tail', 'price', 'MintA', 'MintB', '--count', '2', '--endpoint', url], ENV, undefined, 15_000)
+  assert.equal(named.status, 0, named.stderr)
+  assert.deepEqual(named.stdout.trim().split('\n').map((l) => JSON.parse(l) as unknown), [
+    { method: 'priceNotification', result: { snapshot: true, solUsd: 132.5, builtUnix: 1796900000, priced: 1, stale: 0, noroute: 0, total: 1, rows: [['MintA', 1.5, 900, 'So11111111111111111111111111111111111111112']] } },
+    { method: 'priceNotification', result: { snapshot: false, rows: [['MintA', null, null, null]] } },
+  ])
+  const all = await run(['ws', 'tail', 'price', '--count', '1', '--endpoint', url], ENV, undefined, 15_000)
+  assert.equal(all.status, 0, all.stderr)
+  assert.deepEqual(ws.seen.filter((s) => s.method === 'priceSubscribe').map((s) => s.params), [[{ mints: ['MintA', 'MintB'] }], null])
 })
 
 test('plain output cuts no table cell, pads no column past 100, keeps a column that holds objects (err), and gives each list item under a key one bullet', async () => {
@@ -562,8 +566,8 @@ test('every command path runs against the local servers: one fixture each, the p
     logout: [{}], whoami: [{}, { args: ['--activity'] }], 'keys save': [{ args: ['main'], input: SERVICE + '\n' }],
     rpc: [...['getSlot', 'getHealth', 'getVersion', 'getLatestBlockhash', 'getBlock 7', 'getTransaction sig', 'getSignaturesForAddress a', 'getProgramAccounts p --confirm-cost', 'getEpochInfo', 'getVoteAccounts', 'getClusterNodes', 'getAccountInfo 11111111111111111111111111111111'].map((m) => ({ args: m.split(' ') })), { args: ['getBalance', 'x'], status: 1, check: (r) => assert.match(r.stderr, /Invalid param/) }],
     'rpc list': [{}], das: [{ args: ['getAsset', 'id=x'] }, { args: ['getTokenAccounts', 'owner=o', 'limit=5'] }], 'das list': [{}],
-    quote: [{ args: ['a', 'b', '1000'] }, { args: ['a', 'b', '1000', '--rest'] }], 'swap build': [{ args: ['q1', 'w'] }, { args: ['q1', 'w', '--fee-payer', 'cqVSBkuQq8HkkY81uuVbSJGMvV2YJ1inQawDdGjC9P8'] }, { args: ['refuse:token_x', 'w'], status: 1 }], prices: [{ args: ['a', 'b'] }], health: [{}], test: [{}],
-    'ws tail': [tail('slot', '--count', '2'), tail('root', '--count', '1'), tail('slotsUpdates', '--count', '1'), tail('account', 'Acc1', '--count', '1'), tail('program', 'Prog1', '--count', '1'), tail('logs', 'all', '--count', '1'), tail('signature', 'Sig1'), tail('block', 'all', '--count', '1', '--commitment', 'finalized')],
+    quote: [{ args: ['a', 'b', '1000'] }], 'swap build': [{ args: ['q1', 'w'] }, { args: ['q1', 'w', '--fee-payer', 'cqVSBkuQq8HkkY81uuVbSJGMvV2YJ1inQawDdGjC9P8'] }, { args: ['refuse:token_x', 'w'], status: 1 }], prices: [{ args: ['a', 'b'] }], health: [{}], test: [{}],
+    'ws tail': [tail('slot', '--count', '2'), tail('root', '--count', '1'), tail('slotsUpdates', '--count', '1'), tail('account', 'Acc1', '--count', '1'), tail('program', 'Prog1', '--count', '1'), tail('logs', 'all', '--count', '1'), tail('signature', 'Sig1'), tail('block', 'all', '--count', '1', '--commitment', 'finalized'), tail('price', 'MintA', '--count', '1')],
     'stream tail': [nonzero('--slots', '--count', '1')], 'stream slot': [nonzero()], 'stream block-height': [nonzero()], 'stream latest-blockhash': [nonzero()], 'stream blockhash-valid': [nonzero('h')], 'stream version': [nonzero()], 'stream ping': [nonzero('1')], 'stream replay-info': [nonzero()],
     'keys list': [{}], 'keys create': [{ args: ['--name', 'x'] }], 'keys rotate': [{ args: ['42'] }], 'keys revoke': [{ args: ['42'] }], 'keys delete': [{ args: ['42'] }], 'keys rename': [{ args: ['1', 'n'] }], 'keys scope': [{ args: ['1', 'rpc,das'] }], 'keys caps': [{ args: ['1'] }, { args: ['1', '--set', 'das=5'] }], 'keys allowlist': [{ args: ['1'] }, { args: ['1', '--add', '203.0.113.7'] }], 'keys limits': [{ args: ['1', '--max-inflight', '0'] }],
     'webhooks list': [{}], 'webhooks get': [{ args: ['3'] }], 'webhooks deliveries': [{ args: ['3'] }], 'webhooks create': [{ args: ['--key-id', '1', '--url', 'https://h.test/x', '--address', 'a', '--secret-file', '{home}/wh.secret'] }], 'webhooks update': [{ args: ['3', '--name', 'n'] }], 'webhooks pause': [{ args: ['3'] }], 'webhooks resume': [{ args: ['3'] }], 'webhooks test': [{ args: ['3'] }], 'webhooks rotate': [{ args: ['3', '--secret-file', '{home}/rot.secret'] }], 'webhooks delete': [{ args: ['3'] }],

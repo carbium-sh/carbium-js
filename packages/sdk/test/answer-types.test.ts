@@ -2,7 +2,7 @@
 // test typecheck (tsc -p test/tsconfig.json): an answer the service really sends must be assignable to its type.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { SimulateTransactionResult, AccountDataEncoding, AccountKeySource, AddressHistoryDetails, BlockEncoding, BlockFilter, BlockSubscribeDetails, DasTokenType, LogsFilter, SettledCommitment, BinaryEncoding, DasSort, EncodedData, EncodedTransaction, HistoryStatusFilter, HistoryTokenAccounts, InflationReward, MemcmpEncoding, PriorityLevel, Prices, ProgramAccountsFilter, QuoteHealth, SortOrder, Swap, TransactionDetails, TransferDirection, DcaClosedRecord, DcaHistory, DcaOpenBuild, DcaPositionDetail, DcaPositions, DcaQuote, DcaUpdateRequest, DcaWithdrawRequest, Token, TokenBatch, TokenSearch } from '../dist/index.mjs'
+import type { Balance, Payment, Plans, SimulateTransactionResult, AccountDataEncoding, AccountKeySource, AddressHistoryDetails, BlockEncoding, BlockFilter, BlockSubscribeDetails, DasTokenType, LogsFilter, SettledCommitment, BinaryEncoding, DasSort, EncodedData, EncodedTransaction, HistoryStatusFilter, HistoryTokenAccounts, InflationReward, MemcmpEncoding, PriorityLevel, Prices, ProgramAccountsFilter, QuoteHealth, SortOrder, Swap, TransactionDetails, TransferDirection, DcaClosedRecord, DcaHistory, DcaOpenBuild, DcaPositionDetail, DcaPositions, DcaQuote, DcaUpdateRequest, DcaWithdrawRequest, Token, TokenBatch, TokenSearch } from '../dist/index.mjs'
 
 test('prices and quote health count their stale rows; an inflation reward may carry commission null', () => {
   const prices: Prices = { solUsd: 69.7, builtUnix: 1795315000, priced: 4418, stale: 0, noroute: 0, total: 4418, rows: [] }
@@ -74,4 +74,13 @@ test('a simulation answer carries the balances before and after, token balances 
   }
   assert.equal(sim.preBalances?.[0], 28245812)
   assert.equal(sim.preTokenBalances?.[0]?.uiTokenAmount.amount, '12282211956')
+})
+
+test('the account balance carries runway_secs, seconds or null; the plans list their credit blocks and a payment marks a credits block (carbium.sh, 10 Dec)', () => {
+  const balances: Balance[] = [{ granted: 1000000, used: 2500, remaining: 997500, runway_secs: 34473600 }, { granted: 0, used: 0, remaining: 0, runway_secs: null }]
+  const plans: Plans = { plans: [], quote: [], credit_blocks: [1, 2, 5] }
+  const payment: Payment = { id: 1, amount_minor: 2900, currency: 'usd', status: 'paid', method: 'card', tier: 'dev', module: null, plan: null, months: null, credits_granted: 1000000, credits: true, reference: 'r', payer: null, mint: null, received_at: 't', paid_at: 't', document: false }
+  assert.deepEqual(balances.map((b) => b.runway_secs), [34473600, null])
+  assert.deepEqual(plans.credit_blocks, [1, 2, 5])
+  assert.equal(payment.credits, true)
 })

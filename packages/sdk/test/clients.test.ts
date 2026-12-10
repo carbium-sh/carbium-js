@@ -67,6 +67,23 @@ test('quote sends the account cap and the integrator fee, types integratorFee, a
   assert.equal(s.seen.length, 2)
 })
 
+test('a plain-text 400 from the door is kind request, its text kept with an echoed key cut, and sent once', async (t) => {
+  const s = new PlantedServer([{ status: 400, headers: { 'content-type': 'text/plain' }, body: `Failed to parse the request body near ${KEY}Leaked` }])
+  t.after(() => s.stop())
+  const c = createCarbium({ apiKey: KEY, endpoint: await s.start() })
+  await assert.rejects(c.rpc.getSlot(), isKind('request', (e) => e.httpStatus === 400 && e.message.startsWith('Failed to parse the request body near') && !e.message.includes(KEY) && e.message.includes('c_serv_')))
+  assert.equal(s.seen.length, 1)
+})
+
+test('a 200 -32051 no route is a route error sent once, its why as served (curve_room_exceeded)', async (t) => {
+  const s = new PlantedServer([rpcErr(200, -32051, 'no route', { reason: 'no_route', why: 'curve_room_exceeded' })])
+  t.after(() => s.stop())
+  const c = createCarbium({ apiKey: KEY, endpoint: await s.start() })
+  const ask = { src_mint: 'a', dst_mint: 'b', amount_in: '1', slippage_bps: 50 }
+  await assert.rejects(c.quote.quote(ask), isKind('route', (e) => e.code === -32051 && !e.retryable && (e.data as { why?: string }).why === 'curve_room_exceeded'))
+  assert.equal(s.seen.length, 1)
+})
+
 test('quote sends user_pubkey, usd and xmm as given and types feeSkipped and the USD values; swap types feeSkipped', async (t) => {
   const s = new PlantedServer([rpcOk({ quoteId: 'q', feeSkipped: 'waived', srcAmountUsd: 6.55, dstAmountUsd: null }), rpcOk({ transaction: 't', feeSkipped: 'no_sol' })])
   t.after(() => s.stop())
@@ -173,6 +190,18 @@ test('the RPC client refuses an account key and a key in the endpoint before any
   assert.throws(() => createCarbium({ apiKey: ACCT }), isKind('auth'))
   assert.throws(() => createCarbium({ apiKey: KEY, endpoint: `https://x.test/?api-key=${KEY}` }), isKind('request'))
   assert.throws(() => createCarbium({ apiKey: KEY, endpoint: `https://x.test/${KEY}` }), isKind('request'))
+})
+
+test('a full account key buys credits: createCryptoIntent posts credits, blocks and payer and types the payment to make, its tx unsigned', async (t) => {
+  const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', W = 'HA7t8N44QvoyGyLMYH7NhgiNFeVeUsYQGhtGgMPoQmKa'
+  const intent = { intent_id: 7, status: 'open', recipient: 'Rcpt', mint: USDC, decimals: 6, amount: 58000000, amount_ui: '58', reference: 'Ref1', expiry: '2026-12-10T08:30:00Z', expiry_unix: 1796891400, months: 0, amount_minor: 5800, currency: 'usd', solana_pay_url: 'solana:Rcpt?amount=58', refused: [], credits: 'dev', blocks: 2, tx: 'AQAB' }
+  const s = new PlantedServer([{ status: 200, body: intent }])
+  t.after(() => s.stop())
+  const a = new CarbiumAccount({ apiKey: ACCT, baseUrl: await s.start() })
+  const got = await a.account.createCryptoIntent({ credits: 'dev', blocks: 2, payer: W })
+  assert.deepEqual([got.intent_id, got.status, got.blocks, got.credits, got.tx], [7, 'open', 2, 'dev', 'AQAB'])
+  assert.deepEqual([s.seen[0]?.method, s.seen[0]?.url, s.seen[0]?.headers.authorization], ['POST', '/v1/billing/crypto-intent', `Bearer ${ACCT}`])
+  assert.deepEqual(JSON.parse(s.seen[0]!.body), { credits: 'dev', blocks: 2, payer: W })
 })
 
 test('account API: Bearer header, JSON errors with Retry-After, plain-text errors, and the test call path', async (t) => {

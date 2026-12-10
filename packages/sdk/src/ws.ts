@@ -1,7 +1,7 @@
 import { checkEndpoint } from './endpoint.ts'
 import { CarbiumError } from './errors.ts'
 import { SUBSCRIPTIONS, type SubscriptionName } from './rpc/methods.gen.ts'
-import type { AccountInfo, Base58, Block, Commitment, DataSlice, Encoding, KeyedAccount, MemcmpEncoding, TransactionError, WithContext } from './rpc/types.ts'
+import type { AccountInfo, Base58, Block, Commitment, DataSlice, Encoding, KeyedAccount, MemcmpEncoding, Prices, TransactionError, WithContext } from './rpc/types.ts'
 import { rpcError } from './transport.ts'
 
 /** The part of a WebSocket the client uses: the global WebSocket (browsers, Node 22+) or the `ws` package. */
@@ -61,7 +61,19 @@ export type BlockSubscribeDetails = 'full' | 'signatures' | 'none'
 /** A programSubscribe filter: exactly one of dataSize or memcmp; at most four per subscription. */
 export type ProgramSubscribeFilter = { dataSize: number } | { memcmp: { offset: number; bytes: string; encoding?: MemcmpEncoding } }
 
-/** The eight served subscriptions: their params and the notification result they deliver. */
+/**
+ * priceSubscribe: first the prices table (or the mints you named) with its header (snapshot true), then the changed rows only
+ * (snapshot false); about once a minute, when the server re-reads the table, a notification carries the header too. After a
+ * reconnect the stream starts again with a snapshot that replaces your table. A row is [mint, priceUsd, tvlUsd, quoteMint] as
+ * prices answers it: a null price is no price now, [mint, null, null, null] the mint left the table. It needs the quote module,
+ * a quote plan with price streams and a key with the QUOTE scope (-32001 otherwise). quote stays the price to trade on.
+ */
+export interface PriceNotification extends Partial<Omit<Prices, 'rows'>> {
+  snapshot: boolean
+  rows: Array<[mint: Base58, priceUsd: number | null, tvlUsd: number | null, quoteMint: Base58 | null]>
+}
+
+/** The nine served subscriptions: their params and the notification result they deliver. */
 export interface SubscriptionMethods {
   accountSubscribe: { params: [pubkey: Base58, config?: { commitment?: Commitment; encoding?: Encoding | 'binary'; dataSlice?: DataSlice }]; result: WithContext<AccountInfo> }
   programSubscribe: { params: [programId: Base58, config?: { commitment?: Commitment; encoding?: Encoding; dataSlice?: DataSlice; filters?: ProgramSubscribeFilter[] }]; result: WithContext<KeyedAccount> }
@@ -71,6 +83,8 @@ export interface SubscriptionMethods {
   slotSubscribe: { params: []; result: { slot: number; parent: number; root: number } }
   rootSubscribe: { params: []; result: number }
   slotsUpdatesSubscribe: { params: []; result: { type: string; slot: number; timestamp: number; parent?: number; stats?: Record<string, number>; err?: string } }
+  /** Needs the quote module and a quote plan with price streams; 1 to 1,000 mints, or none for the whole table. */
+  priceSubscribe: { params: [filter?: { mints: Base58[] }]; result: PriceNotification }
   blockSubscribe: {
     params: [filter: BlockFilter, config?: { commitment?: SettledCommitment; encoding?: BlockEncoding; transactionDetails?: BlockSubscribeDetails; showRewards?: boolean; maxSupportedTransactionVersion?: number }]
     result: WithContext<{ slot: number; err: TransactionError | null; block: Block | null }>
@@ -221,6 +235,10 @@ export class CarbiumSocket {
   }
   slotsUpdatesSubscribe(onNotification: (n: Notification<'slotsUpdatesSubscribe'>) => void): Subscription {
     return this.subscribe('slotsUpdatesSubscribe', [], onNotification)
+  }
+  /** The prices table pushed as it changes, for the mints you name (1 to 1,000) or, with no filter, all of it (an empty mints list is sent as it is and refused, -32602); see PriceNotification. */
+  priceSubscribe(onNotification: (n: Notification<'priceSubscribe'>) => void, filter?: { mints: Base58[] }): Subscription {
+    return this.subscribe('priceSubscribe', filter ? [filter] : [], onNotification)
   }
   /** maxSupportedTransactionVersion defaults to 1: without it a block holding a v1 transaction arrives as block: null. */
   blockSubscribe(filter: SubscriptionParams<'blockSubscribe'>[0], onNotification: (n: Notification<'blockSubscribe'>) => void, config: SubscriptionParams<'blockSubscribe'>[1] = {}): Subscription {

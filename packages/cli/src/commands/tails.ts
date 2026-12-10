@@ -38,7 +38,7 @@ function stopSignal(ctx: Ctx, onStop: () => void): () => void {
 
 register([
   {
-    path: ['ws', 'tail'], summary: 'tail a WebSocket subscription as NDJSON until Ctrl-C or --count: account <pubkey>, program <programId>, logs all|allWithVotes|<address>, signature <sig>, slot, root, slotsUpdates, block all|<address>', usage: '<subscription> [arg]', access: 'service',
+    path: ['ws', 'tail'], summary: 'tail a WebSocket subscription as NDJSON until Ctrl-C or --count: account <pubkey>, program <programId>, logs all|allWithVotes|<address>, signature <sig>, slot, root, slotsUpdates, block all|<address>, price [mint...]', usage: '<subscription> [arg...]', access: 'service',
     options: { count: { type: 'string', value: '<n>', help: 'stop after n notifications' }, commitment: { type: 'string', value: '<level>', help: 'processed, confirmed or finalized' }, encoding: { type: 'string', value: '<enc>', help: 'account data encoding (default base64)' } },
     run: async (ctx) => {
       const [sub, arg] = ctx.positionals
@@ -66,8 +66,9 @@ register([
           case 'slot': s = socket.slotSubscribe((r) => emit('slotNotification', r)); break
           case 'root': s = socket.rootSubscribe((r) => emit('rootNotification', r)); break
           case 'slotsUpdates': s = socket.slotsUpdatesSubscribe((r) => emit('slotsUpdatesNotification', r)); break
+          case 'price': s = socket.priceSubscribe((r) => emit('priceNotification', r), ctx.positionals.length > 1 ? { mints: ctx.positionals.slice(1) } : undefined); break
           case 'block': s = socket.blockSubscribe(arg && arg !== 'all' ? { mentionsAccountOrProgram: arg } : 'all', (r) => emit('blockNotification', r), commitment && commitment !== 'processed' ? { commitment } : {}); break
-          default: return reject(new CliError(EXIT.usage, 'subscription must be one of account, program, logs, signature, slot, root, slotsUpdates, block'))
+          default: return reject(new CliError(EXIT.usage, 'subscription must be one of account, program, logs, signature, slot, root, slotsUpdates, block, price'))
         }
         s.ready.then((id) => ctx.err(`subscribed (server id ${id})`), reject)
         socket.subscribe // keep the typed socket in scope

@@ -1,5 +1,5 @@
 import { METHODS, type MethodName } from './methods.gen.ts'
-import type { Cq1Quote, Cq1QuoteParams, RpcMethods } from './types.ts'
+import type { RpcMethods } from './types.ts'
 import { JsonRpcTransport, type BatchResult, type CallOptions, type ClientOptions, type JsonRpcCall } from '../transport.ts'
 import { CarbiumSocket, type SocketOptions } from '../ws.ts'
 
@@ -39,8 +39,6 @@ export interface Carbium {
   batch<const C extends readonly TypedCall[]>(calls: C, options?: CallOptions): Promise<{ [I in keyof C]: C[I] extends TypedCall<infer M> ? BatchResult<ResultOf<M>> : never }>
   /** A WebSocket subscription client on the same key and host. */
   socket(options?: SocketOptions): CarbiumSocket
-  /** @deprecated GET /cq1/quote is the old quote path, kept for callers already on it: use quote.quote. */
-  cq1Quote(params: Cq1QuoteParams, options?: CallOptions): Promise<Cq1Quote>
 }
 
 // Compile-time proof that every generated method has a type and every typed method is generated.
@@ -88,6 +86,5 @@ export function createCarbium(options: ClientOptions = {}): Carbium {
     call: <M extends MethodName>(method: M, params?: ParamsOf<M>, callOptions?: CallOptions) => transport.call(method, params, callOptions) as Promise<ResultOf<M>>,
     batch: (calls: readonly TypedCall[], callOptions?: CallOptions) => transport.batch(calls as JsonRpcCall[], callOptions) as never,
     socket: (socketOptions: SocketOptions = {}) => new CarbiumSocket({ url: wsBase, ...(options.apiKey ? { apiKey: options.apiKey } : {}), ...socketOptions }),
-    cq1Quote: (params: Cq1QuoteParams, callOptions?: CallOptions) => transport.cq1Quote(params, callOptions),
   })
 }
