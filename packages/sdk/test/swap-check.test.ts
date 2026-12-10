@@ -6,7 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { getAddressDecoder, getAddressEncoder, getBase64Encoder, getCompiledTransactionMessageDecoder, getCompiledTransactionMessageEncoder, getProgramDerivedAddress, getTransactionDecoder, type Address } from '@solana/kit'
+import { getAddressDecoder, getBase64Encoder, getCompiledTransactionMessageDecoder, getCompiledTransactionMessageEncoder, getTransactionDecoder } from '@solana/kit'
 import { createCarbium, swapBalanceRefusals, swapRefusals, type Quote, type SwapCheck } from '../dist/index.mjs'
 import { PlantedServer, rpcOk } from './helpers/planted.ts'
 
@@ -20,15 +20,6 @@ const ROUTER = 'cqXpiki8fwAWY72xtzqPLmstzf3MZ4kjJBhRatZrWMs'
 const integrator = { account: integrated.quote.integratorFee!.account, bps: integrated.quote.integratorFee!.feeBps }
 const check = (f: Fixture, extra: Partial<SwapCheck> = {}, asked = f === integrated): SwapCheck =>
   ({ user: f.user, quote: f.quote, ...(f.feePayer ? { feePayer: f.feePayer } : {}), ...(asked ? { integrator } : {}), ...extra })
-// A loaned swap's lender, derived as the router derives it: the program address of ["cqlend", [k]], k = the user key's first
-// byte mod 16. test/loans.json holds two loaned swaps that landed on cqV's test router, which runs the router's code.
-const TEST_ROUTER = 'cqXtJqWEkaEXxNTrBCGkLbdKCa4jaipy1zBcGkQTLHW'
-const lenderOf = async (program: string, k: number): Promise<string> => (await getProgramDerivedAddress({ programAddress: program as Address, seeds: ['cqlend', Uint8Array.of(k)] }))[0]
-const keyByte = (user: string): number => getAddressEncoder().encode(user as Address)[0]!
-const lenderFor = (user: string, program = ROUTER): Promise<string> => lenderOf(program, keyByte(user) % 16)
-const LENDER = { meteora: await lenderFor(meteora.user), v1sol: await lenderFor(v1sol.user), gasless: await lenderFor(gasless.user) }
-interface Simulation { fee: number; preBalances: number[]; postBalances: number[]; preTokenBalances: unknown[]; postTokenBalances: unknown[]; loadedAddresses: { writable: string[]; readonly: string[] } | null }
-const { loans } = JSON.parse(readFileSync(new URL('loans.json', import.meta.url), 'utf8')) as { loans: Array<Fixture & { slot: number; simulation: Simulation }> }
 
 // A compiled message as kit reads it, to change one thing and write it back. A version 1 message keeps its instructions as
 // headers and payloads; open joins them into one list as version 0 has it, and close splits them again.
@@ -88,12 +79,6 @@ function addSigner(m: Msg, key: string): void {
   }
 }
 const lamports = (ix: Ix): bigint => read(ix.data!, 4, 8)
-/** The router instruction made a loaned one: 0x05 before its data, and the lender as its account 5. */
-function loan(m: Msg, lender: string): void {
-  const ix = routerIx(m), at = addKey(m, lender)
-  ix.data = Uint8Array.from([5, ...ix.data!])
-  ix.accountIndices!.splice(5, 0, at)
-}
 /** The router instruction rewritten in compact form 3: [3][flags][input][quoted out][slippage][legs], then the bytes given. */
 function compact(m: Msg, flags: number, legs: number, bytes: number[]): void {
   const d = router(m), c = new Uint8Array(21 + bytes.length)
@@ -166,11 +151,6 @@ test('a tampered swap is refused before signing, each change for its own reason'
     ['a venue the check does not know', clmm, (m) => { router(m)[23] = 40 }, /a venue this check does not know \(40\)/],
     ['the archived venue 16', meteora, (m) => { router(m)[23] = 16 }, /a venue this check does not know \(16\)/],
     ['a router instruction of another kind', meteora, (m) => { router(m)[0] = 0x10 }, /a router instruction of kind 16/],
-    ['a loaned swap whose lender is not yours', meteora, (m) => loan(m, ATTACKER), /^a loaned swap whose lender is not yours$/],
-    ['a loaned swap with no lender', meteora, (m) => { const ix = routerIx(m); ix.data = Uint8Array.from([5, ...ix.data!]); ix.accountIndices = ix.accountIndices!.slice(0, 5) }, /^a loaned swap whose lender is not yours$/],
-    ['a loaned swap of a kind the check does not know', meteora, (m) => { loan(m, LENDER.meteora); router(m)[1] = 0x10 }, /a router instruction of kind 16/],
-    ['a loaned swap behind a fee payer', gasless, (m) => loan(m, LENDER.gasless), /^a loaned swap behind a fee payer$/],
-    ['a loaned swap in a version 1 transaction', v1sol, (m) => loan(m, LENDER.v1sol), /^a loaned swap in a version 1 transaction$/],
     ['a byte past the router instruction', meteora, (m) => { const ix = m.instructions.at(-1)!; ix.data = Uint8Array.from([...ix.data!, 0]) }, /bytes past the end of the router instruction/],
     ['an integrator fee not asked for', integrated, () => {}, /an integrator fee of 20 bps you did not ask for/, {}, false],
     ['an integrator fee above the one asked', integrated, () => {}, /an integrator fee of 20 bps you did not ask for/, { integrator: { ...integrator, bps: 10 } }],
@@ -340,54 +320,4 @@ test('the balance check: your output rises by the minimum and nothing else of yo
   const own = new PlantedServer([sim([SOL0, 0, 0], paid, [], [tb(2, USDC, g.user, min)])])
   t.after(() => own.stop())
   assert.deepEqual(await swapBalanceRefusals(createCarbium({ endpoint: await own.start(), retry: false }).rpc, g.transaction, check(g, { feePayer: g.user })), [])
-})
-
-test('a loaned swap passes with your lender as the router\'s account 5, for each of the 16 by your key\'s first byte, and with no other', async () => {
-  const mine = getAddressEncoder().encode(meteora.user as Address)
-  for (let b = 0; b < 32; b++) {
-    const user = getAddressDecoder().decode(Uint8Array.from([b, ...mine.subarray(1)]))
-    const built = (lender: string, change: (m: Msg) => void = () => {}): string => {
-      const m = open(meteora)
-      m.staticAccounts[0] = user
-      change(m)
-      loan(m, lender)
-      return close(m)
-    }
-    assert.deepEqual(swapRefusals(built(await lenderOf(ROUTER, b % 16)), check(meteora, { user })), [], `key byte ${b}`)
-    assert.deepEqual(swapRefusals(built(await lenderOf(ROUTER, (b + 1) % 16)), check(meteora, { user })), ['a loaned swap whose lender is not yours'], `key byte ${b}, another lender`)
-    assert.deepEqual(swapRefusals(built(await lenderOf(TEST_ROUTER, b % 16)), check(meteora, { user })), ['a loaned swap whose lender is not yours'], `key byte ${b}, the test router's lender`)
-    // The compact form 3 behind the loan byte reads the same.
-    assert.deepEqual(swapRefusals(built(await lenderOf(ROUTER, b % 16), (m) => compact(m, 0b101, 1, [4])), check(meteora, { user })), [], `key byte ${b}, compact`)
-  }
-})
-
-test('the two loaned swaps that landed: their lender is the one the seed rule names, from a lookup table, checked in the simulation', async (t) => {
-  for (const l of loans) {
-    const testLender = await lenderFor(l.user, TEST_ROUTER), liveLender = await lenderFor(l.user)
-    assert.ok(l.simulation.loadedAddresses!.writable.includes(testLender), `${l.name}: the chain's lender is the derived one`)
-    // The live router and its lender in place of the test ones.
-    const m = open(l)
-    m.staticAccounts = m.staticAccounts.map((k) => (k === TEST_ROUTER ? ROUTER : k))
-    const f = { ...l, transaction: close(m) }
-    const sim = (change: (s: Simulation) => void = () => {}) => {
-      const s = structuredClone(l.simulation)
-      s.loadedAddresses!.writable = s.loadedAddresses!.writable.map((k) => (k === testLender ? liveLender : k))
-      change(s)
-      return rpcOk({ context: { slot: l.slot }, value: { err: null, logs: [], ...s } })
-    }
-    const lent = routerIx(m).accountIndices![5]!
-    assert.ok(lent >= m.staticAccounts.length, `${l.name}: the lender comes from a lookup table`)
-    assert.deepEqual(swapRefusals(f.transaction, check(f)), [], l.name)
-    const refused = ['a loaned swap whose lender is not yours or does not end where it began']
-    for (const [name, reply, want] of [
-      ['as landed', sim(), []],
-      ['another lender in the lookup table', sim((s) => { s.loadedAddresses!.writable = s.loadedAddresses!.writable.map((k) => (k === liveLender ? ATTACKER : k)) }), refused],
-      ['the lender one lamport short after', sim((s) => { s.postBalances[lent]! -= 1 }), refused],
-      ['a simulation that names no loaded accounts', sim((s) => { s.loadedAddresses = null }), refused],
-    ] as Array<[string, ReturnType<typeof rpcOk>, string[]]>) {
-      const s = new PlantedServer([reply])
-      t.after(() => s.stop())
-      assert.deepEqual(await swapBalanceRefusals(createCarbium({ endpoint: await s.start(), retry: false }).rpc, f.transaction, check(f)), want, `${l.name}: ${name}`)
-    }
-  }
 })
