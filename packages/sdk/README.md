@@ -67,7 +67,9 @@ Token scans (`getTokenAccountsByOwner`, `getTokenAccountsByDelegate`) are billed
 `limit` 1000. Name a mint, keep `limit` small, and read the method notes at https://carbium.sh/skill.md before running
 one in a loop.
 
-Quote with `quote`; coming from the old REST path, see "Moving off `GET /cq1/quote`" in https://carbium.sh/skill.md.
+Quote with `quote`. The old REST path `GET /cq1/quote` is no longer offered, and with it went `carbium.cq1Quote`,
+`JsonRpcTransport.cq1Quote`, the `Cq1Quote` and `Cq1QuoteParams` types and `carbium quote --rest`; to move off it, see
+"Moving off `GET /cq1/quote`" in https://carbium.sh/skill.md.
 
 ### Swap: quote, build, sign with your own wallet, send
 
@@ -172,8 +174,10 @@ await sub.unsubscribe()
 
 All nine served subscriptions have a method (`accountSubscribe`, `programSubscribe`, `logsSubscribe`,
 `signatureSubscribe`, `slotSubscribe`, `rootSubscribe`, `slotsUpdatesSubscribe`, `blockSubscribe`, `priceSubscribe`).
-`priceSubscribe` pushes the prices table as it changes (it needs the quote module and a quote plan with price streams):
-first the table, or the 1 to 1,000 mints you name, with its header, then the changed rows only. The client
+`priceSubscribe` pushes the prices table as it changes (it needs the quote module, a quote plan with price streams and a
+key with the QUOTE scope, -32001 otherwise): first the table, or the 1 to 1,000 mints you name, with its header, then the
+changed rows only; about once a minute a notification carries the header again, and after a reconnect the stream starts
+again with a snapshot that replaces your table. The client
 follows the server's close codes: it reconnects and binds every live subscription again after 1013, 1012, 1001 and
 network drops, reconnects once after 1008 `credits_exhausted`, and stops with `onFatal` on a key refusal. Nothing is
 replayed by the server after a disconnect: `onReseed` fires after every reconnect so you re-read what you may have
@@ -245,8 +249,12 @@ const result = await account.webhooks.test(webhook.webhook_id) // read result.ou
 
 Groups: `keys` (list, create, rotate, revoke, delete, rename, setScope, setCaps, setAllowlist, setLimits), `webhooks`
 (list, get, deliveries, create, update, delete, rotateSecret, test), `usage` (daily, perKey, load, hourly, latency, quote),
-`account` (get, balance, invoices, payments, modules, cryptoIntent), `modules.enableFree`, `self`, `activity`. Payments,
-plan changes and making account keys stay on the dashboard.
+`account` (get, balance, invoices, payments, modules, cryptoIntent, createCryptoIntent), `modules.enableFree`, `self`,
+`activity`. With a full key, `createCryptoIntent` buys credits on the running paid plan in USDC or USDT: before your
+wallet signs its `tx`, check it as step 3 of the crypto-intent steps at https://carbium.sh/skill.md says, with `blocks` in
+place of `months` (its one `TransferChecked` moves the plan's `amount_minor` from `GET /v1/plans` × `blocks` × 10,000 to
+the token account of Carbium's wallet as the guide prints it, never the answer's own amount or recipient). Plans,
+modules, card payments and making account keys stay on the dashboard.
 
 ## DCA API
 

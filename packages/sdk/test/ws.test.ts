@@ -333,3 +333,13 @@ test('priceSubscribe: the snapshot written with its ack reaches the callback typ
     })
   }
 })
+
+test('priceSubscribe sends an empty mints list as it is, not as the whole table', async (t) => {
+  const f = await fakeServer()
+  t.after(() => f.stop())
+  const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, random: () => 0 })
+  t.after(() => socket.close())
+  await socket.priceSubscribe(() => undefined, { mints: [] }).ready
+  await socket.priceSubscribe(() => undefined).ready
+  assert.deepEqual(f.received, [{ method: 'priceSubscribe', params: [{ mints: [] }] }, { method: 'priceSubscribe' }])
+})

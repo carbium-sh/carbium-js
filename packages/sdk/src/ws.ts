@@ -63,9 +63,10 @@ export type ProgramSubscribeFilter = { dataSize: number } | { memcmp: { offset: 
 
 /**
  * priceSubscribe: first the prices table (or the mints you named) with its header (snapshot true), then the changed rows only
- * (snapshot false); about once a minute, when the server re-reads the table, a notification carries the header too. A row is
- * [mint, priceUsd, tvlUsd, quoteMint] as prices answers it: a null price is no price now, [mint, null, null, null] the mint
- * left the table. quote stays the price to trade on.
+ * (snapshot false); about once a minute, when the server re-reads the table, a notification carries the header too. After a
+ * reconnect the stream starts again with a snapshot that replaces your table. A row is [mint, priceUsd, tvlUsd, quoteMint] as
+ * prices answers it: a null price is no price now, [mint, null, null, null] the mint left the table. It needs the quote module,
+ * a quote plan with price streams and a key with the QUOTE scope (-32001 otherwise). quote stays the price to trade on.
  */
 export interface PriceNotification extends Partial<Omit<Prices, 'rows'>> {
   snapshot: boolean
@@ -235,7 +236,7 @@ export class CarbiumSocket {
   slotsUpdatesSubscribe(onNotification: (n: Notification<'slotsUpdatesSubscribe'>) => void): Subscription {
     return this.subscribe('slotsUpdatesSubscribe', [], onNotification)
   }
-  /** The prices table pushed as it changes, for the mints you name (1 to 1,000) or all of it; see PriceNotification. */
+  /** The prices table pushed as it changes, for the mints you name (1 to 1,000) or, with no filter, all of it (an empty mints list is sent as it is and refused, -32602); see PriceNotification. */
   priceSubscribe(onNotification: (n: Notification<'priceSubscribe'>) => void, filter?: { mints: Base58[] }): Subscription {
     return this.subscribe('priceSubscribe', filter ? [filter] : [], onNotification)
   }
