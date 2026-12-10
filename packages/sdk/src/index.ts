@@ -10,7 +10,7 @@ export { JsonRpcTransport, LIMITS, DEFAULT_ENDPOINT, type ClientOptions, type Ca
 export { METHODS, SUBSCRIPTIONS, type MethodName, type MethodTable, type MethodSpec, type Plane, type SubscriptionName } from './rpc/methods.gen.ts'
 export * from './rpc/types.ts'
 export { createCarbium, type Carbium, type RpcApi, type DasApi, type QuoteApi, type TypedCall, type ParamsOf, type ResultOf } from './rpc/client.ts'
-export { CarbiumSocket, type LogsFilter, type BlockFilter, type SettledCommitment, type BlockEncoding, type BlockSubscribeDetails, type ProgramSubscribeFilter, type SocketOptions, type Subscription, type SubscriptionMethods, type SocketState, type CloseInfo, type WebSocketLike, type WebSocketConstructor } from './ws.ts'
+export { CarbiumSocket, type LogsFilter, type BlockFilter, type SettledCommitment, type BlockEncoding, type BlockSubscribeDetails, type ProgramSubscribeFilter, type PriceNotification, type SocketOptions, type Subscription, type SubscriptionMethods, type SocketState, type CloseInfo, type WebSocketLike, type WebSocketConstructor } from './ws.ts'
 export { CarbiumAccount, CarbiumSession, type AccountOptions, type SessionOptions, type Terms, type SignupChallenge, type ProofOfWork, type SessionAccount, type SessionResult } from './account.ts'
 export * from './account-types.ts'
 export { CarbiumDca, type DcaOptions } from './dca.ts'

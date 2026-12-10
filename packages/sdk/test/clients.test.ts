@@ -67,6 +67,15 @@ test('quote sends the account cap and the integrator fee, types integratorFee, a
   assert.equal(s.seen.length, 2)
 })
 
+test('a 200 -32051 no route is a route error sent once, its why as served (curve_room_exceeded)', async (t) => {
+  const s = new PlantedServer([rpcErr(200, -32051, 'no route', { reason: 'no_route', why: 'curve_room_exceeded' })])
+  t.after(() => s.stop())
+  const c = createCarbium({ apiKey: KEY, endpoint: await s.start() })
+  const ask = { src_mint: 'a', dst_mint: 'b', amount_in: '1', slippage_bps: 50 }
+  await assert.rejects(c.quote.quote(ask), isKind('route', (e) => e.code === -32051 && !e.retryable && (e.data as { why?: string }).why === 'curve_room_exceeded'))
+  assert.equal(s.seen.length, 1)
+})
+
 test('quote sends user_pubkey, usd and xmm as given and types feeSkipped and the USD values; swap types feeSkipped', async (t) => {
   const s = new PlantedServer([rpcOk({ quoteId: 'q', feeSkipped: 'waived', srcAmountUsd: 6.55, dstAmountUsd: null }), rpcOk({ transaction: 't', feeSkipped: 'no_sol' })])
   t.after(() => s.stop())

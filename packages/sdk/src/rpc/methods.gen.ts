@@ -150,5 +150,5 @@ export const METHODS: MethodTable = {
   swap: { plane: 'quote', params: 'object', batch: 'never', permit: false },
 }
 export type MethodName = keyof MethodTable
-export type SubscriptionName = 'accountSubscribe' | 'blockSubscribe' | 'logsSubscribe' | 'programSubscribe' | 'rootSubscribe' | 'signatureSubscribe' | 'slotSubscribe' | 'slotsUpdatesSubscribe'
-export const SUBSCRIPTIONS: readonly SubscriptionName[] = ["accountSubscribe","blockSubscribe","logsSubscribe","programSubscribe","rootSubscribe","signatureSubscribe","slotSubscribe","slotsUpdatesSubscribe"]
+export type SubscriptionName = 'accountSubscribe' | 'blockSubscribe' | 'logsSubscribe' | 'priceSubscribe' | 'programSubscribe' | 'rootSubscribe' | 'signatureSubscribe' | 'slotSubscribe' | 'slotsUpdatesSubscribe'
+export const SUBSCRIPTIONS: readonly SubscriptionName[] = ["accountSubscribe","blockSubscribe","logsSubscribe","priceSubscribe","programSubscribe","rootSubscribe","signatureSubscribe","slotSubscribe","slotsUpdatesSubscribe"]

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { WebSocketServer, WebSocket as NodeWs } from 'ws'
 import type { AddressInfo, Socket } from 'node:net'
 import type { IncomingMessage } from 'node:http'
-import { CarbiumSocket, type CarbiumError, type WebSocketConstructor } from '../dist/index.mjs'
+import { CarbiumSocket, type CarbiumError, type PriceNotification, type WebSocketConstructor } from '../dist/index.mjs'
 
 const KEY = 'c_serv_' + 'wskey00000000000000000'
 
@@ -303,6 +303,33 @@ test('after a reconnect, a re-bind ack and a notification in one network read: t
       await until(() => reseeds.length === 1)
       await until(() => seen.length === 1, 1000).catch(() => assert.fail('the notification sent with the re-bind ack was lost'))
       assert.deepEqual(seen, [{ context: { slot: 3 }, value: { lamports: 7 } }])
+    })
+  }
+})
+
+test('priceSubscribe: the snapshot written with its ack reaches the callback typed, then the changed rows; mints go as one object, none for the whole table', async (t) => {
+  const SOL = 'So11111111111111111111111111111111111111112', USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
+  const snapshot: PriceNotification = { snapshot: true, solUsd: 132.5, builtUnix: 1796900000, priced: 2, stale: 0, noroute: 0, total: 2, rows: [[SOL, 132.5, 4100, USDC], [USDC, null, 900, SOL]] }
+  const left: PriceNotification = { snapshot: false, rows: [[SOL, null, null, null]] }
+  for (const [name, extra] of runtimes) {
+    await t.test(name, async (tt) => {
+      const f = await fakeServer({ ackWith: () => ({ method: 'priceNotification', result: snapshot }) })
+      tt.after(() => f.stop())
+      const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, random: () => 0, ...extra })
+      tt.after(() => socket.close())
+      const seen: PriceNotification[] = []
+      const sub = socket.priceSubscribe((n) => seen.push(n), { mints: [SOL, USDC] })
+      const id = await sub.ready
+      await until(() => seen.length === 1, 1000).catch(() => assert.fail('the snapshot sent with the ack was lost'))
+      f.notify(id, 'priceNotification', left)
+      await until(() => seen.length === 2)
+      assert.deepEqual(seen, [snapshot, left])
+      assert.equal(seen[0]!.solUsd, 132.5)
+      await socket.priceSubscribe(() => undefined).ready
+      await sub.unsubscribe()
+      await until(() => f.received.some((r) => r.method === 'priceUnsubscribe'))
+      assert.deepEqual(f.received, [{ method: 'priceSubscribe', params: [{ mints: [SOL, USDC] }] }, { method: 'priceSubscribe' }, { method: 'priceUnsubscribe', params: [id] }])
+      assert.equal(socket.size, 1)
     })
   }
 })

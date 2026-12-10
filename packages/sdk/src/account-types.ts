@@ -214,6 +214,8 @@ export interface Balance {
   granted: number
   used: number
   remaining: number
+  /** How long the remaining credits last at the last 24 hours' use, in seconds; null with no use in 24 hours or when the use could not be read. */
+  runway_secs: number | null
 }
 export interface Invoice {
   period_start: string | null
@@ -233,6 +235,8 @@ export interface Payment {
   plan: string | null
   months: number | null
   credits_granted: number | null
+  /** True for a credits block, which has no months. */
+  credits?: boolean
   reference: string
   payer: string | null
   mint: string | null
@@ -285,6 +289,8 @@ export interface Plan {
 export interface Plans {
   plans: Plan[]
   quote: ModulePlan[]
+  /** The credits blocks a running paid plan can add: 1, 2 or 5 times its monthly credits at as many times its price. */
+  credit_blocks: number[]
 }
 /** A crypto payment intent (USDC or USDT on Solana) made by a session; an account key reads its state. */
 export interface CryptoIntent {
@@ -307,6 +313,9 @@ export interface CryptoIntent {
   module?: string
   plan?: string
   term?: Record<string, unknown>
+  /** A credits block: the running plan's name and how many blocks. */
+  credits?: string
+  blocks?: number
   signature?: string
   tx?: string
   payer_account?: string

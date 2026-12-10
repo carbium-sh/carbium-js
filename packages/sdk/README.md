@@ -171,8 +171,10 @@ await sub.ready
 await sub.unsubscribe()
 ```
 
-All eight served subscriptions have a method (`accountSubscribe`, `programSubscribe`, `logsSubscribe`,
-`signatureSubscribe`, `slotSubscribe`, `rootSubscribe`, `slotsUpdatesSubscribe`, `blockSubscribe`). The client
+All nine served subscriptions have a method (`accountSubscribe`, `programSubscribe`, `logsSubscribe`,
+`signatureSubscribe`, `slotSubscribe`, `rootSubscribe`, `slotsUpdatesSubscribe`, `blockSubscribe`, `priceSubscribe`).
+`priceSubscribe` pushes the prices table as it changes (it needs the quote module and a quote plan with price streams):
+first the table, or the 1 to 1,000 mints you name, with its header, then the changed rows only. The client
 follows the server's close codes: it reconnects and binds every live subscription again after 1013, 1012, 1001 and
 network drops, reconnects once after 1008 `credits_exhausted`, and stops with `onFatal` on a key refusal. Nothing is
 replayed by the server after a disconnect: `onReseed` fires after every reconnect so you re-read what you may have

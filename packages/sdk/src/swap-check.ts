@@ -59,6 +59,16 @@ const ROUTER = fromBase58('cqXpiki8fwAWY72xtzqPLmstzf3MZ4kjJBhRatZrWMs')
 const ATA = fromBase58('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
 const BUDGET = fromBase58('ComputeBudget111111111111111111111111111111')
 const SYSTEM = fromBase58('11111111111111111111111111111111')
+// The router's lenders: the program addresses of ["cqlend", [k]], k = 0 to 15. A loaned swap (router data 0x05, then the
+// usual kind) names the one for your key's first byte mod 16 as account 5; it pays the rent of the router's temporary
+// wrapped SOL account and is repaid it inside the instruction.
+const LENDERS = ['3EprZFb8zf7TXGVBo99QzuM3KEdVLrwkxysvB2FnUqsA', 'ChfgSmdtah9aLfUgJYHQqKdDvn6zybKYj825JfZn5fCA', '58PmZ5KQGzDW5fQT31vYCUEZJ2m6HSfb1Pw3ycF3Qo7q',
+  'DJpcwrrGJbXfrNf7zUt9hmpqsdhE8TMbJLQE3Yf7CFSb', 'BtWH4x8DT1P5LSNQx7dpn1f27FRfLaPzQMN93UUBS5CZ', 'apdD5n3hqSZ1rNtxcZDABiE53Wg86WbR7RowdHEDagg',
+  'z6HTE9AfYCgCdNcKxhGGnPiVyUmbdVS1NPiAZ86faR1', 'FoUPpbdk4t6UZFsNze9pVFtHYX4YiVZXfDMHZshobphB', 'HnzQvJH9nK44rVUiFT4nxT2T6hFVoHJxA22Pf72W1LYv',
+  '2TQQwwc6swuG8XGBAtn3iBsfitkXseGkjw9ejZQHqSAt', 'EesE4dLD4em1cXMPvVrdHB1MtjdNJnNQpAjBruoFwsdN', 'D48xxfjbzxuh67samAdDBPxAyttrWxNDACdo3rfdvN2b',
+  '2ZgbxNAXAo3L4yi3hKDcvKLZW3JPHXqMYPwK17nhscFg', 'FmmMA5WGbQzyY8as2s8zq6a17ehAC6Z7GtNLVSfeErfX', '2wFY2aGhHzmGHDBgpTcLCSftAZv6mD3WmNd8iz23VUUy',
+  'WGWxpvS2wWnyHYEhrkskRcYeREd84jRTWnhPdtWQZTj'].map(fromBase58)
+const lender = (check: SwapCheck): Uint8Array => LENDERS[fromBase58(check.user)[0]! % 16]!
 
 /** Your wallet's key: 1 behind the fee payer you named, else 0. */
 const userAt = (check: SwapCheck): number => (check.feePayer !== undefined && check.feePayer !== check.user ? 1 : 0)
@@ -189,7 +199,8 @@ function leg(r: Reader, why: string[]): void {
 /** The router instruction's terms: tag, input, floor, legs and integrator fee. */
 function route(d: Uint8Array, check: SwapCheck, why: string[]): void {
   const r = new Reader(d)
-  const tag = r.u8()
+  let tag = r.u8()
+  if (tag === 0x05) tag = r.u8() // a loaned swap: the same terms behind one byte; its lender is checked by the callers
   let input: bigint, out: bigint, slippage: bigint, integrator: number | undefined
   if (tag === 0x03) {
     // Compact: [flags][in][quoted out][slippage][legs] then the integrator bps on flag bit 3, then a venue byte per leg, with
@@ -228,7 +239,8 @@ function route(d: Uint8Array, check: SwapCheck, why: string[]): void {
  * version 1), idempotent creates of your own token accounts (and one of the integrator's when you asked a fee), and one
  * Carbium Router instruction, last, with the quote's input, a floor at least your minimum, legs that spend exactly their
  * share, and no fee you did not ask for. With feePayer, that fee payer signs first and pays; it lends your wallet lamports
- * at most once, and your repayment, the last instruction, returns that plus the fees, no more. Empty means none.
+ * at most once, and your repayment, the last instruction, returns that plus the fees, no more. A loaned swap (version 0, no
+ * fee payer) names your lender as the router's account 5. Empty means none.
  */
 export function swapRefusals(transaction: string, check: SwapCheck): string[] {
   const why: string[] = []
@@ -265,6 +277,10 @@ export function swapRefusals(transaction: string, check: SwapCheck): string[] {
         integratorCreates++
       } else if (same(program, ROUTER) && n === last - u) {
         routers++
+        if (d[0] === 0x05 && u) why.push('a loaned swap behind a fee payer')
+        else if (d[0] === 0x05 && m.fee !== undefined) why.push('a loaned swap in a version 1 transaction')
+        // A lender from a lookup table is not in the bytes: swapBalanceRefusals reads it from the simulation.
+        else if (d[0] === 0x05 && !(ix.a.length > 5 && (ix.a[5]! >= m.keys.length || same(key(ix.a[5]!), lender(check))))) why.push('a loaned swap whose lender is not yours')
         route(d, check, why)
       } else why.push(`an instruction a swap does not need (instruction ${n})`)
     })
@@ -290,9 +306,9 @@ export function swapRefusals(transaction: string, check: SwapCheck): string[] {
  * your output rises by less than your minimum, your input token falls by more than the quote's input, another token of yours
  * falls, or your SOL (the network fee and the rent of the accounts the swap opens set aside) falls by more than a SOL input
  * plus maxLamportsSpent, or a token account create opens an account that is no token account (the account program takes any
- * program as the token program and has your wallet pay the rent of whatever size it names). It catches an output paid to an
- * account that is not yours, which the bytes cannot show. Simulate on an RPC other than the one that built the swap: the same
- * party could lie in both.
+ * program as the token program and has your wallet pay the rent of whatever size it names), or a loaned swap's lender is not
+ * yours or does not end where it began. It catches an output paid to an account that is not yours, and a lender from a lookup
+ * table, which the bytes cannot show. Simulate on an RPC other than the one that built the swap: the same party could lie in both.
  */
 export async function swapBalanceRefusals(rpc: Pick<RpcApi, 'simulateTransaction'>, transaction: string, check: SwapCheck): Promise<string[]> {
   const u = userAt(check)
@@ -328,6 +344,12 @@ export async function swapBalanceRefusals(rpc: Pick<RpcApi, 'simulateTransaction
   for (const ix of m.ixs) {
     const at = ix.a[1]!
     if (same(m.keys[ix.p], ATA) && pre[at] === 0 && post[at]! > 0 && !tokens.has(at)) why.push(`a token account create that opens account ${at}, which is no token account`)
+    // A loaned swap's lender, account 5, static or from a lookup table (the simulation names those): yours, and it ends with
+    // the lamports it began with.
+    if (same(m.keys[ix.p], ROUTER) && ix.d[0] === 0x05) {
+      const lent = ix.a[5]!, keys = [...m.keys, ...[...(v.loadedAddresses?.writable ?? []), ...(v.loadedAddresses?.readonly ?? [])].map(fromBase58)]
+      if (!same(keys[lent], lender(check)) || pre[lent] !== post[lent]) why.push('a loaned swap whose lender is not yours or does not end where it began')
+    }
   }
   const solLeast = outputMint === SOL ? floor : -BigInt(check.maxLamportsSpent ?? 10_000_000) - (inputMint === SOL ? input : 0n)
   if (got(SOL) < solLeast) why.push(`your SOL changes by ${got(SOL)} lamports, under ${solLeast}`)

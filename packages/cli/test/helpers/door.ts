@@ -132,7 +132,8 @@ export class FakeSocket {
         const sub = next++
         ws.send(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: sub }))
         if (this.#mode === 'revoke') return void setTimeout(() => ws.close(1008, 'key_revoked'), 20)
-        const result = (i: number): unknown => (m.method === 'slotSubscribe' ? { slot: 10 + i, parent: 9 + i, root: i } : m.method === 'rootSubscribe' ? i : { context: { slot: 10 + i }, value: { n: i } })
+        const price = (i: number): unknown => (i === 1 ? { snapshot: true, solUsd: 132.5, builtUnix: 1796900000, priced: 1, stale: 0, noroute: 0, total: 1, rows: [['MintA', 1.5, 900, 'So11111111111111111111111111111111111111112']] } : { snapshot: false, rows: [['MintA', null, null, null]] })
+        const result = (i: number): unknown => (m.method === 'slotSubscribe' ? { slot: 10 + i, parent: 9 + i, root: i } : m.method === 'rootSubscribe' ? i : m.method === 'priceSubscribe' ? price(i) : { context: { slot: 10 + i }, value: { n: i } })
         for (let i = 1; i <= 3; i++) setTimeout(() => ws.send(JSON.stringify({ jsonrpc: '2.0', method: m.method.replace(/Subscribe$/, 'Notification'), params: { subscription: sub, result: result(i) } })), 10 * i)
       })
     })
