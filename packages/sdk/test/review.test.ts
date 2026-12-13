@@ -8,6 +8,18 @@ import { PlantedServer, rpcErr, rpcOk } from './helpers/planted.ts'
 const KEY = 'c_serv_' + 'review00000000000000000'
 const isKind = (kind: string, test?: (e: CarbiumError) => boolean) => (e: unknown): boolean => isCarbiumError(e) && e.kind === kind && (test ? test(e) : true)
 
+test('getTokenLargestAccounts is served: one request with the mint and its commitment, the top accounts typed', async (t) => {
+  const mint = 'bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1'
+  const value = [{ address: 'A1', amount: '5000', decimals: 6, uiAmount: 0.005, uiAmountString: '0.005' }]
+  const s = new PlantedServer([rpcOk({ context: { slot: 9 }, value })])
+  t.after(() => s.stop())
+  const c = createCarbium({ apiKey: KEY, endpoint: await s.start(), retry: false })
+  const r = await c.rpc.getTokenLargestAccounts(mint, { commitment: 'confirmed' })
+  assert.deepEqual([r.context.slot, r.value[0]?.address, r.value[0]?.uiAmountString], [9, 'A1', '0.005'])
+  const sent = JSON.parse(s.seen[0]!.body) as { method: string; params: unknown }
+  assert.deepEqual([sent.method, sent.params], ['getTokenLargestAccounts', [mint, { commitment: 'confirmed' }]])
+})
+
 test('getTransaction and getBlock send maxSupportedTransactionVersion 1 by default and keep a caller value', async (t) => {
   const s = new PlantedServer([rpcOk(null)])
   t.after(() => s.stop())

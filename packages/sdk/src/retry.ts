@@ -27,7 +27,7 @@ export interface RetryContext {
   message: string
   /** error.data as served. */
   data: unknown
-  /** True when the call was a batch holding more than two permit methods (a permanent 429). */
+  /** True when the call was a batch over the door's permit caps (refused whole with 400 BATCH_PERMIT_CAP, never retried). */
   overPermitCap?: boolean
   /** The caller's minContextSlot, for -32016. */
   minContextSlot?: number

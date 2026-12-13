@@ -29,7 +29,7 @@ echo "--- README quick start, the keyless lines, against the live hosts"
 $CLI tokens lookup So11111111111111111111111111111111111111112 | head -4
 $CLI plans --json | head -c 120; echo
 $CLI dca health | head -2
-$CLI rpc list --json | $JS -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const l=JSON.parse(s);if(l.length!==53||l.some(m=>m.method==='sendTransaction'))process.exit(1);console.log('rpc list',l.length)})"
+$CLI rpc list --json | $JS -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const l=JSON.parse(s);if(l.length!==54||l.some(m=>m.method==='sendTransaction'))process.exit(1);console.log('rpc list',l.length)})"
 echo "--- flags before the command and the no- flags parse the same on every runtime"
 $CLI --json --no-input tokens search sol --no-token22 --limit 1 | head -c 120; echo
 echo "--- test against services.carbium.sh"

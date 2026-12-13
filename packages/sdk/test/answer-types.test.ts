@@ -2,7 +2,7 @@
 // test typecheck (tsc -p test/tsconfig.json): an answer the service really sends must be assignable to its type.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Balance, Payment, Plans, SimulateTransactionResult, AccountDataEncoding, AccountKeySource, AddressHistoryDetails, BlockEncoding, BlockFilter, BlockSubscribeDetails, DasTokenType, LogsFilter, SettledCommitment, BinaryEncoding, DasSort, EncodedData, EncodedTransaction, HistoryStatusFilter, HistoryTokenAccounts, InflationReward, MemcmpEncoding, PriorityLevel, Prices, ProgramAccountsFilter, QuoteHealth, SortOrder, Swap, TransactionDetails, TransferDirection, DcaClosedRecord, DcaHistory, DcaOpenBuild, DcaPositionDetail, DcaPositions, DcaQuote, DcaUpdateRequest, DcaWithdrawRequest, Token, TokenBatch, TokenSearch } from '../dist/index.mjs'
+import type { Balance, Payment, Plans, QuoteUsage, QuoteUsageLine, SimulateTransactionResult, AccountDataEncoding, AccountKeySource, AddressHistoryDetails, BlockEncoding, BlockFilter, BlockSubscribeDetails, DasTokenType, LogsFilter, SettledCommitment, BinaryEncoding, DasSort, EncodedData, EncodedTransaction, HistoryStatusFilter, HistoryTokenAccounts, InflationReward, MemcmpEncoding, PriorityLevel, Prices, ProgramAccountsFilter, QuoteHealth, SortOrder, Swap, TransactionDetails, TransferDirection, DcaClosedRecord, DcaHistory, DcaOpenBuild, DcaPositionDetail, DcaPositions, DcaQuote, DcaUpdateRequest, DcaWithdrawRequest, Token, TokenBatch, TokenSearch } from '../dist/index.mjs'
 
 test('prices and quote health count their stale rows; an inflation reward may carry commission null', () => {
   const prices: Prices = { solUsd: 69.7, builtUnix: 1795315000, priced: 4418, stale: 0, noroute: 0, total: 4418, rows: [] }
@@ -74,6 +74,15 @@ test('a simulation answer carries the balances before and after, token balances 
   }
   assert.equal(sim.preBalances?.[0], 28245812)
   assert.equal(sim.preTokenBalances?.[0]?.uiTokenAmount.amount, '12282211956')
+})
+
+test('the balance may answer unlimited, and the quote usage carries refused_by, resp_bytes, peak (its at null when nothing was served) and plan (carbium.sh, 13 Dec)', () => {
+  const balance: Balance = { granted: 0, used: 0, remaining: 0, runway_secs: null, unlimited: true }
+  const quiet: QuoteUsage = { hours_span: 1, hours_known: 1, unknown: [], lines: [], peak: { rps: 0, at: null, tried_rps: 0, by_method: {} }, plan: { name: 'free', rps: null } }
+  const line: QuoteUsageLine = { method: 'quote', upstream: '', calls: 0, failed: 0, refused: 3, refused_by: { rate: 3 }, credits_charged: 0, resp_bytes: 0, p50_ms: null, p99_ms: null }
+  assert.equal(balance.unlimited, true)
+  assert.equal(quiet.peak?.at, null)
+  assert.deepEqual(line.refused_by, { rate: 3 })
 })
 
 test('the account balance carries runway_secs, seconds or null; the plans list their credit blocks and a payment marks a credits block (carbium.sh, 10 Dec)', () => {

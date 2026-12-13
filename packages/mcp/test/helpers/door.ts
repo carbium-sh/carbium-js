@@ -76,7 +76,7 @@ export function plantedDoor(o: DoorOptions): PlantedServer {
     if (p.startsWith('/tk/tokens/') && p !== '/tk/tokens/batch') return { status: 200, body: { mint: p.slice(11), symbol: 'SOL', name: `Wrapped SOL (key ${o.serviceKey})`, decimals: 9, logo_url: null, logo_status: 'missing', is_token22: false, daily_volume_usd: 1, first_seen_at: 1, last_seen_at: 1, supply: '0', mint_authority: null, freeze_authority: null, metaplex_uri: null, update_authority: null, seller_fee_basis_points: 0, token_standard: null, description: null, external_url: null, extensions: null, tags: null } }
     if (p === '/tk/tokens') return { status: 200, body: { items: [{ mint: 'm', symbol: 'M', name: 'M', decimals: 6 }], page: 1, limit: 20, total: 1 } }
     if (p === '/tk/tokens/batch') return { status: 200, body: { items: [], unknown: ['u'] } }
-    if (p === '/docs/skill.md') return { status: 200, headers: { 'content-type': 'text/markdown' }, body: `# carbium services\n\n## RPC\n\n### getProgramAccounts\nScans cost 505 credits. Key ${o.serviceKey} must never show.\n\n### Retry policy\nWait retry-after-ms.\n` }
+    if (p === '/docs/skill.md') return { status: 200, headers: { 'content-type': 'text/markdown' }, body: `# carbium services\n\n## RPC\n\n### getProgramAccounts\nScans cost 10 credits. Key ${o.serviceKey} must never show.\n\n### Retry policy\nWait retry-after-ms.\n` }
     if (p === '/docs/llms.txt') return { status: 200, headers: { 'content-type': 'text/plain' }, body: '# Carbium\nOne base host, services.carbium.sh.\n' }
     return { status: 404, body: { error: 'not_found', path: p } }
   }

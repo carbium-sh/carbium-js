@@ -53,8 +53,9 @@ const page = await carbium.das.getAssetsByOwner({ ownerAddress: owner, limit: 10
 // Any served method by name, typed.
 const slot = await carbium.call('getSlot', [{ commitment: 'confirmed' }])
 
-// A JSON-RPC batch (1 to 100 calls, at most two permit methods, DAS only with DAS; scans, getSupply, getLargestAccounts,
-// the fee extras, getTransactionsForAddress and the quote plane never batch).
+// A JSON-RPC batch (1 to 100 calls; at most two permit methods, one simulateTransaction or preflighted sendTransaction and
+// two getBlock calls; DAS only with DAS; scans, getTokenLargestAccounts among them, getSupply, getLargestAccounts, the fee
+// extras, getTransactionsForAddress and the quote plane never batch).
 const [s, h] = await carbium.batch([{ method: 'getSlot' }, { method: 'getHealth' }])
 ```
 
@@ -62,9 +63,9 @@ Answers are plain JSON: integers above 2^53 lose their last digits, as in any JS
 totals such as `getSupply` and the rent-exempt `rentEpoch` marker (u64::MAX, still equal to `18446744073709551615` in
 JavaScript); token amounts and quote-plane amounts are decimal strings and stay exact.
 
-Token scans (`getTokenAccountsByOwner`, `getTokenAccountsByDelegate`) are billed by rows, up to 100,005 credits;
-`getProgramAccounts` costs 505; a `getTransactionsForAddress` walk costs 55 plus 50 per upstream call, up to 51,255 at
-`limit` 1000. Name a mint, keep `limit` small, and read the method notes at https://carbium.sh/skill.md before running
+Token scans (`getTokenAccountsByOwner`, `getTokenAccountsByDelegate`) are billed by rows, 1 credit for 20 then 1 per row,
+up to 9,981 credits; `getProgramAccounts` costs 10; a `getTransactionsForAddress` walk costs 1 plus 1 per upstream call
+after the first, up to 1,025 at `limit` 1000. Name a mint, keep `limit` small, and read the method notes at https://carbium.sh/skill.md before running
 one in a loop.
 
 Quote with `quote`. The old REST path `GET /cq1/quote` is no longer offered, and with it went `carbium.cq1Quote`,
@@ -299,7 +300,9 @@ with a user or password in it, is refused before a request or a socket is made: 
 unencrypted, and an answer could be changed on the way. `checkEndpoint(url)` is the same check for your own code. It
 reads the URL only: a `fetch` of your own or a proxy set in the environment is outside it.
 
-Body 51,200 bytes; batch 1 to 100 calls with at most two permit methods; DAS only with DAS; scans, `getSupply`,
+Body 51,200 bytes; batch 1 to 100 calls with at most two permit methods, one call that needs a compute permit
+(`simulateTransaction`, `sendTransaction` with preflight) and two `getBlock` calls (the client refuses a batch over them
+before sending it, a request error with no code; the door's own answer to one is 400 `-32600` `BATCH_PERMIT_CAP`); DAS only with DAS; scans (`getTokenLargestAccounts` among them), `getSupply`,
 `getLargestAccounts`, the fee extras, `getTransactionsForAddress` and the quote plane never batch; a method the services
 do not serve is refused before it is sent; token `batch` up to 500 mints.
 

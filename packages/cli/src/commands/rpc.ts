@@ -11,6 +11,20 @@ function obj(v: unknown): Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
 }
 
+/** The credits a getTransactionsForAddress call can hold at worst, as carbium.sh/skill.md prices it: one descending page of
+ * signatures with no filter is 1; a walk is 1 per upstream call: 25 pages for an ascending walk or a slot, blockTime or status
+ * filter with no token filter (else 1 page), plus one fetch per row of limit (default 1000) for full or a token filter. */
+function walkWorst(cfg: Record<string, unknown>): number {
+  const filters = obj(cfg['filters'])
+  const token = 'tokenAccounts' in filters || 'tokenTransfer' in filters
+  const full = cfg['transactionDetails'] === 'full'
+  const asc = cfg['sortOrder'] === 'asc'
+  if (!full && !asc && cfg['filters'] === undefined) return 1
+  const pages = asc || (!token && ('slot' in filters || 'blockTime' in filters || 'status' in filters)) ? 25 : 1
+  const limit = typeof cfg['limit'] === 'number' ? cfg['limit'] : 1000
+  return pages + (full || token ? limit : 0)
+}
+
 /** Shapes whose worst case passes about 1,000 credits need --confirm-cost; some limits are capped whatever the flag. */
 export function costGate(method: string, params: unknown[], confirm: boolean): unknown[] {
   const p = [...params]
@@ -18,24 +32,13 @@ export function costGate(method: string, params: unknown[], confirm: boolean): u
     throw new CliError(EXIT.usage, `not run: ${why}`, 'pass --confirm-cost to run it anyway')
   }
   switch (method) {
-    case 'getProgramAccounts': {
-      const cfg = obj(p[1])
-      if (!(Array.isArray(cfg['filters']) && cfg['filters'].length) && !confirm) refuse('getProgramAccounts with no filters reads a whole program (505 credits, up to 10,000 accounts); add filters')
-      return p
-    }
-    case 'getMultipleAccounts': {
-      const n = Array.isArray(p[0]) ? p[0].length : 0
-      if (n > 100 && !confirm) refuse(`getMultipleAccounts of ${n} keys costs ${n * 10} credits (10 per key); ask for 100 or fewer per call`)
-      return p
-    }
     case 'getTokenAccountsByOwner':
     case 'getTokenAccountsByDelegate':
-      if (!('mint' in obj(p[1])) && !confirm) refuse('a token scan by programId can cost up to 100,005 credits; filter by mint, or use carbium das getTokenAccounts (1 credit)')
+      if (!('mint' in obj(p[1])) && !confirm) refuse('a token scan by programId can cost up to 9,981 credits (1 for 20 accounts, then 1 per extra account); filter by mint, or use carbium das getTokenAccounts (1 credit)')
       return p
     case 'getTransactionsForAddress': {
-      const cfg = obj(p[1])
-      const full = cfg['transactionDetails'] === 'full'
-      if ((full || cfg['sortOrder'] === 'asc' || cfg['filters'] !== undefined) && !confirm) refuse('a getTransactionsForAddress walk can cost up to 51,255 credits at limit 1000; page descending with no filters (55 credits)')
+      const worst = walkWorst(obj(p[1]))
+      if (worst > 1000 && !confirm) refuse(`this getTransactionsForAddress walk can cost up to ${worst} credits; lower limit, or page descending with no filters (1 credit)`)
       return p
     }
     case 'getBlock': {

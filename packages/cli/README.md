@@ -96,7 +96,7 @@ to empty it.
 | Group | Commands | Key |
 |---|---|---|
 | sign-in | `login --key` / `--email` / `--wallet` (`--full`, `--accept-terms`), `logout`, `whoami` | |
-| rpc | `rpc <method> [params...]` for 53 served methods (`rpc list`), `--params-json`, `--confirm-cost` | service; none for `getHealth`, `getVersion`, `getSlot`, `getBlockHeight`, `getEpochInfo`, `getLatestBlockhash`, `isBlockhashValid`, `getGenesisHash` |
+| rpc | `rpc <method> [params...]` for 54 served methods (`rpc list`), `--params-json`, `--confirm-cost` | service; none for `getHealth`, `getVersion`, `getSlot`, `getBlockHeight`, `getEpochInfo`, `getLatestBlockhash`, `isBlockhashValid`, `getGenesisHash` |
 | das | `das <method> key=value...` for the 10 DAS methods (`das list`) | service |
 | quote plane | `quote <src> <dst> <amount>` (`--dex`, `--tx-version`, `--user-pubkey <wallet>`, `--xmm 0\|1`, `--usd`), `swap build <quote_id> <pubkey> [--fee-payer pubkey] [--out file]`, `prices <mint...>`, `health` | none (30 calls a minute per IP address in all), or service (quote scope) |
 | tails | `ws tail account\|program\|logs\|signature\|slot\|root\|slotsUpdates\|block [arg] --count`, `ws tail price [mint...]`, `stream tail --accounts\|--owners\|--tx-include\|--slots\|--blocks-meta\|--blocks\|--entry`, `stream slot\|block-height\|latest-blockhash\|blockhash-valid\|version\|ping\|replay-info` | service |
@@ -114,8 +114,8 @@ New service keys and webhook secrets are stored in the profile or written to a n
 base64 for your own wallet to sign and send; the CLI never sends. With `--fee-payer` (a payer on Carbium's list), the
 build is gasless into SOL: the payer signs too, and the answer names it with its advance and repayment. A build the router
 refuses with `-32093` names what to do: stop, change the quote, or quote again. `sendTransaction` and the DCA send route are not
-offered. Expensive shapes (`getProgramAccounts` without filters, token scans without a mint, `getTransactionsForAddress`
-walks, a full `getBlock`, `getMultipleAccounts` over 100 keys at 10 credits a key) stop with their cost unless you pass `--confirm-cost`.
+offered. Expensive shapes (token scans without a mint, up to 9,981 credits; a `getTransactionsForAddress` walk over 1,000
+credits, that is `full` or a token filter at a `limit` near 1000; a full `getBlock`) stop with their cost unless you pass `--confirm-cost`.
 
 Destructive commands (`revoke`, `rotate`, `delete`) ask for confirmation on a terminal and need `-y` otherwise.
 Exit codes: 0 ok, 1 service error, 2 usage, 3 a key is needed or was refused, 4 credits or rate limit, 5 confirmation needed, 130

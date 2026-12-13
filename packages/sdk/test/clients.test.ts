@@ -30,6 +30,20 @@ test('batch: door rules are refused locally before any request', async (t) => {
   assert.equal(s.seen.length, 0)
 })
 
+test('batch: more than one compute permit call or two getBlock calls is refused locally; a send with skipPreflight needs no compute permit', async (t) => {
+  const s = new PlantedServer([(req) => ({ status: 200, body: (JSON.parse(req.body) as Array<{ id: number }>).map((c) => ({ jsonrpc: '2.0', id: c.id, result: null })) })])
+  t.after(() => s.stop())
+  const c = createCarbium({ apiKey: KEY, endpoint: await s.start(), retry: false })
+  await assert.rejects(c.batch([{ method: 'simulateTransaction', params: ['a'] }, { method: 'simulateTransaction', params: ['b'] }]), isKind('request', (e) => /compute permit/.test(e.message)))
+  await assert.rejects(c.batch([{ method: 'simulateTransaction', params: ['a'] }, { method: 'sendTransaction', params: ['b'] }]), isKind('request', (e) => /compute permit/.test(e.message)))
+  await assert.rejects(c.batch([1, 2, 3].map((slot) => ({ method: 'getBlock', params: [slot] }))), isKind('request', (e) => /3 getBlock|getBlock calls, not 3/.test(e.message)))
+  await assert.rejects(c.batch([{ method: 'getSlot' }, { method: 'getTokenLargestAccounts', params: ['m'] }]), isKind('request', (e) => /not batchable/.test(e.message)))
+  assert.equal(s.seen.length, 0)
+  const r = await c.batch([{ method: 'simulateTransaction', params: ['a'] }, { method: 'sendTransaction', params: ['b', { skipPreflight: true }] }, { method: 'getBlock', params: [1] }, { method: 'getBlock', params: [2] }])
+  assert.deepEqual(r.map((x) => x.ok), [true, true, true, true])
+  assert.equal(s.seen.length, 1)
+})
+
 test('a method the services do not serve is refused before any request, by call() as by batch()', async (t) => {
   const s = new PlantedServer([rpcOk(1), rpcOk(1), rpcOk(1), rpcOk(1)])
   t.after(() => s.stop())
@@ -231,13 +245,16 @@ test('account API: usage.quote reads GET /v1/usage/quote with its range, keeps n
   const body: QuoteUsage = {
     hours_known: 29, hours_span: 30, unknown: [{ from: '2026-12-02T05:00:00Z', to: '2026-12-02T06:00:00Z' }],
     lines: [
-      { calls: 5, credits_charged: 0, failed: 0, method: 'prices', p50_ms: 7.512, p99_ms: 7.512, refused: null, upstream: 'prices' },
+      { calls: 5, credits_charged: 0, failed: 0, method: 'prices', p50_ms: 7.512, p99_ms: 7.512, refused: null, upstream: 'prices', refused_by: {}, resp_bytes: 3410 },
+      { calls: 0, credits_charged: 0, failed: 0, method: 'quote', p50_ms: null, p99_ms: null, refused: 3, upstream: '', refused_by: { rate: 3 }, resp_bytes: 0 },
       { calls: 1, credits_charged: 0, failed: 0, method: 'quote', p50_ms: 4.096, p99_ms: 4.096, refused: null, upstream: 'cq1' },
       { calls: 24, credits_charged: 0, failed: 0, method: 'quote', p50_ms: 2.656, p99_ms: 6.889, refused: null, upstream: 'cquote' },
       { calls: 1, credits_charged: 0, failed: 0, method: 'quote', p50_ms: 5.793, p99_ms: 5.793, refused: null, upstream: 'cquote_usd' },
       { calls: 12, credits_charged: 0, failed: 0, method: 'swap', p50_ms: 1.024, p99_ms: 4.096, refused: null, upstream: 'swap' },
       { calls: 1, credits_charged: 0, failed: 0, method: 'swap', p50_ms: 2.896, p99_ms: 2.896, refused: null, upstream: 'swap_gasless' },
     ],
+    peak: { rps: 4, at: '2026-12-02T05:12:09Z', tried_rps: 7, by_method: { quote: 3, swap: 1 } },
+    plan: { name: 'starter', rps: 2 },
   }
   const s = new PlantedServer([{ status: 200, body }, { status: 200, body }, { status: 404, body: { error: 'not_found', message: 'no such key' } }])
   t.after(() => s.stop())

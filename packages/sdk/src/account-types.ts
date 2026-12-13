@@ -161,18 +161,21 @@ export interface LatencyRow {
   p95_ms: number | null
   p99_ms: number | null
 }
-/** One kind of quote, swap or prices call over the range. */
+/** One kind of quote, swap, prices or health call over the range. */
 export interface QuoteUsageLine {
   method: string
-  /** The method's own route (cquote for quote, swap, prices), cquote_usd (a quote with USD values), swap_gasless (a gasless
-   * swap), cq1 (the older GET quote address), or "" for a call stopped before it reached a route. */
-  upstream: 'cquote' | 'cquote_usd' | 'cq1' | 'swap' | 'swap_gasless' | 'prices' | '' | (string & {})
+  /** The method's own route (cquote for quote, swap, prices), cquote_usd (a quote in USD), swap_gasless (a gasless swap),
+   * cq1 (the old GET quote path), prices_stream (the price stream), or "" for a call stopped before it reached a route. */
+  upstream: 'cquote' | 'cquote_usd' | 'cq1' | 'swap' | 'swap_gasless' | 'prices' | 'prices_stream' | '' | (string & {})
   calls: number
   /** Answered but not ok; a call is never counted in both failed and refused. */
   failed: number
   /** Stopped at the door, counted on the method's "" line; null on a line where none is counted. */
   refused: number | null
+  /** Refusals by reason, for example { rate: 3 }; none are named before 2026-12-10. */
+  refused_by?: Record<string, number>
   credits_charged: number
+  resp_bytes?: number
   /** Milliseconds over answered calls; null when there are none. */
   p50_ms: number | null
   p99_ms: number | null
@@ -182,12 +185,27 @@ export interface QuoteUsageGap {
   from: string
   to: string
 }
+/** The account's busiest second of quote, swap and prices calls, which share the plan's rate. */
+export interface QuoteUsagePeak {
+  rps: number
+  /** When; null when nothing was served. */
+  at: string | null
+  tried_rps: number
+  by_method: Record<string, number>
+}
+export interface QuoteUsagePlan {
+  name: string
+  rps: number | null
+}
 export interface QuoteUsage {
   hours_span: number
   hours_known: number
   /** Hours not counted yet: read these before taking a line as a full count (a number is never 0 for not known). */
   unknown: QuoteUsageGap[]
   lines: QuoteUsageLine[]
+  /** The busiest second, or null. A peak up to twice plan.rps is the burst; "rate" refusals mean the limit. */
+  peak?: QuoteUsagePeak | null
+  plan?: QuoteUsagePlan | null
 }
 export interface AccountTerm {
   tier: string
@@ -216,6 +234,7 @@ export interface Balance {
   remaining: number
   /** How long the remaining credits last at the last 24 hours' use, in seconds; null with no use in 24 hours or when the use could not be read. */
   runway_secs: number | null
+  unlimited?: boolean
 }
 export interface Invoice {
   period_start: string | null

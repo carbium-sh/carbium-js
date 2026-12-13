@@ -4,7 +4,7 @@ import { backoffDelayMs, decideRetry, serverHintMs, type RetryOptions, type Retr
 import { METHODS } from './rpc/methods.gen.ts'
 import { VERSION } from './version.ts'
 
-/** Wire limits of the services.carbium.sh door. bodyMaxBytes, maxBatch and maxPermitPerBatch are checked locally before a request is sent; the rest are the service's own caps. */
+/** Wire limits of the services.carbium.sh door. bodyMaxBytes, maxBatch and the three per-batch permit caps are checked locally before a request is sent; the rest are the service's own caps. */
 export const LIMITS = {
   /** Largest request body in bytes; a bigger one is refused with 413. */
   bodyMaxBytes: 51200,
@@ -12,6 +12,10 @@ export const LIMITS = {
   maxBatch: 100,
   /** Most permit (node slot) methods in one batch. */
   maxPermitPerBatch: 2,
+  /** Most calls in one batch that need a compute permit: simulateTransaction, or sendTransaction with preflight. */
+  maxComputePerBatch: 1,
+  /** Most getBlock calls in one batch. */
+  maxGetBlockPerBatch: 2,
   /** Most pubkeys per getMultipleAccounts on PRO; below PRO a call over 100 is refused every time. */
   maxMultipleAccounts: 300,
   /** The getMultipleAccounts size every plan admits. */
@@ -67,6 +71,12 @@ const REQUEST_CODES: ReadonlySet<number> = new Set([-32600, -32601, -32602, -327
 const REQUEST_REASONS: ReadonlySet<string> = new Set(['PROGRAM_NOT_PROVISIONED', 'CLASSIC_SPL_SCAN', 'METHOD_NOT_SERVED', 'UNKNOWN_METHOD'])
 
 type MethodSpec = { batch: string; permit: boolean; plane: string }
+
+/** True when a sendTransaction call's config sets skipPreflight: such a send needs no compute permit. */
+function skipsPreflight(params: unknown): boolean {
+  const config: unknown = Array.isArray(params) ? params[1] : undefined
+  return typeof config === 'object' && config !== null && (config as { skipPreflight?: unknown }).skipPreflight === true
+}
 
 /** The served table's entry for a method, or a refusal before anything is sent: the services do not serve it. */
 function served(method: string): MethodSpec {
@@ -195,7 +205,8 @@ export class JsonRpcTransport {
 
   /**
    * One JSON-RPC batch, 1 to 100 calls, answered in order. Refused locally before sending when it breaks a door rule:
-   * a method that never batches, DAS mixed with other planes, more than two permit methods, or a body over the cap.
+   * a method that never batches, DAS mixed with other planes, more than two permit methods, more than one compute permit
+   * call (simulateTransaction, sendTransaction with preflight), more than two getBlock calls, or a body over the cap.
    * A door refusal of the whole batch throws; a per-call error comes back as { ok: false, error }.
    */
   async batch(calls: ReadonlyArray<JsonRpcCall>, options: CallOptions = {}): Promise<BatchResult[]> {
@@ -203,15 +214,21 @@ export class JsonRpcTransport {
       throw new CarbiumError({ kind: 'request', message: `a batch holds 1 to ${LIMITS.maxBatch} calls, not ${calls.length}` })
     }
     let permits = 0
+    let compute = 0
+    let blocks = 0
     let das = 0
     for (const c of calls) {
       const spec = served(c.method)
       if (spec.batch === 'never') throw new CarbiumError({ kind: 'request', method: c.method, message: `${c.method} is not batchable: send it alone` })
       if (spec.permit) permits++
+      if (c.method === 'simulateTransaction' || (c.method === 'sendTransaction' && !skipsPreflight(c.params))) compute++
+      if (c.method === 'getBlock') blocks++
       if (spec.plane === 'das') das++
     }
     if (das !== 0 && das !== calls.length) throw new CarbiumError({ kind: 'request', message: 'DAS methods batch only with other DAS methods' })
     if (permits > LIMITS.maxPermitPerBatch) throw new CarbiumError({ kind: 'request', message: `a batch holds at most ${LIMITS.maxPermitPerBatch} permit methods (getAccountInfo, getMultipleAccounts, getTransaction, ...), not ${permits}: split it` })
+    if (compute > LIMITS.maxComputePerBatch) throw new CarbiumError({ kind: 'request', message: `a batch holds at most ${LIMITS.maxComputePerBatch} call that needs a compute permit (simulateTransaction, sendTransaction with preflight), not ${compute}: split it` })
+    if (blocks > LIMITS.maxGetBlockPerBatch) throw new CarbiumError({ kind: 'request', message: `a batch holds at most ${LIMITS.maxGetBlockPerBatch} getBlock calls, not ${blocks}: split it` })
     const firstId = this.#nextId
     this.#nextId += calls.length
     const body = JSON.stringify(calls.map((c, i) => (c.params === undefined ? { jsonrpc: '2.0', id: firstId + i, method: c.method } : { jsonrpc: '2.0', id: firstId + i, method: c.method, params: c.params })))

@@ -32,7 +32,7 @@ For agents running with a service key, create a dedicated key with per-key caps 
 | `carbium_account` | `CARBIUM_ACCOUNT_KEY` | Reads account status, balance, keys, usage (daily, per key, load, hourly, latency, quote), webhooks, modules, invoices, payments, crypto intents, and activity. |
 | `carbium_account_write` | `CARBIUM_ACCOUNT_KEY` and `CARBIUM_MCP_ALLOW_WRITES=1`; each change needs a full-access key with its write scope | Opt-in account mutations (webhook pause/resume/test, key caps/limits/scope/allowlist, enable free module plan). Caps, scope and allowlist replace the whole list; an empty cap list or allowlist is refused. Disabled by default. |
 
-Costly RPC queries (`getProgramAccounts` without filters, `getMultipleAccounts` over 100 keys, `getTokenAccountsByOwner` or `ByDelegate` without a mint, `getTransactionsForAddress` walks, and full `getBlock`) report their credit cost and require `confirm_cost: true`.
+Costly RPC queries (`getTokenAccountsByOwner` or `ByDelegate` without a mint, and full `getBlock`) report their credit cost and require `confirm_cost: true`.
 
 ## Example workflows
 
