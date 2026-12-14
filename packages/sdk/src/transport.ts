@@ -176,9 +176,6 @@ export class JsonRpcTransport {
       throw new CarbiumError({ kind: 'auth', message: 'apiKey must be the full service key shown once on the dashboard (it starts with c_serv_); an account key (c_acct_) is for carbium.sh/v1 only' })
     }
     const endpoint = options.endpoint ?? DEFAULT_ENDPOINT
-    if (/[?&](api[-_]?key|apiKey)=/i.test(endpoint) || /^https?:\/\/[^/]+\/c_serv_/.test(endpoint)) {
-      throw new CarbiumError({ kind: 'request', message: 'put the key in apiKey, not in the endpoint URL: a key in a URL ends up in logs and referers' })
-    }
     checkEndpoint(endpoint)
     this.endpoint = endpoint
     this.#apiKey = apiKey
@@ -275,9 +272,8 @@ export class JsonRpcTransport {
       } catch (cause) {
         if (options.signal?.aborted) throw cause
         if (isCarbiumError(cause)) throw cause // a refused redirect: final
-        const timedOut = cause instanceof Error && cause.name === 'TimeoutError'
-        const decided = decideRetry({ method, httpStatus: 0, code: null, message: '', data: undefined })
-        const plan = decided && timedOut ? { ...decided, maxAttempts: 2 } : decided // a read that outran the client timeout is tried once more, as the 504 row says
+        // a network error or a timeout, with no answer: 4 attempts for a read (skill.md), none for a send
+        const plan = decideRetry({ method, httpStatus: 0, code: null, message: '', data: undefined })
         if (stop(plan, attempt)) throw new CarbiumError({ kind: 'transport', method, message: cause instanceof Error ? cause.message : 'request failed', retryable: plan !== null, cause })
         await sleep(backoffDelayMs(plan as RetryPlan, attempt, undefined, random), options.signal)
         continue

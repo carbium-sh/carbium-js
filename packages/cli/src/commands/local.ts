@@ -59,7 +59,6 @@ register([
         } catch (e) {
           throw new CliError(EXIT.usage, (e as Error).message)
         }
-        if (/[?&](api[-_]?key|apiKey)=/i.test(val)) throw new CliError(EXIT.usage, 'never put a key in a URL')
         ;(ctx.profile as Record<string, unknown>)[k] = val
       }
       ctx.store.save()

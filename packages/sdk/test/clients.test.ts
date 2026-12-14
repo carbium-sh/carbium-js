@@ -200,10 +200,8 @@ test('error data past six levels becomes a marker and its object keys are redact
   assert.equal(data['c_acct_…'], 1)
 })
 
-test('the RPC client refuses an account key and a key in the endpoint before any call', () => {
+test('the RPC client refuses an account key before any call', () => {
   assert.throws(() => createCarbium({ apiKey: ACCT }), isKind('auth'))
-  assert.throws(() => createCarbium({ apiKey: KEY, endpoint: `https://x.test/?api-key=${KEY}` }), isKind('request'))
-  assert.throws(() => createCarbium({ apiKey: KEY, endpoint: `https://x.test/${KEY}` }), isKind('request'))
 })
 
 test('a full account key buys credits: createCryptoIntent posts credits, blocks and payer and types the payment to make, its tx unsigned', async (t) => {

@@ -101,6 +101,13 @@ test('a 503 that never clears is tried exactly 4 times, then thrown as upstream'
   assert.equal(error?.retryable, true)
 })
 
+test('503 quote upstream not configured is sent once: no quote service is behind the endpoint (skill.md: stop)', async () => {
+  const s = new PlantedServer([rpcErr(503, -32011, 'quote upstream not configured')])
+  const { error } = await run(s, (c) => c.rpc.getSlot())
+  assert.equal(s.seen.length, 1)
+  assert.equal(error?.httpStatus, 503)
+})
+
 test('sendTransaction is never retried, even on a 503', async () => {
   const s = new PlantedServer([rpcErr(503, -32011, 'upstream RPC unavailable, retry later', undefined, { 'retry-after': '1' }), rpcOk('sig')])
   const { error } = await run(s, (c) => c.rpc.sendTransaction('AQ==', { encoding: 'base64' }))

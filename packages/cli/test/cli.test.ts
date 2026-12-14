@@ -1045,6 +1045,16 @@ test('a clear-text endpoint on another host is refused by every flag and by conf
       assert.match(r.stderr, /must start with https:\/\//)
     }
   }
+  // A key or token in the URL: refused by the SDK's same check, from a flag and from config set (a raw key is refused
+  // earlier, as any key on the command line is; an encoded one reaches the URL check).
+  for (const url of ['https://example.test/?API-KEY=' + 'Opaque0Value1', `HTTPS://example.test/v1/${'c%5Fserv%5F' + 'k'.repeat(20)}`]) {
+    for (const args of [['config', 'set', 'endpoint', url], ['rpc', 'getSlot', '--endpoint', url]]) {
+      const r = await run(args, ENV, undefined, 10_000)
+      assert.equal(r.status, 2, `${args.join(' ')}: ${r.stderr}`)
+      assert.match(r.stderr, /must not carry a key or a token/, args.join(' '))
+      noKey(r, args.join(' '))
+    }
+  }
   assert.equal((await run(['config', 'set', 'endpoint', 'http://127.0.0.1:8899'])).status, 0)
   assert.equal((await run(['config', 'set', 'dashboard', 'https://carbium.sh'])).status, 0)
   assert.deepEqual(d.seen, [], 'nothing reached the door')
