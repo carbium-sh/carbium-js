@@ -52,12 +52,12 @@ test('-32016 waits about 220 ms per missing slot, read from the call own minCont
   assert.ok(s.gap(0) >= 1100 && s.gap(0) < 1700, `waited ${s.gap(0)} ms for 5 missing slots`)
 })
 
-test('a client-side timeout is tried once more, then thrown as transport with its cause', async (t) => {
+test('a client-side timeout is a network error with no answer: 4 attempts (skill.md), then thrown as transport with its cause', async (t) => {
   const s = new PlantedServer([{ ...rpcOk(1), delayMs: 1500 }])
   t.after(() => s.stop())
   const c = createCarbium({ apiKey: KEY, endpoint: await s.start(), timeoutMs: 150, retry: { random: () => 0 } })
   await assert.rejects(c.rpc.getSlot(), isKind('transport', (e) => (e.cause as Error | undefined)?.name === 'TimeoutError'))
-  assert.equal(s.seen.length, 2)
+  assert.equal(s.seen.length, 4)
 })
 
 test('a batch the door refuses as a whole throws once: as a 400 array with id null, and as a 200 array of one reason', async (t) => {

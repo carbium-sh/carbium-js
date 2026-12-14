@@ -176,14 +176,15 @@ await sub.unsubscribe()
 All nine served subscriptions have a method (`accountSubscribe`, `programSubscribe`, `logsSubscribe`,
 `signatureSubscribe`, `slotSubscribe`, `rootSubscribe`, `slotsUpdatesSubscribe`, `blockSubscribe`, `priceSubscribe`).
 `priceSubscribe` pushes the prices table as it changes (it needs the quote module, a quote plan with price streams and a
-key with the QUOTE scope, -32001 otherwise): first the table, or the 1 to 1,000 mints you name, with its header, then the
-changed rows only; about once a minute a notification carries the header again, and after a reconnect the stream starts
-again with a snapshot that replaces your table. The client
-follows the server's close codes: it reconnects and binds every live subscription again after 1013, 1012, 1001 and
-network drops, reconnects once after 1008 `credits_exhausted`, and stops with `onFatal` on a key refusal. Nothing is
-replayed by the server after a disconnect: `onReseed` fires after every reconnect so you re-read what you may have
-missed (`gap: true` after `stream_gap_reseed_required`). `signatureSubscribe` fires once; after a reconnect, check
-`getSignatureStatuses`.
+key with the QUOTE scope, -32001 otherwise): first the table, or the 1 to 1,000 mints you name, with its header, then
+the changed rows only; about once a minute a notification carries the header again, and after a reconnect the stream
+starts again with a snapshot that replaces your table. The client follows the server's close codes: it reconnects and
+binds every live subscription again after 1013, 1012, 1001 and network drops, reconnects once after 1008
+`credits_exhausted`, and stops with `onFatal` on a key refusal. A handshake refused where its status cannot be read (a
+browser, or Node's own `WebSocket`) looks like a network drop and is retried with backoff to 30 s; pass the `ws` package
+to see a 401 or 403 at once. Nothing is replayed by the server after a disconnect: `onReseed` fires after every
+reconnect so you re-read what you may have missed (`gap: true` after `stream_gap_reseed_required`). `signatureSubscribe`
+fires once; after a reconnect, check `getSignatureStatuses`.
 
 The key travels in the `Sec-WebSocket-Protocol` handshake header by default, which works in browsers and Node. In
 Node you may pass the `ws` package (`new CarbiumSocket({ apiKey, WebSocket: ws, carrier: 'header' })`) to use the
@@ -213,12 +214,12 @@ live.close()
 `subscribeWithReconnect` puts the whole filter set in the first message (a filter change needs a new stream), pings
 every 10 s, retries with the published waits, re-seeds through `onReseed` on `OUT_OF_RANGE`, and resumes from the last
 slot when the retained floor allows (a resume can replay one slot you already saw: dedupe on `(slot, signature)`); when
-the floor is past the last slot or cannot be read, it re-seeds instead. A throw in `onUpdate` stops the stream: `done`
-rejects with a `CarbiumError` carrying the thrown error as its `cause`.
-Fields the service refuses (`tokenAccounts`, cuckoo filters, `includeUpdateParent`, `blockFooter`) are caught before
-any call. The seven unary calls (`getSlot`, `getBlockHeight`, `getLatestBlockhash`, `isBlockhashValid`, `getVersion`,
-`ping`, `subscribeReplayInfo`) are on the same object. `onUpdate` must not block: a reader that takes no frame for 10 s
-is cut.
+it cannot resume (confirmed or finalized commitment, no slot seen yet, or a floor past the last slot or one that cannot
+be read), it re-seeds through `onReseed` before it goes live. A throw in `onUpdate` stops the stream: `done` rejects
+with a `CarbiumError` carrying the thrown error as its `cause`. Fields the service refuses (`tokenAccounts`, cuckoo
+filters, `includeUpdateParent`, `blockFooter`) are caught before any call. The seven unary calls (`getSlot`,
+`getBlockHeight`, `getLatestBlockhash`, `isBlockhashValid`, `getVersion`, `ping`, `subscribeReplayInfo`) are on the same
+object. `onUpdate` must not block: a reader that takes no frame for 10 s is cut.
 
 ## Webhooks
 

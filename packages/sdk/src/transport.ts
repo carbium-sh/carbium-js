@@ -272,9 +272,8 @@ export class JsonRpcTransport {
       } catch (cause) {
         if (options.signal?.aborted) throw cause
         if (isCarbiumError(cause)) throw cause // a refused redirect: final
-        const timedOut = cause instanceof Error && cause.name === 'TimeoutError'
-        const decided = decideRetry({ method, httpStatus: 0, code: null, message: '', data: undefined })
-        const plan = decided && timedOut ? { ...decided, maxAttempts: 2 } : decided // a read that outran the client timeout is tried once more, as the 504 row says
+        // a network error or a timeout, with no answer: 4 attempts for a read (skill.md), none for a send
+        const plan = decideRetry({ method, httpStatus: 0, code: null, message: '', data: undefined })
         if (stop(plan, attempt)) throw new CarbiumError({ kind: 'transport', method, message: cause instanceof Error ? cause.message : 'request failed', retryable: plan !== null, cause })
         await sleep(backoffDelayMs(plan as RetryPlan, attempt, undefined, random), options.signal)
         continue

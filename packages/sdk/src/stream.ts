@@ -30,8 +30,8 @@ export interface StreamHandlers {
    */
   onUpdate: (update: SubscribeUpdate) => void
   /**
-   * After OUT_OF_RANGE (a gap), or when a resume cannot replay (the floor is past the last slot, or the floor read
-   * failed): reload state over RPC, then the stream subscribes again.
+   * After OUT_OF_RANGE (a gap), or when a reconnect cannot resume (confirmed or finalized commitment, no slot seen yet,
+   * or a replay floor past the last slot or one that cannot be read): reload state over RPC, then the stream goes live.
    */
   onReseed?: (info: { lastSlot: string | undefined }) => void | Promise<void>
   onStatus?: (event: StreamStatusEvent) => void
@@ -228,14 +228,13 @@ export class CarbiumStream {
         await sleep(delay, signal)
         if (signal.aborted) break
         request = { ...base, fromSlot: undefined } as SubscribeRequest
-        if (canResume && lastSlot !== undefined) {
-          // a floor that cannot be read cannot prove the resume replays: re-seed rather than go live over a gap
-          const floor = await this.client.subscribeReplayInfo().then((r) => BigInt(r.firstAvailable ?? '0')).catch(() => undefined)
-          if (floor !== undefined && BigInt(lastSlot) >= floor) request = { ...base, fromSlot: lastSlot }
-          else {
-            handlers.onStatus?.({ type: 'reseed', error: undefined, lastSlot })
-            await handlers.onReseed?.({ lastSlot })
-          }
+        // A stream that ended may have a gap (skill.md): resume from the last slot while the replay still holds it, else
+        // re-seed before going live: at confirmed or finalized, before any slot, or with a floor that cannot be read.
+        const floor = canResume && lastSlot !== undefined ? await this.client.subscribeReplayInfo().then((r) => BigInt(r.firstAvailable ?? '0')).catch(() => undefined) : undefined
+        if (lastSlot !== undefined && floor !== undefined && BigInt(lastSlot) >= floor) request = { ...base, fromSlot: lastSlot }
+        else {
+          handlers.onStatus?.({ type: 'reseed', error: undefined, lastSlot })
+          await handlers.onReseed?.({ lastSlot })
         }
       }
       handlers.onStatus?.({ type: 'stopped', error: undefined })

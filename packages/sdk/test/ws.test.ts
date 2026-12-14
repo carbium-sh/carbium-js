@@ -13,16 +13,18 @@ interface Fake {
   received: Array<{ method: string; params?: unknown[] }>
   handshakes: IncomingMessage[]
   connections: number
+  /** Refuse this many of the next handshakes with 503. */
+  refuseNext: number
   closeAll(code: number, reason: string): void
   notify(serverId: number, method: string, result: unknown): void
   stop(): Promise<void>
 }
 
-function fakeServer(opts: { refuse?: { status: number; headers?: Record<string, string> }; refuseFirst?: number; ackDelayMs?: number; ackWith?: (connection: number) => { method: string; result: unknown } | undefined } = {}): Promise<Fake> {
+function fakeServer(opts: { refuse?: { status: number; headers?: Record<string, string> }; refuseFirst?: number; ackDelayMs?: number; ackWith?: (connection: number) => { method: string; result: unknown } | undefined; errorFor?: (method: string) => unknown } = {}): Promise<Fake> {
   return new Promise((resolve) => {
     let nextId = 100
     const sockets = new Set<NodeWs>()
-    const fake: Fake = { url: '', received: [], handshakes: [], connections: 0, closeAll: () => undefined, notify: () => undefined, stop: async () => undefined }
+    const fake: Fake = { url: '', received: [], handshakes: [], connections: 0, refuseNext: 0, closeAll: () => undefined, notify: () => undefined, stop: async () => undefined }
     const wss = new WebSocketServer({
       port: 0,
       host: '127.0.0.1',
@@ -30,6 +32,7 @@ function fakeServer(opts: { refuse?: { status: number; headers?: Record<string, 
       verifyClient: (info, cb) => {
         fake.handshakes.push(info.req)
         if (opts.refuse && (opts.refuseFirst === undefined || fake.handshakes.length <= opts.refuseFirst)) return cb(false, opts.refuse.status, 'refused', opts.refuse.headers ?? {})
+        if (fake.refuseNext > 0) return (fake.refuseNext--, cb(false, 503, 'refused'))
         cb(true)
       },
     })
@@ -40,14 +43,15 @@ function fakeServer(opts: { refuse?: { status: number; headers?: Record<string, 
       ws.on('message', (raw) => {
         const msg = JSON.parse(String(raw)) as { id: number; method: string; params?: unknown[] }
         fake.received.push({ method: msg.method, ...(msg.params ? { params: msg.params } : {}) })
-        const reply = msg.method.endsWith('Subscribe') ? { jsonrpc: '2.0', id: msg.id, result: nextId++ } : { jsonrpc: '2.0', id: msg.id, result: true }
+        const error = opts.errorFor?.(msg.method)
+        const reply = error ? { jsonrpc: '2.0', id: msg.id, error } : msg.method.endsWith('Subscribe') ? { jsonrpc: '2.0', id: msg.id, result: nextId++ } : { jsonrpc: '2.0', id: msg.id, result: true }
         const note = msg.method.endsWith('Subscribe') ? opts.ackWith?.(connection) : undefined
         setTimeout(() => {
           if (ws.readyState !== ws.OPEN) return
           const tcp = (ws as unknown as { _socket: Socket })._socket // corked, the ack and its notification leave in one write and reach the client in one read
           tcp.cork()
           ws.send(JSON.stringify(reply))
-          if (note) ws.send(JSON.stringify({ jsonrpc: '2.0', method: note.method, params: { subscription: reply.result, result: note.result } }))
+          if (note && !error) ws.send(JSON.stringify({ jsonrpc: '2.0', method: note.method, params: { subscription: reply.result, result: note.result } }))
           tcp.uncork()
         }, msg.method.endsWith('Subscribe') ? (opts.ackDelayMs ?? 0) : 0)
       })
@@ -95,6 +99,42 @@ test('the ws package with the header carrier sends x-api-key and no subprotocol'
   await socket.slotSubscribe(() => undefined).ready
   assert.equal(f.handshakes[0]?.headers['x-api-key'], KEY)
   assert.equal(f.handshakes[0]?.headers['sec-websocket-protocol'], undefined)
+  socket.close()
+})
+
+test('a gap close then a refused handshake: onReseed still says gap true when the socket opens (the failed handshake replaced the close it read)', async (t) => {
+  const f = await fakeServer()
+  t.after(() => f.stop())
+  const reseeds: Array<{ code: number; gap: boolean }> = []
+  const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, random: () => 0, onReseed: (i) => reseeds.push(i) })
+  t.after(() => socket.close())
+  await socket.slotSubscribe(() => undefined).ready
+  f.refuseNext = 1
+  f.closeAll(1012, 'stream_gap_reseed_required')
+  await until(() => reseeds.length === 1)
+  assert.equal(f.handshakes.length, 3, 'the first reconnect was refused')
+  assert.equal(reseeds[0]?.gap, true)
+  f.closeAll(1012, 'draining')
+  await until(() => reseeds.length === 2)
+  assert.equal(reseeds[1]?.gap, false, 'the gap was told once')
+  socket.close()
+})
+
+test('close 1013 credits_pending four times in a row: three reconnects after about 1 s, then it backs off further (skill.md: back off after 3 failed reconnects), though each connection delivered first', async (t) => {
+  const f = await fakeServer({ ackWith: () => ({ method: 'slotNotification', result: { slot: 1, parent: 0, root: 0 } }) })
+  t.after(() => f.stop())
+  const opens: number[] = []
+  const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, random: () => 0, onState: (s) => { if (s === 'open') opens.push(Date.now()) } })
+  t.after(() => socket.close())
+  await socket.slotSubscribe(() => undefined).ready
+  for (const n of [2, 3, 4, 5]) {
+    await until(() => f.connections === n - 1 && f.received.length === n - 1)
+    f.closeAll(1013, 'credits_pending')
+    await until(() => opens.length === n, 12000)
+  }
+  const gaps = opens.slice(1).map((o, i) => o - (opens[i] as number))
+  assert.ok(gaps.slice(0, 3).every((g) => g >= 1000 && g < 1900), `gaps ${gaps.join(', ')} ms`)
+  assert.ok((gaps[3] as number) >= 2000, `fourth gap ${gaps[3]} ms`)
   socket.close()
 })
 
@@ -161,18 +201,18 @@ test('close 1008 credits_exhausted: one reconnect after about 5 s, a second one 
   assert.equal(f.connections, 2)
 })
 
-test('a refused handshake (401) through the global WebSocket shows as 1006 five times, then onFatal; through ws it is fatal at once', async (t) => {
+test('a refused handshake (401) through the global WebSocket is a 1006 that keeps backing off, never fatal (skill-websocket.md: a drop looks the same); through ws it is fatal at once', async (t) => {
   const f = await fakeServer({ refuse: { status: 401 } })
   t.after(() => f.stop())
   const fatal: CarbiumError[] = []
-  const attempts: string[] = []
-  const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, random: () => 0, onFatal: (e) => fatal.push(e), onState: (s) => { if (s === 'connecting') attempts.push(s) } })
-  const sub = socket.slotSubscribe(() => undefined)
-  await assert.rejects(sub.ready)
-  await until(() => fatal.length === 1, 10000)
-  assert.equal(attempts.length, 5)
-  assert.ok(f.handshakes.length >= 5)
-  assert.equal(fatal[0]?.kind, 'auth')
+  let attempts = 0
+  const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, random: () => 0, onFatal: (e) => fatal.push(e), onState: (s) => { if (s === 'connecting') attempts++ } })
+  t.after(() => socket.close())
+  socket.slotSubscribe(() => undefined).ready.catch(() => undefined) // pending while it backs off, refused at close
+  await until(() => attempts >= 6 || fatal.length > 0, 12000)
+  assert.equal(fatal.length, 0, 'five failures in a row no longer end the socket')
+  assert.equal(attempts, 6)
+  socket.close()
   const before = f.handshakes.length
   const fatal2: CarbiumError[] = []
   const socket2 = new CarbiumSocket({ apiKey: KEY, url: f.url, WebSocket: NodeWs as unknown as WebSocketConstructor, carrier: 'header', onFatal: (e) => fatal2.push(e) })
@@ -266,6 +306,21 @@ test('1013 slow_consumer closes wait at least 1 s and back off further on each c
   assert.ok(gaps.every((g) => g >= 1000), `gaps ${gaps.join(', ')} ms`)
   assert.ok((gaps[2] as number) >= 2000, `third gap ${gaps[2]} ms`)
   socket.close()
+})
+
+test('priceSubscribe refused because the account holds all its price streams is final; one refused as upstream unavailable is resent', async (t) => {
+  for (const [message, sent] of [['this account holds all the price streams its quote plan includes; close one first', 1], ['price stream upstream is unavailable, retry', 2]] as const) {
+    let refusals = 0
+    const f = await fakeServer({ errorFor: (m) => (m === 'priceSubscribe' && refusals++ === 0 ? { code: -32005, message, data: { retryAfterMs: 100 } } : undefined) })
+    t.after(() => f.stop())
+    const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, random: () => 0 })
+    t.after(() => socket.close())
+    const sub = socket.priceSubscribe(() => undefined)
+    if (sent === 1) await assert.rejects(sub.ready, (e: CarbiumError) => e.code === -32005 && e.retryable === false)
+    else await sub.ready
+    assert.equal(f.received.filter((r) => r.method === 'priceSubscribe').length, sent, message)
+    socket.close()
+  }
 })
 
 const runtimes = [['global WebSocket', {}], ['ws package', { WebSocket: NodeWs as unknown as WebSocketConstructor, carrier: 'header' as const }]] as const

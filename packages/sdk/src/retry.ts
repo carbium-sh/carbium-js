@@ -40,6 +40,9 @@ function field(data: unknown, key: string): unknown {
 }
 
 /** Decides whether a failed call is retried and with which backoff; null means do not retry. */
+/** -32005 refusing a price stream because the account holds all its plan includes: waiting cannot free one (skill.md). */
+export const FULL_PRICE_STREAMS: RegExp = /holds all the price streams/
+
 export function decideRetry(ctx: RetryContext): RetryPlan | null {
   const { httpStatus: status, code, message: msg } = ctx
   if (ctx.method === 'sendTransaction') return null // a send may have landed: check the signature, never resend blindly
@@ -56,6 +59,7 @@ export function decideRetry(ctx: RetryContext): RetryPlan | null {
     case 503:
       if (/^upstream RPC unavailable/.test(msg)) return { baseMs: 2000, capMs: 8000, maxAttempts: 4 }
       if (msg === 'compat verbs not initialised') return { ...STD, maxAttempts: 3 }
+      if (msg.startsWith('quote upstream not configured')) return null // no quote service behind this endpoint: stop
       return STD
     case 504:
       return msg.startsWith('upstream_slow') ? null : { ...STD, maxAttempts: 2 } // a scan over its deadline: once
@@ -75,6 +79,8 @@ export function decideRetry(ctx: RetryContext): RetryPlan | null {
         case -32014:
           return { baseMs: 1000, capMs: 1000, maxAttempts: 4 } // block status not yet available
         case -32005:
+          if (FULL_PRICE_STREAMS.test(msg)) return null // close one first
+        // falls through
         case -32021:
         case -32024:
         case -32026:

@@ -207,6 +207,23 @@ test('a failed replay-floor read before a resume re-seeds (it went live silently
   assert.equal((client.requests[1] as { fromSlot?: string }).fromSlot, undefined)
 })
 
+test('a reconnect that cannot resume re-seeds before going live: at confirmed commitment, and before any slot was seen (it went live over the gap)', async (t) => {
+  for (const [filters, first, lastSlot] of [
+    [{ slots: { s: {} }, commitment: 1 }, (s: FakeDuplex) => { s.emit('data', { slot: { slot: '700' } }); s.emit('end') }, '700'],
+    [{ slots: { s: {} } }, (s: FakeDuplex) => s.emit('error', napiError('The service is currently unavailable', 'cfan downstream unavailable')), undefined],
+  ] as const) {
+    const client = fakeClient([first, () => undefined])
+    const reseeds: unknown[] = []
+    const rs = new CarbiumStream(client).subscribeWithReconnect(filters as never, { onUpdate: () => undefined, onReseed: (i) => { reseeds.push(i) } }, { random: () => 0 })
+    t.after(() => rs.close())
+    await new Promise((r) => setTimeout(r, 2300))
+    assert.equal(client.requests.length, 2)
+    assert.deepEqual(reseeds, [{ lastSlot }])
+    assert.equal(client.replayInfoCalls, 0, 'nothing to resume from: the floor is not read')
+    assert.equal((client.requests[1] as { fromSlot?: string }).fromSlot, undefined)
+  }
+})
+
 test('onUpdate throwing stops the stream: done rejects once with it as the cause, nothing escapes the emitter, no second subscribe (it retried forever)', async (t) => {
   const boom = new Error('handler failed')
   const escaped: unknown[] = []

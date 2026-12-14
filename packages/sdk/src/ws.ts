@@ -2,6 +2,7 @@ import { checkEndpoint } from './endpoint.ts'
 import { CarbiumError } from './errors.ts'
 import { SUBSCRIPTIONS, type SubscriptionName } from './rpc/methods.gen.ts'
 import type { AccountInfo, Base58, Block, Commitment, DataSlice, Encoding, KeyedAccount, MemcmpEncoding, Prices, TransactionError, WithContext } from './rpc/types.ts'
+import { FULL_PRICE_STREAMS } from './retry.ts'
 import { rpcError } from './transport.ts'
 
 /** The part of a WebSocket the client uses: the global WebSocket (browsers, Node 22+) or the `ws` package. */
@@ -42,7 +43,7 @@ export interface SocketOptions {
   carrier?: 'subprotocol' | 'header'
   /** Called after every reconnect, once every live subscription is bound again; gap is true after close 1012 stream_gap_reseed_required. Re-read state you may have missed. */
   onReseed?: (info: CloseInfo & { gap: boolean }) => void
-  /** Called once when the socket gives up: a key refusal, a second credits_exhausted, or five failed handshakes in a row with no status. */
+  /** Called once when the socket gives up: a key refusal (a 1008 key_* close, or a 401 or 403 seen at the handshake through the ws package), a second credits_exhausted or another 1008 close. */
   onFatal?: (error: CarbiumError) => void
   /** A subscription the server refused when it was bound again after a reconnect. */
   onError?: (error: CarbiumError) => void
@@ -146,9 +147,8 @@ export class CarbiumSocket {
   #nextId = 1
   #nextLocal = 1
   #attempt = 0
-  #preOpenFailures = 0
   #overloadCloses = 0
-  #handshakeStatus: number | undefined
+  #creditsPendingCloses = 0
   #creditsExhaustedOnce = false
   #everOpened = false
   #openedThisConnection = false
@@ -270,7 +270,6 @@ export class CarbiumSocket {
     this.#setState('connecting')
     this.#openedThisConnection = false
     this.#handshakeRetryAfterMs = undefined
-    this.#handshakeStatus = undefined
     let ws: WebSocketLike
     try {
       if (this.#apiKey === undefined) ws = new this.#ctor(this.url)
@@ -283,7 +282,6 @@ export class CarbiumSocket {
     this.#ws = ws
     ws.on?.('unexpected-response', ((_req: unknown, res: { statusCode?: number; headers?: Record<string, string | string[] | undefined> }) => {
       const status = res.statusCode ?? 0
-      this.#handshakeStatus = status
       if (status === 401 || status === 403) this.#fatal = new CarbiumError({ kind: 'auth', httpStatus: status, message: status === 401 ? 'websocket handshake refused: unknown, suspended or revoked key, or no websocket scope' : 'websocket handshake refused: address not allowed or no websocket scope' })
       const ra = res.headers?.['retry-after']
       const raStr = Array.isArray(ra) ? ra[0] : ra
@@ -295,13 +293,16 @@ export class CarbiumSocket {
       if (ws !== this.#ws) return
       this.#openedThisConnection = true
       this.#attempt = 0
-      this.#preOpenFailures = 0
       const reconnect = this.#everOpened
       this.#everOpened = true
       this.#setState('open')
       this.#armWatchdog()
       void this.#rebindAll().then(() => {
-        if (reconnect && ws === this.#ws && this.#state === 'open') this.#opts.onReseed?.({ ...this.#lastClose, gap: this.#lastClose.code === 1012 && this.#lastClose.reason === 'stream_gap_reseed_required' })
+        if (reconnect && ws === this.#ws && this.#state === 'open' && this.#opts.onReseed) {
+          const gap = this.#gap
+          this.#gap = false
+          this.#opts.onReseed({ ...this.#lastClose, gap })
+        }
       })
     })
     ws.addEventListener('message', (ev) => this.#onMessage(ev.data))
@@ -319,6 +320,8 @@ export class CarbiumSocket {
   }
 
   #lastClose: CloseInfo = { code: 0, reason: '' }
+  /** Set by a 1012 stream_gap_reseed_required close and kept, across failed handshakes, until onReseed has it. */
+  #gap = false
 
   #armWatchdog(): void {
     if (!this.#ws?.on || !this.#ws.terminate) return
@@ -404,7 +407,7 @@ export class CarbiumSocket {
       } catch (e) {
         const err = e as CarbiumError
         if (err.kind === 'socket') return // the close handler rebinds on the next connection
-        const retryable = err.code === -32005 && (err.reason === undefined || RETRY_REASONS.has(err.reason))
+        const retryable = err.code === -32005 && !FULL_PRICE_STREAMS.test(err.message) && (err.reason === undefined || RETRY_REASONS.has(err.reason))
         if (retryable && attempt < 4) {
           const backoff = Math.min(4000, 250 * 2 ** (attempt - 1))
           await new Promise((r) => setTimeout(r, Math.max(err.retryAfterMs ?? 1000, backoff) + Math.floor(this.#random() * 251)))
@@ -445,6 +448,7 @@ export class CarbiumSocket {
 
   #onClose(info: CloseInfo): void {
     this.#lastClose = info
+    if (info.code === 1012 && info.reason === 'stream_gap_reseed_required') this.#gap = true
     this.#ws = undefined
     this.#clearWatchdog()
     const dropped = new CarbiumError({ kind: 'socket', code: info.code, reason: info.reason, message: `socket closed ${info.code} ${info.reason}`.trim() })
@@ -462,6 +466,9 @@ export class CarbiumSocket {
     }
     const r = this.#random()
     let delay: number
+    // a close of another kind ends a run of credits_pending closes; a notification does not: the server sends that
+    // close after bytes it has delivered
+    if (info.code !== 1013 || info.reason !== 'credits_pending') this.#creditsPendingCloses = 0
     if (info.code === 1008 && /^key_/.test(info.reason)) return this.#die(new CarbiumError({ kind: 'auth', code: 1008, reason: info.reason, message: `the server closed the socket: ${info.reason}; a human must fix the key` }))
     if (info.code === 1008 && info.reason === 'credits_exhausted') {
       if (this.#creditsExhaustedOnce) return this.#die(new CarbiumError({ kind: 'credits', code: 1008, reason: info.reason, message: 'credits exhausted: buy a plan or upgrade' }))
@@ -469,17 +476,18 @@ export class CarbiumSocket {
       delay = 5000
     } else if (info.code === 1008) {
       return this.#die(new CarbiumError({ kind: 'socket', code: 1008, reason: info.reason, message: `the server closed the socket: ${info.reason}` }))
-    } else if (info.code === 1013 && info.reason === 'credits_pending') delay = 1000 + r * 500
-    else if (info.code === 1013) {
+    } else if (info.code === 1013 && info.reason === 'credits_pending') {
+      // about 1 s for the first three in a row (skill.md: back off after 3 failed reconnects), then 2 to 4 s, doubling to 30 s
+      const n = this.#creditsPendingCloses++
+      const cap = Math.min(30_000, 1000 * 2 ** (n - 1))
+      delay = n < 3 ? 1000 + r * 500 : cap / 2 + r * (cap / 2)
+    } else if (info.code === 1013) {
       // slow_consumer or delivery_overload_retry: at least 1 s, and further back after each close in a row (an open does not reset this)
       const cap = Math.min(30_000, 1000 * 2 ** this.#overloadCloses++)
       delay = Math.max(1000, cap / 2 + r * (cap / 2))
     } else if (info.code === 1012 || info.code === 1001) delay = 250 + r * 750
     else {
-      // a close before open with no status seen: after five in a row the key is the likely cause (a seen 429 keeps retrying)
-      if (!this.#openedThisConnection && this.#handshakeStatus === undefined && ++this.#preOpenFailures >= 5) {
-        return this.#die(new CarbiumError({ kind: 'auth', code: info.code, reason: info.reason, message: 'the handshake failed five times in a row with no status: check the key, its websocket scope and the IP allowlist' }))
-      }
+      // a drop, or a handshake refused where the status cannot be read (a browser, Node's own WebSocket): back off to 30 s
       const cap = Math.min(30_000, 500 * 2 ** this.#attempt++)
       delay = cap / 2 + r * (cap / 2)
       if (this.#handshakeRetryAfterMs !== undefined) delay = Math.max(delay, this.#handshakeRetryAfterMs)
