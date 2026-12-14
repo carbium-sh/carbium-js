@@ -176,9 +176,6 @@ export class JsonRpcTransport {
       throw new CarbiumError({ kind: 'auth', message: 'apiKey must be the full service key shown once on the dashboard (it starts with c_serv_); an account key (c_acct_) is for carbium.sh/v1 only' })
     }
     const endpoint = options.endpoint ?? DEFAULT_ENDPOINT
-    if (/[?&](api[-_]?key|apiKey)=/i.test(endpoint) || /^https?:\/\/[^/]+\/c_serv_/.test(endpoint)) {
-      throw new CarbiumError({ kind: 'request', message: 'put the key in apiKey, not in the endpoint URL: a key in a URL ends up in logs and referers' })
-    }
     checkEndpoint(endpoint)
     this.endpoint = endpoint
     this.#apiKey = apiKey

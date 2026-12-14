@@ -295,10 +295,14 @@ the retry waits whole seconds there. `@carbium/sdk/stream` and the DCA API are s
 ## Limits the SDK checks before sending
 
 Every `endpoint`, `baseUrl` and socket `url` must be `https://` or `wss://`. `http://` and `ws://` are taken only for
-`localhost`, `127.x.x.x` and `[::1]`, so a stand-in on your own machine still works. Any other clear-text host, and a URL
-with a user or password in it, is refused before a request or a socket is made: a key sent there would travel
-unencrypted, and an answer could be changed on the way. `checkEndpoint(url)` is the same check for your own code. It
-reads the URL only: a `fetch` of your own or a proxy set in the environment is outside it.
+`localhost`, `127.x.x.x` and `[::1]`, so a stand-in on your own machine still works. Any other clear-text host, and a
+URL with a user or password in it, is refused before a request or a socket is made: a key sent there would travel
+unencrypted, and an answer could be changed on the way. A URL that carries a key or a token is refused the same way, in
+any spelling: a key label (`c_serv_`, `c_acct_`, `whsec_`) anywhere in it, the subprotocol form `api-key.<key>`, or a
+parameter whose name is or ends in `api-key`, `api_key`, `apiKey` or `token` (such as `x-api-key` or `access_token`), in
+any case, also percent-encoded or split by a tab or line break; pass the key as `apiKey`, which goes in a header.
+`checkEndpoint(url)` is the same check for your own code. It reads the URL only: a `fetch` of your own or a proxy set in
+the environment is outside it.
 
 Body 51,200 bytes; batch 1 to 100 calls with at most two permit methods, one call that needs a compute permit
 (`simulateTransaction`, `sendTransaction` with preflight) and two `getBlock` calls (the client refuses a batch over them

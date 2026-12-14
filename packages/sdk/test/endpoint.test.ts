@@ -54,3 +54,51 @@ test('every client refuses a clear-text URL on another host before any request o
   }
   assert.equal(made, 0, 'no request and no socket')
 })
+
+// A key or token in a URL, one shape a row: the same 24 rows run in every Carbium SDK. {s} is the scheme (https, or wss
+// for the socket), {S} and {M} its upper and mixed case; V is a key-like value with no label.
+const V = 'Opaque0Value1'
+const SHAPES = [
+  `{s}://{h}/?api-key=${V}`, `{s}://{h}/?API-KEY=${V}`, `{s}://{h}/?apiKey=${V}`, `{s}://{h}/?a=1&Api_Key=${V}`, `{s}://{h}/?token=${V}`,
+  `{s}://{h}/?x=${KEY}`, `{s}://{h}/${KEY}`, `{s}://{h}/v1/${KEY}`, `{s}://{h}/a/b/${KEY}/c`, `{s}://{h}/v1/${KEY.toUpperCase()}`,
+  `{S}://{h}/v1/${KEY}`, `{M}://{h}/?api-key=${V}`, `{s}://${KEY}@{h}/`, `{s}://u:${KEY}@{h}/`, `{s}://{h}/#${KEY}`,
+  `{s}://{h}/#api-key=${V}`, `{s}://{h}/?api%2Dkey=${V}`, `{s}://{h}/?x=${KEY.replaceAll('_', '%5F')}`, `{s}://{h}/v1/${KEY.replaceAll('_', '%255F')}`,
+  `{s}://{h}/v1/${ACCT}`, `{s}://{h}/?s=whsec_${V}`, `{s}://{h}/v1/${KEY.replace('_s', '_\ts')}`, `{s}://{h}/?api-ke\ny=${V}`, `{s}://{h}/v1/api-key.${V}`,
+]
+const shape = (t: string, s: string, h = 'example.test'): string =>
+  t.replace('{s}', s).replace('{S}', s.toUpperCase()).replace('{M}', s[0]!.toUpperCase() + s.slice(1)).replace('{h}', h)
+/** The key refusal names the fix and never repeats the URL. */
+const keyRefused = (e: unknown): boolean => isCarbiumError(e) && e.kind === 'request' && /must not carry a key or a token/.test(e.message) && !/example|Opaque|endpoint0/i.test(e.message)
+
+test('a key or token in a URL is refused in every spelling and position, by every client, before any request or socket', async () => {
+  let made = 0
+  const fetch = (async () => { made++; return new Response('{}') }) as typeof globalThis.fetch
+  class Socket { constructor() { made++ } }
+  for (const t of SHAPES) {
+    const url = shape(t, 'https')
+    assert.throws(() => checkEndpoint(url), keyRefused, url)
+    assert.throws(() => createCarbium({ apiKey: KEY, endpoint: url, fetch }), keyRefused, url)
+    assert.throws(() => createCarbium({ endpoint: url, fetch }), keyRefused, url)
+    assert.throws(() => new CarbiumAccount({ apiKey: ACCT, baseUrl: url, fetch }), keyRefused, url)
+    assert.throws(() => new CarbiumDca({ baseUrl: url, fetch }), keyRefused, url)
+    assert.throws(() => new CarbiumTokens({ baseUrl: url, fetch }), keyRefused, url)
+    await assert.rejects(CarbiumSession.terms({ baseUrl: url, fetch }), keyRefused, url)
+    await assert.rejects(CarbiumStream.connect({ apiKey: KEY, endpoint: url }), keyRefused, url)
+    assert.throws(() => new CarbiumSocket({ apiKey: KEY, url: shape(t, 'wss'), WebSocket: Socket as never }), keyRefused, url)
+    assert.throws(() => new CarbiumSocket({ apiKey: KEY, url, WebSocket: Socket as never }), keyRefused, url)
+  }
+  // a host in fullwidth letters, which the URL parser folds to the key's own ASCII before anything is sent
+  assert.throws(() => createCarbium({ apiKey: KEY, endpoint: `https://${[...KEY].map((c) => String.fromCodePoint(c.codePointAt(0)! + 0xfee0)).join('')}.example.test`, fetch }), keyRefused)
+  assert.equal(made, 0, 'no request and no socket')
+})
+
+test('every served endpoint and local address still passes, and the socket maps https in any case to wss', () => {
+  for (const url of ['https://services.carbium.sh', 'https://services.carbium.sh:9443', 'https://carbium.sh', 'https://dex.carbium.io/api/dca', 'https://tokens.carbium.io', 'https://carbium.sh/skill.md', 'https://carbium.sh/llms.txt', 'HTTPS://services.carbium.sh', 'https://example.test/v1/tokens?cluster=mainnet-beta', 'http://127.0.0.1:8899', 'http://localhost:8899', 'http://[::1]:8899']) {
+    assert.doesNotThrow(() => checkEndpoint(url), url)
+  }
+  for (const url of ['wss://services.carbium.sh', 'Wss://services.carbium.sh', 'ws://127.0.0.1:8900', 'ws://localhost:8900']) assert.doesNotThrow(() => checkEndpoint(url, 'url', 'ws'), url)
+  class Socket {}
+  for (const [url, ws] of [['HTTPS://services.carbium.sh', 'wss://services.carbium.sh'], ['Http://127.0.0.1:8900/', 'ws://127.0.0.1:8900']] as const) {
+    assert.equal(new CarbiumSocket({ apiKey: KEY, url, WebSocket: Socket as never }).url, ws)
+  }
+})

@@ -200,9 +200,8 @@ test('signatureSubscribe fires once and is dropped locally; blockSubscribe sends
   socket.close()
 })
 
-test('a key in the url or an account key is refused before any connection', () => {
+test('an account key is refused before any connection', () => {
   assert.throws(() => new CarbiumSocket({ apiKey: 'c_acct_' + 'x'.repeat(10) }), (e: CarbiumError) => e.kind === 'auth')
-  assert.throws(() => new CarbiumSocket({ url: 'wss://example.test/?api-key=' + 'x'.repeat(10) }), (e: CarbiumError) => e.kind === 'request')
 })
 
 test('unsubscribe before the ack frees the server slot: the Unsubscribe goes out once the ack arrives', async (t) => {

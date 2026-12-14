@@ -163,8 +163,7 @@ export class CarbiumSocket {
     if (apiKey !== undefined && !/^c_serv_[A-Za-z0-9]+$/.test(apiKey)) {
       throw new CarbiumError({ kind: 'auth', message: 'apiKey must be the full service key (c_serv_…) with the websocket scope' })
     }
-    this.url = (options.url ?? 'wss://services.carbium.sh').replace(/^http/, 'ws').replace(/\/$/, '')
-    if (/[?&](api[-_]?key|apiKey)=/i.test(this.url)) throw new CarbiumError({ kind: 'request', message: 'put the key in apiKey, not in the url' })
+    this.url = (options.url ?? 'wss://services.carbium.sh').replace(/^http(s?):/i, (_, tls: string) => `ws${tls.toLowerCase()}:`).replace(/\/$/, '')
     checkEndpoint(this.url, 'url', 'ws')
     this.#apiKey = apiKey
     this.#ctor = options.WebSocket ?? (globalThis as { WebSocket?: WebSocketConstructor }).WebSocket
