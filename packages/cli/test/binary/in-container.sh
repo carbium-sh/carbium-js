@@ -1,7 +1,7 @@
 #!/bin/sh
 # Inside a clean container (see run.sh): install.sh refuses each planted release, leaves nothing behind and prints no
 # control byte, then installs the latest version npm names, as a user's run with no CARBIUM_VERSION does; the installed
-# binary prints the version, lists the 53 RPC methods, ignores a .env and a bunfig.toml in its folder, and says Carbon
+# binary prints the version, lists the 54 RPC methods, ignores a .env and a bunfig.toml in its folder, and says Carbon
 # Stream needs the npm package.
 set -eu
 if command -v apk >/dev/null; then apk add --no-cache -q curl >/dev/null; else export DEBIAN_FRONTEND=noninteractive; apt-get update -qq >/dev/null && apt-get install -y -qq --no-install-recommends curl ca-certificates >/dev/null; fi
@@ -47,8 +47,8 @@ CARBIUM_DOWNLOAD_BASE=$base sh /install.sh 2>/tmp/install.log || { cat /tmp/inst
 [ "$(find "$HOME/.carbium" | sort | tr '\n' ' ')" = "$HOME/.carbium $HOME/.carbium/bin $dest " ] || bad "the install left $(find "$HOME/.carbium" | tr '\n' ' ')"
 ok "installed the latest on npm, $(sed -n 's/.*(\(carbium-[a-z0-9-]*\)).*/\1/p' /tmp/install.log); --version $VERSION"
 n=$("$dest" rpc list --json | grep -c '"method"')
-[ "$n" = 53 ] || bad "rpc list: $n methods"
-ok "rpc list: 53 methods"
+[ "$n" = 54 ] || bad "rpc list: $n methods"
+ok "rpc list: 54 methods"
 
 mkdir -p /tmp/w && cd /tmp/w
 printf 'CARBIUM_KEY=c_serv_%s\n' PLANTEDDOTENV0000000000 > .env

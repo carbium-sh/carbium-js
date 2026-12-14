@@ -115,7 +115,7 @@ tools. It runs as a non-root user and works with `--read-only`.
   "mcpServers": {
     "carbium": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.6"],
+      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.7"],
       "env": { "CARBIUM_KEY": "${CARBIUM_KEY}" }
     }
   }
@@ -145,10 +145,9 @@ and `carbium_dca` are left out, and no instruction or description names them. Wi
 | `carbium_account` | whoami, overview, balance, keys_list, usage (daily, per key, load, hourly, latency, quote), webhooks, modules, invoices, payments, crypto_intent, activity | account |
 | `carbium_account_write` | webhook pause, resume and test; key caps, limits, scope and allowlist (each replaces the whole list; an empty cap list or allowlist, or a range wider than /8 (IPv4) or /16 (IPv6), is refused); enable a free module plan. Listed as destructive | account, full access, writes on |
 
-Costly shapes state their cost and need `confirm_cost: true`: `getProgramAccounts` without filters,
-`getMultipleAccounts` over 100 keys (10 credits per key), `getTokenAccountsByOwner` or `ByDelegate` without a mint
-(up to 100,005 credits), `getTransactionsForAddress` walks, and a full `getBlock`. The gate refuses; it never
-rewrites a call. Lists are cut to `limit` (default 20, at most 100) and every answer to 60,000 characters.
+Costly shapes state their cost and need `confirm_cost: true`: `getTokenAccountsByOwner` or `ByDelegate` without a
+mint (up to 9,981 credits) and a full `getBlock`. `getTransactionsForAddress` takes at most 10 rows in `full` and 100
+otherwise, so a walk holds at most 101 credits. The gate refuses; it never rewrites a call. Lists are cut to `limit` (default 20, at most 100) and every answer to 60,000 characters.
 
 ### What the model sees
 

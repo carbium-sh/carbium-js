@@ -245,7 +245,7 @@ test('with no key: five tools; carbium_rpc offers exactly the public methods; ea
   assert.match(text(t1), /Wrapped SOL/)
   const d = await client.callTool({ name: 'carbium_docs_search', arguments: { query: 'getProgramAccounts' } })
   assert.equal(d.isError, undefined)
-  assert.match(text(d), /505 credits/)
+  assert.match(text(d), /10 credits/)
   assert.doesNotMatch(text(d), new RegExp(SERVICE.slice(7)))
   const h = await client.callTool({ name: 'carbium_dca', arguments: { action: 'health' } })
   assert.equal(h.isError, undefined)
@@ -400,7 +400,7 @@ test('the cost gate refuses expensive shapes without confirm_cost and makes no r
   const base = await door.start()
   const { client, close } = await connect({ apiKey: SERVICE, ...doorUrls(base) })
   t.after(async () => { await close(); await door.stop() })
-  for (const args of [{ method: 'getProgramAccounts', params: ['p'] }, { method: 'getTokenAccountsByOwner', params: ['o', { programId: 'x' }] }, { method: 'getTransactionsForAddress', params: ['a', { transactionDetails: 'full' }] }, { method: 'getBlock', params: [1, { transactionDetails: 'full' }] }]) {
+  for (const args of [{ method: 'getTokenAccountsByOwner', params: ['o', { programId: 'x' }] }, { method: 'getBlock', params: [1, { transactionDetails: 'full' }] }]) {
     const r = await client.callTool({ name: 'carbium_rpc', arguments: args })
     assert.equal(r.isError, true, args.method)
     assert.match(text(r), /Not run/)
@@ -417,24 +417,32 @@ test('the cost gate refuses expensive shapes without confirm_cost and makes no r
   const blk = await client.callTool({ name: 'carbium_rpc', arguments: { method: 'getBlock', params: [7] } })
   assert.equal(blk.isError, undefined)
   assert.deepEqual((JSON.parse(door.seen[2]!.body) as { params: unknown[] }).params, [7, { maxSupportedTransactionVersion: 1, transactionDetails: 'signatures', rewards: false }])
+  // a walk is capped (10 rows in full), so it holds at most a few credits and goes without confirm_cost
+  const walk = await client.callTool({ name: 'carbium_rpc', arguments: { method: 'getTransactionsForAddress', params: ['a', { transactionDetails: 'full', limit: 1000 }] } })
+  assert.equal(walk.isError, undefined, text(walk))
+  assert.deepEqual((JSON.parse(door.seen[3]!.body) as { params: unknown[] }).params, ['a', { transactionDetails: 'full', limit: 10 }])
 })
 
-test('getMultipleAccounts over 100 keys is refused without confirm_cost, at 10 credits per key, before any request', async (t) => {
+test('carbium_rpc serves getTokenLargestAccounts (13 Dec): the mint goes out as given', async (t) => {
+  const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
+  const base = await door.start()
+  const { client, close } = await connect({ apiKey: SERVICE, ...doorUrls(base) })
+  t.after(async () => { await close(); await door.stop() })
+  const r = await client.callTool({ name: 'carbium_rpc', arguments: { method: 'getTokenLargestAccounts', params: ['bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1'] } })
+  assert.equal(r.isError, undefined, text(r))
+  const sent = JSON.parse(door.seen[0]!.body) as { method: string; params: unknown[] }
+  assert.deepEqual([sent.method, sent.params], ['getTokenLargestAccounts', ['bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1']])
+})
+
+test('getMultipleAccounts over 100 keys goes out without confirm_cost: it bills 1 credit per key', async (t) => {
   const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
   const base = await door.start()
   const { client, close } = await connect({ apiKey: SERVICE, ...doorUrls(base) })
   t.after(async () => { await close(); await door.stop() })
   const keys = (n: number): string[] => Array.from({ length: n }, (_, i) => `k${i}`)
-  const r = await client.callTool({ name: 'carbium_rpc', arguments: { method: 'getMultipleAccounts', params: [keys(101)] } })
-  assert.equal(r.isError, true, text(r))
-  assert.match(text(r), /Not run/)
-  assert.match(text(r), /10 credits per key/)
-  assert.equal(door.seen.length, 0)
-  for (const args of [{ method: 'getMultipleAccounts', params: [keys(100)] }, { method: 'getMultipleAccounts', params: [keys(101)], confirm_cost: true }]) {
-    const ok = await client.callTool({ name: 'carbium_rpc', arguments: args })
-    assert.equal(ok.isError, undefined, text(ok))
-  }
-  assert.deepEqual(door.seen.map((s) => (JSON.parse(s.body) as { params: [string[]] }).params[0].length), [100, 101])
+  const r = await client.callTool({ name: 'carbium_rpc', arguments: { method: 'getMultipleAccounts', params: [keys(300)] } })
+  assert.equal(r.isError, undefined, text(r))
+  assert.deepEqual(door.seen.map((s) => (JSON.parse(s.body) as { params: [string[]] }).params[0].length), [300])
 })
 
 test('every data answer carries the untrusted-data note, hidden characters are stripped and free text is capped', async (t) => {

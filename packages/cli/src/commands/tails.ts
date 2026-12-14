@@ -125,8 +125,8 @@ register([
       if (level) filters.commitment = ({ processed: 0, confirmed: 1, finalized: 2 } as Record<string, 0 | 1 | 2>)[level] ?? (() => { throw new CliError(EXIT.usage, 'commitment must be processed, confirmed or finalized') })()
       const from = ctx.str('from-slot')
       if (from) filters.fromSlot = from
-      if (owners.length && !accounts.length) ctx.err('note: an owner filter without accounts is a heavy stream (BUSINESS or PRO, 200 credits)')
-      if (exclude.length && !include.length && !required.length) ctx.err('note: --tx-exclude alone is every other transaction, a heavy stream (BUSINESS or PRO, 200 credits)')
+      if (owners.length && !accounts.length) ctx.err('note: an owner filter without accounts is a heavy stream (BUSINESS or PRO, 10 credits)')
+      if (exclude.length && !include.length && !required.length) ctx.err('note: --tx-exclude alone is every other transaction, a heavy stream (BUSINESS or PRO, 10 credits)')
       const client = await stream.CarbiumStream.connect({ apiKey: ctx.serviceKey(), endpoint: ctx.streamUrl() })
       const max = ctx.str('count') ? Number(ctx.str('count')) : Infinity
       let n = 0

@@ -62,6 +62,7 @@ export interface MethodTable {
   readonly getTokenAccounts: { readonly plane: 'das'; readonly params: 'object'; readonly batch: 'das'; readonly permit: false }
   readonly getTokenAccountsByDelegate: { readonly plane: 'rpc'; readonly params: 'positional'; readonly batch: 'never'; readonly permit: false }
   readonly getTokenAccountsByOwner: { readonly plane: 'rpc'; readonly params: 'positional'; readonly batch: 'never'; readonly permit: false }
+  readonly getTokenLargestAccounts: { readonly plane: 'rpc'; readonly params: 'positional'; readonly batch: 'never'; readonly permit: false }
   readonly getTokenSupply: { readonly plane: 'rpc'; readonly params: 'positional'; readonly batch: 'any'; readonly permit: true }
   readonly getTransaction: { readonly plane: 'rpc'; readonly params: 'positional'; readonly batch: 'any'; readonly permit: true }
   readonly getTransactionCount: { readonly plane: 'rpc'; readonly params: 'positional'; readonly batch: 'any'; readonly permit: false }
@@ -132,6 +133,7 @@ export const METHODS: MethodTable = {
   getTokenAccounts: { plane: 'das', params: 'object', batch: 'das', permit: false },
   getTokenAccountsByDelegate: { plane: 'rpc', params: 'positional', batch: 'never', permit: false },
   getTokenAccountsByOwner: { plane: 'rpc', params: 'positional', batch: 'never', permit: false },
+  getTokenLargestAccounts: { plane: 'rpc', params: 'positional', batch: 'never', permit: false },
   getTokenSupply: { plane: 'rpc', params: 'positional', batch: 'any', permit: true },
   getTransaction: { plane: 'rpc', params: 'positional', batch: 'any', permit: true },
   getTransactionCount: { plane: 'rpc', params: 'positional', batch: 'any', permit: false },

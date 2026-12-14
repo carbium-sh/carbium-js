@@ -8,7 +8,7 @@ if command -v bun >/dev/null 2>&1; then
   RT="bun $(bun --version)"
   # the CLI's @carbium/sdk dependency resolves to the packed SDK, not the registry
   printf '{"name":"smoke","private":true,"overrides":{"@carbium/sdk":"file:%s"}}\n' /pkg/carbium-sdk-*.tgz >package.json
-  bun add /pkg/carbium-sdk-*.tgz /pkg/carbium-0.2.0.tgz
+  bun add /pkg/carbium-sdk-*.tgz /pkg/carbium-0.2.1.tgz
   CLI="bun $PWD/node_modules/carbium/dist/bin.mjs"
   JS=bun
 else
@@ -22,14 +22,14 @@ echo "$RT"
 export HOME="$PWD/home" XDG_CONFIG_HOME="$PWD/home/cfg"
 mkdir -p "$HOME"
 echo "--- tarball contents"
-tar -tzf /pkg/carbium-0.2.0.tgz | sort | tee files.txt | head -20
+tar -tzf /pkg/carbium-0.2.1.tgz | sort | tee files.txt | head -20
 if grep -vE '^package/(dist/|README\.md$|LICENSE$|package\.json$)' files.txt; then echo "unexpected file in the tarball"; exit 1; fi
-test "$($CLI --version)" = "0.2.0"
+test "$($CLI --version)" = "0.2.1"
 echo "--- README quick start, the keyless lines, against the live hosts"
 $CLI tokens lookup So11111111111111111111111111111111111111112 | head -4
 $CLI plans --json | head -c 120; echo
 $CLI dca health | head -2
-$CLI rpc list --json | $JS -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const l=JSON.parse(s);if(l.length!==53||l.some(m=>m.method==='sendTransaction'))process.exit(1);console.log('rpc list',l.length)})"
+$CLI rpc list --json | $JS -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const l=JSON.parse(s);if(l.length!==54||l.some(m=>m.method==='sendTransaction'))process.exit(1);console.log('rpc list',l.length)})"
 echo "--- flags before the command and the no- flags parse the same on every runtime"
 $CLI --json --no-input tokens search sol --no-token22 --limit 1 | head -c 120; echo
 echo "--- test against services.carbium.sh"

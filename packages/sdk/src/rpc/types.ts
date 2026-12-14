@@ -253,6 +253,10 @@ export interface LargestAccount {
   address: Base58
   lamports: number
 }
+/** getTokenLargestAccounts: one of a mint's 20 largest token accounts, as agave ranks them (amount, then address). */
+export interface TokenLargestAccount extends TokenAmount {
+  address: Base58
+}
 export interface BlockProduction {
   byIdentity: Record<Base58, [leaderSlots: number, blocksProduced: number]>
   range: { firstSlot: number; lastSlot: number }
@@ -679,6 +683,8 @@ export interface RpcMethods {
   getTokenAccountBalance: { params: [tokenAccount: Base58, config?: { commitment?: Commitment }]; result: WithContext<TokenAmount> }
   getTokenAccountsByDelegate: { params: [delegate: Base58, filter: TokenAccountsFilter, config?: AccountInfoConfig]; result: WithContext<KeyedAccount[]> }
   getTokenAccountsByOwner: { params: [owner: Base58, filter: TokenAccountsFilter, config?: AccountInfoConfig]; result: WithContext<KeyedAccount[]> }
+  /** The exact top 20 of a mint with up to 80,000 token accounts. A bigger mint may still answer, else a final 200 -32012; a read past 3 s also answers -32012, and a retry may succeed. Never batched. */
+  getTokenLargestAccounts: { params: [mint: Base58, config?: { commitment?: Commitment }]; result: WithContext<TokenLargestAccount[]> }
   getTokenSupply: { params: [mint: Base58, config?: { commitment?: Commitment }]; result: WithContext<TokenAmount> }
   getTransaction: { params: [signature: Base58, config?: TransactionConfig]; result: TransactionWithMeta | null }
   getTransactionCount: { params: [config?: CommitmentConfig]; result: number }

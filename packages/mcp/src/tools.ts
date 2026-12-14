@@ -56,39 +56,22 @@ function obj(v: unknown): Record<string, unknown> {
 export function checkCost(method: string, params: unknown[], confirm: boolean): { refused?: string; params: unknown[] } {
   const p = [...params]
   switch (method) {
-    case 'getProgramAccounts': {
-      const cfg = obj(p[1])
-      const filters = Array.isArray(cfg['filters']) ? (cfg['filters'] as unknown[]) : []
-      if (filters.length === 0 && !confirm) return { refused: 'Not run: getProgramAccounts with no filters reads a whole program (505 credits, up to 10,000 accounts). Add filters (memcmp or dataSize) or call again with confirm_cost: true.', params: p }
-      return { params: p }
-    }
-    case 'getMultipleAccounts': {
-      const n = Array.isArray(p[0]) ? p[0].length : 0
-      if (n > 100 && !confirm) return { refused: `Not run: getMultipleAccounts bills 10 credits per key, so ${n} keys cost ${n * 10} credits (the service takes up to 300 keys a call). Send 100 keys or fewer per call, or call again with confirm_cost: true.`, params: p }
-      return { params: p }
-    }
     case 'getTokenAccountsByOwner':
     case 'getTokenAccountsByDelegate': {
       const filter = obj(p[1])
-      if (!('mint' in filter) && !confirm) return { refused: 'Not run: a token scan by programId can cost up to 100,005 credits (205 for 20 accounts, then 10 per extra account, charged before the answer). Filter by mint ({ mint }), use carbium_das getTokenAccounts (1 credit), or call again with confirm_cost: true.', params: p }
+      if (!('mint' in filter) && !confirm) return { refused: 'Not run: a token scan by programId can cost up to 9,981 credits (1 for 20 accounts, then 1 per extra account, charged before the answer). Filter by mint ({ mint }), use carbium_das getTokenAccounts (1 credit), or call again with confirm_cost: true.', params: p }
       return { params: p }
     }
     case 'getTransactionsForAddress': {
+      // limit is capped (10 full, else 100), so a walk holds at most 101 credits (a token filter at limit 100) and needs no confirm_cost.
       const cfg = obj(p[1])
-      const full = cfg['transactionDetails'] === 'full'
-      const walk = full || cfg['sortOrder'] === 'asc' || cfg['filters'] !== undefined
-      const cap = full ? 10 : 100
-      const limit = typeof cfg['limit'] === 'number' ? Math.min(cfg['limit'], cap) : Math.min(20, cap)
-      p[1] = { ...cfg, limit }
-      if (walk && !confirm) {
-        const worst = 55 + 50 * 24 + (full ? 50 * limit : 0)
-        return { refused: `Not run: this getTransactionsForAddress walk can cost up to ${worst} credits (the worst case is held before the first call and the unused part returned). Page descending with no filters (55 credits), lower limit, or call again with confirm_cost: true.`, params: p }
-      }
+      const cap = cfg['transactionDetails'] === 'full' ? 10 : 100
+      p[1] = { ...cfg, limit: typeof cfg['limit'] === 'number' ? Math.min(cfg['limit'], cap) : Math.min(20, cap) }
       return { params: p }
     }
     case 'getBlock': {
       const cfg = obj(p[1])
-      if (cfg['transactionDetails'] === 'full' && !confirm) return { refused: 'Not run: a full getBlock returns every transaction of the block (50 credits and a very large answer). Use transactionDetails "signatures" or "accounts", or call again with confirm_cost: true.', params: p }
+      if (cfg['transactionDetails'] === 'full' && !confirm) return { refused: 'Not run: a full getBlock returns every transaction of the block (10 credits and a very large answer). Use transactionDetails "signatures" or "accounts", or call again with confirm_cost: true.', params: p }
       p[1] = { transactionDetails: 'signatures', rewards: false, ...cfg }
       return { params: p }
     }
@@ -195,7 +178,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
     server.registerTool('carbium_rpc', {
       title: 'Solana JSON-RPC read',
       description: options.apiKey
-        ? `Any served Solana JSON-RPC read method on services.carbium.sh, with positional params as in the Solana docs. Methods: ${rpcMethods.join(', ')}. Not offered: sendTransaction. Costly shapes (getProgramAccounts without filters, getMultipleAccounts over 100 keys, token scans without a mint, getTransactionsForAddress walks, full getBlock) need confirm_cost: true and state their cost. BEST FOR: balances, accounts, blocks, transactions, fees, cluster facts. PREFER carbium_das for NFT and token lists.`
+        ? `Any served Solana JSON-RPC read method on services.carbium.sh, with positional params as in the Solana docs. Methods: ${rpcMethods.join(', ')}. Not offered: sendTransaction. Costly shapes (token scans without a mint, full getBlock) need confirm_cost: true and state their cost; getTransactionsForAddress limit is capped (10 full, else 100). BEST FOR: balances, accounts, blocks, transactions, fees, cluster facts. PREFER carbium_das for NFT and token lists.`
         : `The Solana JSON-RPC read methods services.carbium.sh answers with no key, with positional params as in the Solana docs. Methods: ${rpcMethods.join(', ')}. No CARBIUM_KEY is set: ${PUBLIC_LIMIT}; set CARBIUM_KEY (a free key from carbium.sh) for every read method. BEST FOR: cluster facts (slot, block height, epoch, latest blockhash, version, health).`,
       inputSchema: z.object({ method: z.enum(rpcMethods as [string, ...string[]]), params: z.array(z.unknown()).max(8).optional(), confirm_cost: z.boolean().optional(), limit: z.number().int().min(1).max(100).optional() }),
       annotations: READ,
