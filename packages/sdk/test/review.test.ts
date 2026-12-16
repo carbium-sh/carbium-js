@@ -32,15 +32,15 @@ test('getTransaction and getBlock send maxSupportedTransactionVersion 1 by defau
   assert.equal(JSON.parse(s.seen[2]!.body).params, undefined)
 })
 
-test('the 429 -32010 scan-index row gets about 6 tries by default, 4 when the caller caps it', async (t) => {
+test('the 429 -32010 scan-index row gets at most 4 tries, as every other 429, and 2 when the caller caps it (rpc.md)', async (t) => {
   const row = rpcErr(429, -32010, 'scan index temporarily unavailable, retry', { reason: 'CHOT_INDEX_UNAVAILABLE', retryable: true }, { 'retry-after-ms': '100' })
   const s = new PlantedServer([row])
   t.after(() => s.stop())
   const endpoint = await s.start()
   await assert.rejects(createCarbium({ apiKey: KEY, endpoint, retry: { random: () => 0 } }).rpc.getProgramAccounts('p'), isKind('rate_limit'))
-  assert.equal(s.seen.length, 6)
+  assert.equal(s.seen.length, 4)
   await assert.rejects(createCarbium({ apiKey: KEY, endpoint, retry: { random: () => 0, maxAttempts: 2 } }).rpc.getProgramAccounts('p'), isKind('rate_limit'))
-  assert.equal(s.seen.length, 8)
+  assert.equal(s.seen.length, 6)
 })
 
 test('-32016 waits about 220 ms per missing slot, read from the call own minContextSlot', async (t) => {

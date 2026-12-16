@@ -32,7 +32,7 @@ function accountError(a: HttpAnswer, method: string): CarbiumError {
     httpStatus: a.status,
     code,
     message: typeof body['message'] === 'string' ? body['message'] : a.text.trim().slice(0, 200) || `HTTP ${a.status}`,
-    retryable: a.status === 503,
+    retryable: a.status === 503 || (a.status === 429 && hint !== undefined), // a 429 with no retry hint (the sign-up registration cap) is not retried sooner
     ...(hint === undefined ? {} : { retryAfterMs: hint }),
     ...(rid ? { requestId: rid } : {}),
     data: body,
@@ -42,7 +42,8 @@ function accountError(a: HttpAnswer, method: string): CarbiumError {
 /**
  * The account API at carbium.sh/v1 with an account API key: service keys, webhooks, usage and the account's
  * records. No call costs credits; 600 calls per 10 minutes per key. The SDK never retries here, because creates
- * are not safe to repeat: a 429 comes back with retryAfterMs.
+ * are not safe to repeat: a 503, or a 429 with its Retry-After in retryAfterMs, comes back retryable (back off, then
+ * retry); a 429 with no retry hint, such as the sign-up registration cap, does not.
  */
 export class CarbiumAccount {
   readonly baseUrl: string

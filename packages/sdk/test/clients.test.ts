@@ -216,6 +216,18 @@ test('a full account key buys credits: createCryptoIntent posts credits, blocks 
   assert.deepEqual(JSON.parse(s.seen[0]!.body), { credits: 'dev', blocks: 2, payer: W })
 })
 
+test('account API: a 429 with no retry hint (the sign-up registration cap) is not retryable, one with Retry-After is (account.md)', async (t) => {
+  const s = new PlantedServer([
+    { status: 429, body: { error: 'rate_limited', message: 'registration cap (ip)' } },
+    { status: 429, headers: { 'retry-after': '5' }, body: { error: 'rate_limited', message: 'too many calls: wait Retry-After seconds' } },
+  ])
+  t.after(() => s.stop())
+  const a = new CarbiumAccount({ apiKey: ACCT, baseUrl: await s.start() })
+  await assert.rejects(a.account.balance(), isKind('account', (e) => e.httpStatus === 429 && !e.retryable && e.retryAfterMs === undefined))
+  await assert.rejects(a.account.balance(), isKind('account', (e) => e.httpStatus === 429 && e.retryable && e.retryAfterMs === 5000))
+  assert.equal(s.seen.length, 2, 'the account client never retries by itself')
+})
+
 test('account API: Bearer header, JSON errors with Retry-After, plain-text errors, and the test call path', async (t) => {
   const s = new PlantedServer([
     { status: 200, body: [{ key_id: 1, prefix: 'c_serv_ab', status: 'active' }] },
@@ -229,8 +241,8 @@ test('account API: Bearer header, JSON errors with Retry-After, plain-text error
   assert.equal(keys[0]?.key_id, 1)
   assert.equal(s.seen[0]?.headers.authorization, `Bearer ${ACCT}`)
   assert.equal(s.seen[0]?.url, '/v1/keys')
-  await assert.rejects(a.account.balance(), isKind('account', (e) => e.httpStatus === 429 && e.code === 'rate_limited' && e.retryAfterMs === 37_000 && e.requestId === 'rid-2'))
-  await assert.rejects(a.keys.create({ name: 'x' }), isKind('account', (e) => e.httpStatus === 415 && /Content-Type/.test(e.message)))
+  await assert.rejects(a.account.balance(), isKind('account', (e) => e.httpStatus === 429 && e.code === 'rate_limited' && e.retryable && e.retryAfterMs === 37_000 && e.requestId === 'rid-2'))
+  await assert.rejects(a.keys.create({ name: 'x' }), isKind('account', (e) => e.httpStatus === 415 && !e.retryable && /Content-Type/.test(e.message)))
   const r = await a.webhooks.test(7)
   assert.equal(r.outcome, 'delivered')
   assert.equal(s.seen[3]?.url, '/v1/webhooks/7/test')

@@ -31,7 +31,8 @@ export interface StreamHandlers {
   onUpdate: (update: SubscribeUpdate) => void
   /**
    * After OUT_OF_RANGE (a gap), or when a reconnect cannot resume (confirmed or finalized commitment, no slot seen yet,
-   * or a replay floor past the last slot or one that cannot be read): reload state over RPC, then the stream goes live.
+   * a replay floor past the last slot or one that cannot be read, or no floor at all): reload state over RPC, then the
+   * stream goes live.
    */
   onReseed?: (info: { lastSlot: string | undefined }) => void | Promise<void>
   onStatus?: (event: StreamStatusEvent) => void
@@ -229,8 +230,9 @@ export class CarbiumStream {
         if (signal.aborted) break
         request = { ...base, fromSlot: undefined } as SubscribeRequest
         // A stream that ended may have a gap (skill.md): resume from the last slot while the replay still holds it, else
-        // re-seed before going live: at confirmed or finalized, before any slot, or with a floor that cannot be read.
-        const floor = canResume && lastSlot !== undefined ? await this.client.subscribeReplayInfo().then((r) => BigInt(r.firstAvailable ?? '0')).catch(() => undefined) : undefined
+        // re-seed before going live: at confirmed or finalized, before any slot, with a floor that cannot be read, or with
+        // none (an answer with no firstAvailable: nothing is retained to replay).
+        const floor = canResume && lastSlot !== undefined ? await this.client.subscribeReplayInfo().then((r) => (r.firstAvailable === undefined ? undefined : BigInt(r.firstAvailable))).catch(() => undefined) : undefined
         if (lastSlot !== undefined && floor !== undefined && BigInt(lastSlot) >= floor) request = { ...base, fromSlot: lastSlot }
         else {
           handlers.onStatus?.({ type: 'reseed', error: undefined, lastSlot })
