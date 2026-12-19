@@ -247,17 +247,20 @@ test('a first handshake refused because the plan term ended waits a minute and t
   t.after(() => f.stop())
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const fatal: CarbiumError[] = []
+  const states: string[] = []
+  const tries = (): number => states.filter((s) => s === 'connecting').length
   let settle!: (how: string) => void
   let settled = new Promise<string>((r) => { settle = r })
-  const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, WebSocket: NodeWs as unknown as WebSocketConstructor, carrier: 'header', random: () => 0, onFatal: (e) => { fatal.push(e); settle('fatal') }, onState: (s) => { if (s === 'backoff') settle('backoff') } })
+  const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, WebSocket: NodeWs as unknown as WebSocketConstructor, carrier: 'header', random: () => 0, onFatal: (e) => { fatal.push(e); settle('fatal') }, onState: (s) => { states.push(s); if (s === 'backoff') settle('backoff') } })
   t.after(() => socket.close())
   socket.slotSubscribe(() => undefined).ready.catch(() => undefined)
   assert.equal(await settled, 'backoff', 'the first term-ended refusal waits instead of giving up')
   assert.deepEqual([fatal.length, f.handshakes.length], [0, 1])
   settled = new Promise<string>((r) => { settle = r })
   t.mock.timers.tick(59_000)
-  assert.equal(f.handshakes.length, 1, 'no second try before a minute')
+  assert.equal(tries(), 1, 'no second try before a minute: the socket has not started to connect again')
   t.mock.timers.tick(1_000)
+  assert.equal(tries(), 2, 'the second try starts at one minute')
   t.mock.timers.reset()
   assert.equal(await settled, 'fatal', 'a second term-ended refusal in a row is final')
   assert.deepEqual([f.handshakes.length, fatal[0]?.httpStatus, fatal[0]?.kind], [2, 401, 'auth'])

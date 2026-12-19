@@ -161,7 +161,7 @@ load two copies of the class).
 
 The retry policy is the one published in skill.md and applies to every HTTP call on services.carbium.sh: wait the larger of the server's hint
 (`retry-after-ms`, else `retryAfterMs` in the error's data, else `Retry-After`) and 250 ms doubling to 4 s, plus up to 250 ms of jitter; a hint is never cut, and a hint over `maxHintMs` (30 s by default) is not waited for: the error comes back at once with it in `retryAfterMs`;
-at most 4 attempts unless the published row says otherwise; a 5xx on a read is retried, except a 502 `response too large`, a 504 `upstream_slow` and the 503s that say no quote service stands behind the endpoint (`quote upstream not configured`, `swap upstream not configured`, `quote plane upstream not configured`). `sendTransaction`, 401, 402 (credits exhausted), 403, bad params (apart from `getTransactionsForAddress`'s `-32602` "the walk read no history", which is retried), unknown methods and every
+at most 4 attempts unless the published row says otherwise; a 500, 502, 503 or 504 on a read is retried (a 504 once), except a 502 `response too large`, a 504 `upstream_slow` and the 503s that say no quote service stands behind the endpoint (`quote upstream not configured`, `swap upstream not configured`, `quote plane upstream not configured`). `sendTransaction`, 401, 402 (credits exhausted), 403, bad params (apart from `getTransactionsForAddress`'s `-32602` "the walk read no history", which is retried), unknown methods and every
 answer marked `retryable: false` are never retried. `createCarbium({ retry: false })` turns retries off, and
 `{ retry: { maxAttempts } }` lowers the attempt count. Keys never appear in error messages, data or logs.
 
