@@ -20,7 +20,7 @@ interface Fake {
   stop(): Promise<void>
 }
 
-function fakeServer(opts: { refuse?: { status: number; headers?: Record<string, string> }; refuseFirst?: number; ackDelayMs?: number; ackWith?: (connection: number) => { method: string; result: unknown } | undefined; errorFor?: (method: string) => unknown } = {}): Promise<Fake> {
+function fakeServer(opts: { refuse?: { status: number; headers?: Record<string, string>; body?: string }; refuseFirst?: number; ackDelayMs?: number; ackWith?: (connection: number) => { method: string; result: unknown } | undefined; errorFor?: (method: string) => unknown } = {}): Promise<Fake> {
   return new Promise((resolve) => {
     let nextId = 100
     const sockets = new Set<NodeWs>()
@@ -31,7 +31,7 @@ function fakeServer(opts: { refuse?: { status: number; headers?: Record<string, 
       handleProtocols: (protocols) => (protocols.has('carbium') ? 'carbium' : false),
       verifyClient: (info, cb) => {
         fake.handshakes.push(info.req)
-        if (opts.refuse && (opts.refuseFirst === undefined || fake.handshakes.length <= opts.refuseFirst)) return cb(false, opts.refuse.status, 'refused', opts.refuse.headers ?? {})
+        if (opts.refuse && (opts.refuseFirst === undefined || fake.handshakes.length <= opts.refuseFirst)) return cb(false, opts.refuse.status, opts.refuse.body ?? 'refused', opts.refuse.headers ?? {})
         if (fake.refuseNext > 0) return (fake.refuseNext--, cb(false, 503, 'refused'))
         cb(true)
       },
@@ -219,7 +219,8 @@ test('a refused handshake (401) through the global WebSocket is a 1006 that keep
   await assert.rejects(socket2.slotSubscribe(() => undefined).ready)
   await until(() => fatal2.length === 1)
   assert.equal(fatal2[0]?.httpStatus, 401)
-  assert.equal(f.handshakes.length, before + 1)
+  // only socket2 sends x-api-key: the closed global-WebSocket socket may still land a handshake it had in flight
+  assert.equal(f.handshakes.slice(before).filter((h) => h.headers['x-api-key'] !== undefined).length, 1)
 })
 
 test('signatureSubscribe fires once and is dropped locally; blockSubscribe sends maxSupportedTransactionVersion 1', async (t) => {
@@ -238,6 +239,31 @@ test('signatureSubscribe fires once and is dropped locally; blockSubscribe sends
   await socket.blockSubscribe('all', () => undefined, { commitment: 'confirmed' }).ready
   assert.deepEqual(f.received.at(-1)?.params, ['all', { maxSupportedTransactionVersion: 1, commitment: 'confirmed' }])
   socket.close()
+})
+
+test('a first handshake refused because the plan term ended waits a minute and tries once more; a second one is fatal (websocket.md: the account moves to Free within about a minute)', async (t) => {
+  const body = JSON.stringify({ jsonrpc: '2.0', error: { code: -32001, message: 'api key suspended: the plan term ended; renew on the dashboard' } })
+  const f = await fakeServer({ refuse: { status: 401, body } })
+  t.after(() => f.stop())
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const fatal: CarbiumError[] = []
+  const states: string[] = []
+  const tries = (): number => states.filter((s) => s === 'connecting').length
+  let settle!: (how: string) => void
+  let settled = new Promise<string>((r) => { settle = r })
+  const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, WebSocket: NodeWs as unknown as WebSocketConstructor, carrier: 'header', random: () => 0, onFatal: (e) => { fatal.push(e); settle('fatal') }, onState: (s) => { states.push(s); if (s === 'backoff') settle('backoff') } })
+  t.after(() => socket.close())
+  socket.slotSubscribe(() => undefined).ready.catch(() => undefined)
+  assert.equal(await settled, 'backoff', 'the first term-ended refusal waits instead of giving up')
+  assert.deepEqual([fatal.length, f.handshakes.length], [0, 1])
+  settled = new Promise<string>((r) => { settle = r })
+  t.mock.timers.tick(59_000)
+  assert.equal(tries(), 1, 'no second try before a minute: the socket has not started to connect again')
+  t.mock.timers.tick(1_000)
+  assert.equal(tries(), 2, 'the second try starts at one minute')
+  t.mock.timers.reset()
+  assert.equal(await settled, 'fatal', 'a second term-ended refusal in a row is final')
+  assert.deepEqual([f.handshakes.length, fatal[0]?.httpStatus, fatal[0]?.kind], [2, 401, 'auth'])
 })
 
 test('an account key is refused before any connection', () => {

@@ -101,11 +101,47 @@ test('a 503 that never clears is tried exactly 4 times, then thrown as upstream'
   assert.equal(error?.retryable, true)
 })
 
-test('503 quote upstream not configured is sent once: no quote service is behind the endpoint (skill.md: stop)', async () => {
-  const s = new PlantedServer([rpcErr(503, -32011, 'quote upstream not configured')])
-  const { error } = await run(s, (c) => c.rpc.getSlot())
+test('the three 503 not-configured answers are sent once: no quote service is behind the endpoint (quote.md: stop); another quote upstream 503 is retried', async () => {
+  for (const msg of ['quote upstream not configured', 'swap upstream not configured', 'quote plane upstream not configured']) {
+    const s = new PlantedServer([rpcErr(503, -32011, msg)])
+    const { error } = await run(s, (c) => c.rpc.getSlot())
+    assert.equal(s.seen.length, 1, msg)
+    assert.equal(error?.httpStatus, 503, msg)
+  }
+  const s = new PlantedServer([rpcErr(503, -32011, 'quote upstream stale'), rpcOk(1)])
+  assert.equal((await run(s, (c) => c.rpc.getSlot())).result, 1)
+  assert.equal(s.seen.length, 2)
+})
+
+test('the guide\'s at-most-4 rows: 503 compat verbs not initialised and 200 -32603 Internal error or das upstream refused the request are tried 4 times; another -32603 once', async () => {
+  for (const row of [rpcErr(503, -32011, 'compat verbs not initialised'), rpcErr(200, -32603, 'Internal error'), rpcErr(200, -32603, 'das upstream refused the request')]) {
+    const s = new PlantedServer([row])
+    const { error } = await run(s, (c) => c.rpc.getSlot())
+    assert.equal(s.seen.length, 4, JSON.stringify(row.body))
+    assert.equal(error?.retryable, true)
+  }
+  const s = new PlantedServer([rpcErr(200, -32603, 'boom')])
+  await run(s, (c) => c.rpc.getSlot())
   assert.equal(s.seen.length, 1)
-  assert.equal(error?.httpStatus, 503)
+})
+
+test('503 upstream RPC unavailable waits its Retry-After, then the standard backoff: 500 ms before the third try, not 4 s', async () => {
+  const row = rpcErr(503, -32011, 'upstream RPC unavailable, retry later')
+  const s = new PlantedServer([{ ...row, headers: { 'retry-after': '2' } }, row, rpcOk(7)])
+  assert.equal((await run(s, (c) => c.rpc.getSlot())).result, 7)
+  assert.equal(s.seen.length, 3)
+  assert.ok(s.gap(0) >= 2000 && s.gap(0) < 2600, `waited ${s.gap(0)} ms for a Retry-After of 2`)
+  assert.ok(s.gap(1) >= 500 && s.gap(1) < 1000, `waited ${s.gap(1)} ms with no hint`)
+})
+
+test('a 500 on a read is retried (a 5xx on a read); a 500 on sendTransaction is not', async () => {
+  const s = new PlantedServer([rpcErr(500, -32603, 'Internal error'), rpcOk(5)])
+  assert.equal((await run(s, (c) => c.rpc.getSlot())).result, 5)
+  assert.equal(s.seen.length, 2)
+  const send = new PlantedServer([rpcErr(500, -32603, 'Internal error'), rpcOk('sig')])
+  const { error } = await run(send, (c) => c.rpc.sendTransaction('AQ==', { encoding: 'base64' }))
+  assert.equal(send.seen.length, 1)
+  assert.equal(error?.httpStatus, 500)
 })
 
 test('sendTransaction is never retried, even on a 503', async () => {

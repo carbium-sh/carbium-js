@@ -138,9 +138,10 @@ const signature = await carbium.rpc.sendTransaction(Buffer.from(tx.serialize()).
 Then poll `getSignatureStatuses` and resend the same bytes until the block height passes `swap.lastValidBlockHeight`.
 The SDK never retries `sendTransaction`. Quote again (never re-sign the old message) when the blockhash expires or
 when `swap` answers a code that asks for a new quote (`-32095`, `-32074`, `-32081` to `-32083`, `-32096`, `-32093`).
-With `fee_payer`, a `-32093` at HTTP 200 is final when its `error.data.code` is `gasless_unsupported`, `gasless_not_to_sol`,
-`payer_not_system` or a `gasless_payer_*` or `token_*` code; `gasless_out_short` needs a larger amount or less slippage;
-any other code still asks for a new quote.
+A `-32093` at HTTP 200 is final when its `error.data.code` is `lamports_short`, `payer_absent`, `payer_not_system` or a
+`token_*` code (the wallet cannot pay), and with `fee_payer` also `gasless_unsupported`, `gasless_not_to_sol` or a
+`gasless_payer_*` code; `gasless_out_short` needs a larger amount or less slippage; any other code still asks for a new
+quote. At HTTP 503 it is retried with backoff.
 
 ## Errors and retries
 
@@ -160,7 +161,7 @@ load two copies of the class).
 
 The retry policy is the one published in skill.md and applies to every HTTP call on services.carbium.sh: wait the larger of the server's hint
 (`retry-after-ms`, else `retryAfterMs` in the error's data, else `Retry-After`) and 250 ms doubling to 4 s, plus up to 250 ms of jitter; a hint is never cut, and a hint over `maxHintMs` (30 s by default) is not waited for: the error comes back at once with it in `retryAfterMs`;
-at most 4 attempts unless the published row says otherwise (a scan index behind: about 6 from 100 ms). `sendTransaction`, 401, 402 (credits exhausted), 403, bad params (apart from `getTransactionsForAddress`'s `-32602` "the walk read no history", which is retried), unknown methods and every
+at most 4 attempts unless the published row says otherwise; a 500, 502, 503 or 504 on a read is retried (a 504 once), except a 502 `response too large`, a 504 `upstream_slow` and the 503s that say no quote service stands behind the endpoint (`quote upstream not configured`, `swap upstream not configured`, `quote plane upstream not configured`). `sendTransaction`, 401, 402 (credits exhausted), 403, bad params (apart from `getTransactionsForAddress`'s `-32602` "the walk read no history", which is retried), unknown methods and every
 answer marked `retryable: false` are never retried. `createCarbium({ retry: false })` turns retries off, and
 `{ retry: { maxAttempts } }` lowers the attempt count. Keys never appear in error messages, data or logs.
 
@@ -180,11 +181,12 @@ key with the QUOTE scope, -32001 otherwise): first the table, or the 1 to 1,000 
 the changed rows only; about once a minute a notification carries the header again, and after a reconnect the stream
 starts again with a snapshot that replaces your table. The client follows the server's close codes: it reconnects and
 binds every live subscription again after 1013, 1012, 1001 and network drops, reconnects once after 1008
-`credits_exhausted`, and stops with `onFatal` on a key refusal. A handshake refused where its status cannot be read (a
-browser, or Node's own `WebSocket`) looks like a network drop and is retried with backoff to 30 s; pass the `ws` package
-to see a 401 or 403 at once. Nothing is replayed by the server after a disconnect: `onReseed` fires after every
-reconnect so you re-read what you may have missed (`gap: true` after `stream_gap_reseed_required`). `signatureSubscribe`
-fires once; after a reconnect, check `getSignatureStatuses`.
+`credits_exhausted`, and stops with `onFatal` on a key refusal, except a first handshake refused because the plan term
+ended: the account moves to Free within about a minute, so it waits a minute and tries once more. A handshake refused
+where its status cannot be read (a browser, or Node's own `WebSocket`) looks like a network drop and is retried with
+backoff to 30 s; pass the `ws` package to see a 401 or 403 at once. Nothing is replayed by the server after a
+disconnect: `onReseed` fires after every reconnect so you re-read what you may have missed (`gap: true` after
+`stream_gap_reseed_required`). `signatureSubscribe` fires once; after a reconnect, check `getSignatureStatuses`.
 
 The key travels in the `Sec-WebSocket-Protocol` handshake header by default, which works in browsers and Node. In
 Node you may pass the `ws` package (`new CarbiumSocket({ apiKey, WebSocket: ws, carrier: 'header' })`) to use the
@@ -214,12 +216,12 @@ live.close()
 `subscribeWithReconnect` puts the whole filter set in the first message (a filter change needs a new stream), pings
 every 10 s, retries with the published waits, re-seeds through `onReseed` on `OUT_OF_RANGE`, and resumes from the last
 slot when the retained floor allows (a resume can replay one slot you already saw: dedupe on `(slot, signature)`); when
-it cannot resume (confirmed or finalized commitment, no slot seen yet, or a floor past the last slot or one that cannot
-be read), it re-seeds through `onReseed` before it goes live. A throw in `onUpdate` stops the stream: `done` rejects
-with a `CarbiumError` carrying the thrown error as its `cause`. Fields the service refuses (`tokenAccounts`, cuckoo
-filters, `includeUpdateParent`, `blockFooter`) are caught before any call. The seven unary calls (`getSlot`,
-`getBlockHeight`, `getLatestBlockhash`, `isBlockhashValid`, `getVersion`, `ping`, `subscribeReplayInfo`) are on the same
-object. `onUpdate` must not block: a reader that takes no frame for 10 s is cut.
+it cannot resume (confirmed or finalized commitment, no slot seen yet, a floor past the last slot or one that cannot be
+read, or no floor at all: nothing retained to replay), it re-seeds through `onReseed` before it goes live. A throw in
+`onUpdate` stops the stream: `done` rejects with a `CarbiumError` carrying the thrown error as its `cause`. Fields the
+service refuses (`tokenAccounts`, cuckoo filters, `includeUpdateParent`, `blockFooter`) are caught before any call. The
+seven unary calls (`getSlot`, `getBlockHeight`, `getLatestBlockhash`, `isBlockhashValid`, `getVersion`, `ping`,
+`subscribeReplayInfo`) are on the same object. `onUpdate` must not block: a reader that takes no frame for 10 s is cut.
 
 ## Webhooks
 

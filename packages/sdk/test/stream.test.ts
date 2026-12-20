@@ -207,6 +207,30 @@ test('a failed replay-floor read before a resume re-seeds (it went live silently
   assert.equal((client.requests[1] as { fromSlot?: string }).fromSlot, undefined)
 })
 
+test('a replay-floor answer with no firstAvailable re-seeds: nothing is retained to replay (it read the floor as slot 0 and resumed)', async (t) => {
+  const client = fakeClient([
+    (s) => {
+      s.emit('data', { slot: { slot: '900' } })
+      s.emit('error', napiError('The service is currently unavailable', 'server shutting down, reconnect'))
+    },
+    () => undefined,
+  ])
+  client.subscribeReplayInfo = async () => {
+    client.replayInfoCalls++
+    return {} as never
+  }
+  const events: StreamStatusEvent[] = []
+  const reseeds: unknown[] = []
+  const rs = new CarbiumStream(client).subscribeWithReconnect({ slots: { s: {} } }, { onUpdate: () => undefined, onStatus: (e) => events.push(e), onReseed: (i) => { reseeds.push(i) } }, { random: () => 0 })
+  t.after(() => rs.close())
+  await new Promise((r) => setTimeout(r, 2300))
+  assert.equal(client.replayInfoCalls, 1)
+  assert.equal(client.requests.length, 2)
+  assert.deepEqual(reseeds, [{ lastSlot: '900' }])
+  assert.ok(events.some((e) => e.type === 'reseed' && e.lastSlot === '900'))
+  assert.equal((client.requests[1] as { fromSlot?: string }).fromSlot, undefined)
+})
+
 test('a reconnect that cannot resume re-seeds before going live: at confirmed commitment, and before any slot was seen (it went live over the gap)', async (t) => {
   for (const [filters, first, lastSlot] of [
     [{ slots: { s: {} }, commitment: 1 }, (s: FakeDuplex) => { s.emit('data', { slot: { slot: '700' } }); s.emit('end') }, '700'],

@@ -43,7 +43,7 @@ export interface SocketOptions {
   carrier?: 'subprotocol' | 'header'
   /** Called after every reconnect, once every live subscription is bound again; gap is true after close 1012 stream_gap_reseed_required. Re-read state you may have missed. */
   onReseed?: (info: CloseInfo & { gap: boolean }) => void
-  /** Called once when the socket gives up: a key refusal (a 1008 key_* close, or a 401 or 403 seen at the handshake through the ws package), a second credits_exhausted or another 1008 close. */
+  /** Called once when the socket gives up: a key refusal (a 1008 key_* close, or a 401 or 403 seen at the handshake through the ws package, except a first 401 "the plan term ended": the account moves to Free within about a minute, so the socket waits a minute and tries once more), a second credits_exhausted or another 1008 close. */
   onFatal?: (error: CarbiumError) => void
   /** A subscription the server refused when it was bound again after a reconnect. */
   onError?: (error: CarbiumError) => void
@@ -126,6 +126,16 @@ interface Pending {
 const RETRY_REASONS: ReadonlySet<string> = new Set(['RATE_LIMITED', 'LOAD_SHED', 'FREE_SUBNET_LIMITED', 'FREE_TIER_BUSY', 'CREDITS_PENDING'])
 const BIND_BATCH = 32
 const PING_WATCHDOG_MS = 75_000
+/** The handshake refusal of a key whose paid term ended, before the account moved to Free (the guide's handshake refusals). */
+const TERM_ENDED = 'api key suspended: the plan term ended; renew on the dashboard'
+
+/** The refused handshake's answer as the ws package hands it over: an http.IncomingMessage. */
+interface HandshakeAnswer {
+  statusCode?: number
+  headers?: Record<string, string | string[] | undefined>
+  setEncoding?: (encoding: 'utf8') => void
+  on?: (event: string, listener: (chunk: string) => void) => void
+}
 
 /**
  * JSON-RPC subscriptions over wss://services.carbium.sh with the published reconnect rules: every live subscription
@@ -150,6 +160,7 @@ export class CarbiumSocket {
   #overloadCloses = 0
   #creditsPendingCloses = 0
   #creditsExhaustedOnce = false
+  #termEndedOnce = false
   #everOpened = false
   #openedThisConnection = false
   #closedByUser = false
@@ -280,13 +291,30 @@ export class CarbiumSocket {
       return
     }
     this.#ws = ws
-    ws.on?.('unexpected-response', ((_req: unknown, res: { statusCode?: number; headers?: Record<string, string | string[] | undefined> }) => {
+    ws.on?.('unexpected-response', ((_req: unknown, res: HandshakeAnswer) => {
       const status = res.statusCode ?? 0
-      if (status === 401 || status === 403) this.#fatal = new CarbiumError({ kind: 'auth', httpStatus: status, message: status === 401 ? 'websocket handshake refused: unknown, suspended or revoked key, or no websocket scope' : 'websocket handshake refused: address not allowed or no websocket scope' })
       const ra = res.headers?.['retry-after']
       const raStr = Array.isArray(ra) ? ra[0] : ra
       if (status === 429 && raStr && /^\d+$/.test(raStr)) this.#handshakeRetryAfterMs = Number(raStr) * 1000
-      ws.terminate?.() // ws leaves a refused handshake hanging once this event has a listener; terminating emits the close
+      // ws leaves a refused handshake hanging once this event has a listener; terminating emits the close
+      if (status !== 401 && status !== 403) return void ws.terminate?.()
+      // A key refusal is final, except the first 401 "the plan term ended": the account moves to Free within about a
+      // minute and the key works then, so wait a minute and try once more (the guide's WebSocket handshake refusals).
+      let body = ''
+      let read = false
+      const decide = (): void => {
+        if (read) return
+        read = true
+        if (status === 401 && !this.#termEndedOnce && body.includes(TERM_ENDED)) {
+          this.#termEndedOnce = true
+          this.#handshakeRetryAfterMs = 60_000
+        } else this.#fatal = new CarbiumError({ kind: 'auth', httpStatus: status, message: status === 401 ? 'websocket handshake refused: unknown, suspended or revoked key, or no websocket scope' : 'websocket handshake refused: address not allowed or no websocket scope' })
+        ws.terminate?.()
+      }
+      if (typeof res.on !== 'function') return decide()
+      res.setEncoding?.('utf8')
+      res.on('data', (chunk: string) => { if (body.length < 4096) body += chunk })
+      for (const end of ['end', 'close', 'error']) res.on(end, decide)
     }) as never)
     ws.on?.('ping', (() => this.#armWatchdog()) as never)
     ws.addEventListener('open', () => {

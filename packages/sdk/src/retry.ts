@@ -4,7 +4,7 @@
  * never cut a server hint; stop after 4 attempts unless the row says otherwise. sendTransaction is never retried.
  */
 export interface RetryOptions {
-  /** A cap on the total calls including the first. Unset, each policy row's own count applies (4 for most, about 6 for a scan index behind). */
+  /** A cap on the total calls including the first. Unset, each policy row's own count applies (4 for most). */
   maxAttempts?: number
   /** A server hint above this is not waited for: the error is thrown at once with retryAfterMs set. Default 30 000. */
   maxHintMs?: number
@@ -51,15 +51,15 @@ export function decideRetry(ctx: RetryContext): RetryPlan | null {
   if (ctx.overPermitCap) return null // the door never admits a batch with more than two permit methods
   switch (status) {
     case 429:
-      return code === -32010 ? { baseMs: 100, capMs: 5000, maxAttempts: 6 } : STD // scan index behind: 100, 200, 400 ... 5 s, about 6 tries
+      return STD // a scan index behind (-32010) too: it carries Retry-After, at most 4 attempts
     case 425:
       return { baseMs: 0, capMs: 0, maxAttempts: 2 } // early data refused, nothing was forwarded
+    case 500: // a 5xx on a read (sendTransaction never comes here)
+      return STD
     case 502:
       return /response too large/.test(msg) ? null : STD
     case 503:
-      if (/^upstream RPC unavailable/.test(msg)) return { baseMs: 2000, capMs: 8000, maxAttempts: 4 }
-      if (msg === 'compat verbs not initialised') return { ...STD, maxAttempts: 3 }
-      if (msg.startsWith('quote upstream not configured')) return null // no quote service behind this endpoint: stop
+      if (/^(quote|swap|quote plane) upstream not configured/.test(msg)) return null // no quote service behind this endpoint: stop
       return STD
     case 504:
       return msg.startsWith('upstream_slow') ? null : { ...STD, maxAttempts: 2 } // a scan over its deadline: once
@@ -88,7 +88,7 @@ export function decideRetry(ctx: RetryContext): RetryPlan | null {
         case -32011:
           return msg === 'das upstream timed out' ? STD : null
         case -32603:
-          return /^(Internal error|das upstream refused the request|upstream internal error)$/.test(msg) ? { ...STD, maxAttempts: 2 } : null
+          return /^(Internal error|das upstream refused the request|upstream internal error)$/.test(msg) ? STD : null
         case -32010:
           return /peer refused the copy/.test(msg) ? { baseMs: 20000, capMs: 20000, maxAttempts: 2 } : null
         default:
