@@ -8,13 +8,13 @@
     { "src": "https://raw.githubusercontent.com/carbium-sh/.github/main/brand/carbium-mark-400.png", "mimeType": "image/png", "sizes": ["400x400"] }
   ],
   "repository": { "url": "https://github.com/carbium-sh/carbium-js", "source": "github", "subfolder": "packages/mcp" },
-  "version": "0.1.10",
+  "version": "0.1.11",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@carbium/mcp",
-      "version": "0.1.10",
+      "version": "0.1.11",
       "runtimeHint": "npx",
       "transport": { "type": "stdio" },
       "environmentVariables": [
@@ -25,7 +25,7 @@
     },
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/carbium-sh/carbium-mcp:0.1.10",
+      "identifier": "ghcr.io/carbium-sh/carbium-mcp:0.1.11",
       "transport": { "type": "stdio" },
       "environmentVariables": [
         { "name": "CARBIUM_KEY", "description": "Service key for services.carbium.sh (RPC, DAS, quote, swap, prices). Optional: five tools work without it, quotes and the public RPC methods at 30 calls a minute per IP address.", "isRequired": false, "isSecret": true, "format": "string" },
