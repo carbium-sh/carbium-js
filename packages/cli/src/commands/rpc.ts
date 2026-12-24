@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { METHODS, type MethodName } from '@carbium/sdk'
+import { METHODS, quoteRefusals, type MethodName, type QuoteParams } from '@carbium/sdk'
 import { isPublicKey } from '../base58.ts'
 import { CliError, EXIT, pairs, register, value, type Command, type Ctx } from '../main.ts'
 
@@ -112,7 +112,11 @@ const rpcCommands: Command[] = [
       const xmm = ctx.str('xmm')
       if (user !== undefined && !isPublicKey(user)) throw new CliError(EXIT.usage, '--user-pubkey must be a base58 32-byte public key')
       if (xmm !== undefined && xmm !== '0' && xmm !== '1') throw new CliError(EXIT.usage, '--xmm must be 0 or 1')
-      return ctx.carbium().quote.quote({ src_mint: src, dst_mint: dst, amount_in: amount, slippage_bps: Number(ctx.str('slippage-bps') ?? 50), ...(dex ? { dex: dex.split(',') } : {}), ...(txv ? { txVersion: Number(txv) as 0 | 1 } : {}), ...(user ? { user_pubkey: user } : {}), ...(xmm ? { xmm: Number(xmm) as 0 | 1 } : {}), ...(ctx.bool('usd') ? { usd: true } : {}) })
+      const asked: QuoteParams = { src_mint: src, dst_mint: dst, amount_in: amount, slippage_bps: Number(ctx.str('slippage-bps') ?? 50), ...(dex ? { dex: dex.split(',') } : {}), ...(txv ? { txVersion: Number(txv) as 0 | 1 } : {}), ...(user ? { user_pubkey: user } : {}), ...(xmm ? { xmm: Number(xmm) as 0 | 1 } : {}), ...(ctx.bool('usd') ? { usd: true } : {}) }
+      const quote = await ctx.carbium().quote.quote(asked)
+      const why = quoteRefusals(quote, asked)
+      if (why.length) throw new CliError(EXIT.service, `not used: the service answered ${why.join('; ')}`)
+      return quote
     },
   },
   {

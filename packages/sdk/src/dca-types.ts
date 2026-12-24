@@ -20,6 +20,11 @@ interface DcaOpenBase {
   minOutE6?: U64Input
   /** A maximum price, as a decimal string: the most whole input tokens per whole output token ("150.5"); exclusive with minOutE6. */
   maxPrice?: string
+  /**
+   * true gives the DCA a signer of its own, with a small SOL deposit on it; left out, Carbium's keeper sends the buys. Send it
+   * once your check verifies the answer's signer (keeperOf in the DCA guide's check.mjs).
+   */
+  certified?: boolean
 }
 export type DcaOpenRequest = DcaOpenBase & ({ amountPerCycle: U64Input } | { totalAmount: U64Input }) & ({ intervalSecs: number } | { frequency: DcaFrequency })
 
@@ -54,6 +59,23 @@ export interface DcaQuoteRequest {
   amount: U64Input
   slippageBps?: number
   owner?: string
+  /** true, with cycles and owner: cost includes the deposit on the DCA's own signer. Without either of them the API leaves the deposit out and says nothing; with SOL as the input it answers no cost. */
+  certified?: boolean
+  /** The number of buys, read with certified only. */
+  cycles?: number
+}
+
+/** The key made for one DCA alone, which sends its buys. Verify its certificate before the owner signs. */
+export interface DcaSigner {
+  address: string
+  /** The signature of Carbium's keeper for this signer, base64. */
+  certificate: string
+}
+/** Lamports as decimal strings. */
+export interface DcaCost {
+  /** On an open with certified: the SOL the opening puts on the DCA's own signer. */
+  signerDeposit?: string
+  [extra: string]: unknown
 }
 
 /** A built, unsigned v0 transaction (no lookup tables) for the owner to sign and send. */
@@ -64,7 +86,9 @@ export interface DcaBuild<Summary = Record<string, unknown>> {
   /** A u64, so a decimal string. */
   last_valid_block_height: string
   position: string
-  cost: Record<string, unknown>
+  cost: DcaCost
+  /** On an open with certified, and on an update that leaves such a DCA running. */
+  signer?: DcaSigner
   summary: Summary & { kind: string; owner: string; feePayer: string; instructions: string[] }
   [extra: string]: unknown
 }
@@ -117,6 +141,7 @@ export interface DcaPosition {
   owner: string
   inMint: string
   outMint: string
+  /** The key that sends the buys: the DCA's own signer while it runs, Carbium's keeper without one, the owner while paused. */
   crank: string
   inProgram: string
   outProgram: string
@@ -132,7 +157,8 @@ export interface DcaPosition {
   nextTs: string
   active: boolean
   escrow: string | null
-  middleDebt: unknown
+  /** What a close pays back for route accounts: owed lamports, a decimal string, to payer, the DCA's own signer or Carbium's keeper. */
+  middleDebt: { payer: string; owed: string } | null
   status: DcaStatus
   statusCode: string
   statusDetail: string | null

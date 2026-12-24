@@ -391,6 +391,38 @@ test('swap and DCA builds: exactly one upstream call each, one unsigned transact
   assert.deepEqual(door.seen.map((s) => `${s.method} ${s.url}`), ['POST /rpc', 'POST /dca/open'])
 })
 
+test('carbium_dca certified: it reaches the quote and the opening, the signer comes back, a quote without cycles or owner is refused here, and nothing carries it unasked (it was dropped without a word)', async (t) => {
+  const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
+  const base = await door.start()
+  const { client, close } = await connect(doorUrls(base))
+  t.after(async () => { await close(); await door.stop() })
+  const dca = (args: Fixture) => client.callTool({ name: 'carbium_dca', arguments: { inputMint: 'a', outputMint: 'b', ...args } })
+  const order = { action: 'build_open', owner: 'o', cycles: 2, totalAmount: '10', intervalSecs: 60 }
+  const quote = { action: 'quote', amount: '1' }
+  const own = await dca({ ...order, certified: true })
+  assert.deepEqual((own.structuredContent as { result: { signer?: unknown } }).result.signer, { address: 's', certificate: 'Y2VydA==' })
+  await dca({ ...quote, owner: 'o', cycles: 2, certified: true })
+  for (const [args, missing] of [[{ ...quote, owner: 'o', certified: true }, /cycles \(with certified\)/], [{ ...quote, cycles: 2, certified: true }, /owner \(with certified\)/]] as const) {
+    const r = await dca(args)
+    assert.equal(r.isError, true)
+    assert.match(text(r), missing)
+  }
+  await dca(order)
+  await dca({ ...order, certified: false })
+  await dca({ ...quote, owner: 'o', cycles: 2 })
+  assert.deepEqual(door.seen.map((s) => (s.method === 'GET' ? s.url : (JSON.parse(s.body) as { certified?: boolean }).certified)), [true, '/dca/quote?inputMint=a&outputMint=b&amount=1&owner=o&certified=true&cycles=2', undefined, undefined, '/dca/quote?inputMint=a&outputMint=b&amount=1&owner=o'])
+})
+
+test('carbium_swap refuses a quote whose minimum is under the slippage asked (it was handed on, and the build checked against it)', async (t) => {
+  const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT, quoteLoose: true })
+  const base = await door.start()
+  const { client, close } = await connect({ apiKey: SERVICE, ...doorUrls(base) })
+  t.after(async () => { await close(); await door.stop() })
+  const r = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1' } })
+  assert.equal(r.isError, true)
+  assert.match(text(r), /not used: the service answered a minimum of 1, under the 50 bps of slippage you asked/)
+})
+
 test('a gasless swap build: fee_payer reaches the service, the answer carries the payer, its advance and its repayment, and each router refusal hints as the guide says', async (t) => {
   const PAYER = 'cqVSBkuQq8HkkY81uuVbSJGMvV2YJ1inQawDdGjC9P8'
   const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
@@ -477,6 +509,7 @@ test('every data answer carries the untrusted-data note, hidden characters are s
   assert.doesNotMatch(body, new RegExp(SERVICE.slice(7)))
   const name = (r.structuredContent as { result: { content: { metadata: { name: string } } } }).result.content.metadata.name
   assert.ok(name.length <= 64 + 20, `name is ${name.length} chars`)
+  for (const hidden of ['\u00ad', '\u061c', '\u180e', '\u200b', '\u2065', '\ufe01', '\ufeff', '\u{e0041}', '\u{e0149}']) assert.deepEqual(clean({ name: `A${hidden}B` }), { name: 'AB' }, `U+${hidden.codePointAt(0)!.toString(16)} shows nothing and was kept`)
   assert.deepEqual(clean({ name: 'a'.repeat(100), symbol: 'b\u200b', pubkey: 'x'.repeat(100), signature: 'S'.repeat(88) }), { name: 'a'.repeat(64) + '…[+36 chars]', symbol: 'b', pubkey: 'x'.repeat(100), signature: 'S'.repeat(88) })
 })
 

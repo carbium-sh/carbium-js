@@ -26,6 +26,12 @@ function split(s: string | undefined): string[] {
   return s ? s.split(',').map((x) => x.trim()).filter(Boolean) : []
 }
 
+function countOption(ctx: Ctx): number {
+  const count = ctx.str('count')
+  if (count !== undefined && !/^[1-9]\d*$/.test(count)) throw new CliError(EXIT.usage, '--count must be a whole number above 0')
+  return count === undefined ? Infinity : Number(count)
+}
+
 function stopSignal(ctx: Ctx, onStop: () => void): () => void {
   const onInt = (): void => {
     onStop()
@@ -42,7 +48,7 @@ register([
     options: { count: { type: 'string', value: '<n>', help: 'stop after n notifications' }, commitment: { type: 'string', value: '<level>', help: 'processed, confirmed or finalized' }, encoding: { type: 'string', value: '<enc>', help: 'account data encoding (default base64)' } },
     run: async (ctx) => {
       const [sub, arg] = ctx.positionals
-      const max = ctx.str('count') ? Number(ctx.str('count')) : Infinity
+      const max = countOption(ctx)
       const commitment = ctx.str('commitment') as 'processed' | 'confirmed' | 'finalized' | undefined
       if (sub === 'block' && commitment === 'processed') throw new CliError(EXIT.usage, 'blockSubscribe takes --commitment confirmed or finalized, not processed')
       let fail: (e: unknown) => void = () => undefined
@@ -53,6 +59,7 @@ register([
       const done = new Promise<void>((resolve, reject) => {
         fail = reject
         const emit = (method: string, result: unknown): void => {
+          if (n >= max) return // messages that arrived together with the last one counted
           ctx.out(JSON.stringify({ method, result: jsonable(result) }))
           if (++n >= max) resolve()
         }
@@ -103,6 +110,7 @@ register([
       count: { type: 'string', value: '<n>', help: 'stop after n updates' },
     },
     run: async (ctx) => {
+      const max = countOption(ctx)
       const stream = await streamModule()
       const accounts = split(ctx.str('accounts'))
       const owners = split(ctx.str('owners'))
@@ -128,7 +136,6 @@ register([
       if (owners.length && !accounts.length) ctx.err('note: an owner filter without accounts is a heavy stream (BUSINESS or PRO, 10 credits)')
       if (exclude.length && !include.length && !required.length) ctx.err('note: --tx-exclude alone is every other transaction, a heavy stream (BUSINESS or PRO, 10 credits)')
       const client = await stream.CarbiumStream.connect({ apiKey: ctx.serviceKey(), endpoint: ctx.streamUrl() })
-      const max = ctx.str('count') ? Number(ctx.str('count')) : Infinity
       let n = 0
       const live = client.subscribeWithReconnect(filters, {
         onUpdate: (u) => {

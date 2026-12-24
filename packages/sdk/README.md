@@ -101,19 +101,20 @@ and `dstAmountUsd`, or `usdUnavailable`. `xmm: 0` keeps the xMM venue (SOL/USDC)
 
 Check the transaction before your wallet signs it. A tampered answer can carry an instruction that takes from your
 wallet, a raised input, a lowered floor, a route leg that spends more than its share, or an output paid to someone else.
-`swapRefusals` reads the bytes; `swapBalanceRefusals` simulates the swap on an RPC you trust (not the one that built it)
-and checks your own balances, which catches an output paid to an account that is not yours. Sign only when both return
-no reason. Add `integrator: { account, bps }` when you asked the quote for a fee (its bps is checked, not the account the
+`quoteRefusals` holds the quote to what you asked: the pair, the input and your slippage. `swapRefusals` reads the bytes; `swapBalanceRefusals` simulates the swap on an RPC you trust (not the one that built it)
+and checks your own balances, which catches an output paid to an account that is not yours. Sign only when all three
+return no reason. Add `integrator: { account, bps }` when you asked the quote for a fee (its bps is checked, not the account the
 fee is paid into). Both checks read v0 and `txVersion: 1` builds. For a gasless swap into SOL, send `fee_payer` (a payer
 on Carbium's list) with `swap`: the answer then carries `feePayer`, `gaslessAdvanceLamports` and
 `gaslessReimburseLamports`, and the payer signs key 0, your wallet key 1. Give the checks the same payer as `feePayer`:
 your repayment may return its advance plus the network and priority fees, no more.
 
 ```ts
-import { createCarbium, swapBalanceRefusals, swapRefusals } from '@carbium/sdk'
+import { createCarbium, quoteRefusals, swapBalanceRefusals, swapRefusals } from '@carbium/sdk'
 const check = { user: wallet.address, quote }
 const trusted = createCarbium({ endpoint: myRpc })
-const why = [...swapRefusals(swap.transaction, check), ...(await swapBalanceRefusals(trusted.rpc, swap.transaction, check))]
+// asked: the params you gave quote()
+const why = [...quoteRefusals(quote, asked), ...swapRefusals(swap.transaction, check), ...(await swapBalanceRefusals(trusted.rpc, swap.transaction, check))]
 if (why.length) throw new Error(`not signed: ${why.join('; ')}`)
 ```
 
@@ -276,6 +277,11 @@ const sent = await dca.send({ txn_base64: signedBase64 })
 Reads: `quote`, `positions`, `history`, `position`, `health`. Builders: `open`, `update`, `withdraw`, `close`. `send`
 relays bytes the owner signed. Server-side only: a browser page is refused with `forbidden_origin`. Errors are kind
 `dca` with the API's `err` string as `code`.
+
+`certified: true` on `open` gives the DCA a signer of its own. The answer names it in `signer`, and the opening puts a small
+SOL deposit on it, `cost.signerDeposit`, which pays the network fee of each buy; what is left comes back when the DCA ends.
+For the deposit in a quote's `cost`, pass `certified`, `cycles` and `owner` together. Verify the signer before the owner
+signs, with `keeperOf` in the DCA guide's [check.mjs](https://carbium.io/docs/dca/check.mjs).
 
 ## Token API
 

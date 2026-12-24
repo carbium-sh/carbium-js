@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { inspect } from 'node:util'
 import { readFileSync } from 'node:fs'
-import { createCarbium, CarbiumAccount, CarbiumDca, CarbiumTokens, isCarbiumError, redactSecrets, VERSION, type CarbiumError, type QuoteUsage, type Swap, type SwapParams } from '../dist/index.mjs'
+import { createCarbium, CarbiumAccount, CarbiumDca, CarbiumError as CarbiumErrorClass, CarbiumTokens, isCarbiumError, redactSecrets, VERSION, type DcaOpenRequest, type DcaPosition, type CarbiumError, type QuoteUsage, type Swap, type SwapParams } from '../dist/index.mjs'
 import { PlantedServer, rpcErr, rpcOk } from './helpers/planted.ts'
 
 const KEY = 'c_serv_' + 'clients000000000000000'
@@ -185,6 +185,20 @@ test('a key is cut wherever its label appears, after a letter, a digit, an under
   assert.equal(redactSecrets('sync' + '_acct_balance and magi' + 'c_serv_' + 'status'), 'sync' + '_acct_… and magi' + 'c_serv_…')
 })
 
+test('a key split by a character that does not show is cut whole, and other text keeps its characters (the part after the split went through)', () => {
+  const key = 'c_serv_' + 'AbCdEfGhTailTailTail'
+  for (const hidden of ['\0', '\x7f', '\u00ad', '\u180e', '\u200b', '\u202e', '\u2060', '\ufe0f', '\ufeff', '\u{e0041}', '\\u200b', '\\u0000', '\\udb40\\udc41', '\\u{200b}', '\\0', '\\x00', '\\b', '\\U000e0041']) // raw, and as JSON, Rust, Go or Python text writes one
+    for (const at of [3, 9, 15]) assert.equal(redactSecrets(`bad key ${key.slice(0, at)}${hidden}${key.slice(at)}, stop`), 'bad key c_serv_…, stop', `${JSON.stringify(hidden)} at ${at}`)
+  assert.equal(redactSecrets(`?api-\u200bkey=${'a1b2c3'}\u200bd4&x=1`), '?api-key=…&x=1')
+  for (const plain of ['a \u{1f469}\u200d\u{1f4bb} and c_serv_Ab\u200bCd', 'C:\\bin\\u200b']) assert.equal(redactSecrets(plain), plain)
+})
+
+test("a key in an error's code, reason or request id is cut as in its message (all three came back as served)", () => {
+  const key = 'c_serv_' + 'AbCdEfGhTailTailTail'
+  const e = new CarbiumErrorClass({ kind: 'dca', message: 'refused', code: `bad_${key}`, reason: `R ${key}`, requestId: `r-${key}` })
+  assert.deepEqual([e.code, e.reason, e.requestId, e.message], ['bad_c_serv_…', 'R c_serv_…', 'r-c_serv_…', 'refused (x-request-id: r-c_serv_…)'])
+})
+
 test('error data past six levels becomes a marker and its object keys are redacted (a key 8 levels down and a key used as a key came back as served)', async (t) => {
   const nest = (n: number, leaf: unknown): unknown => (n === 0 ? leaf : { a: nest(n - 1, leaf) })
   const s = new PlantedServer([rpcErr(400, -32600, 'bad request', { reason: 'MALFORMED_BODY', retryable: false, deep: nest(7, KEY), [ACCT]: 1 })])
@@ -315,6 +329,33 @@ test('a DCA call refused with internal or swap_tag_not_applied is retryable, wit
   const d = new CarbiumDca({ baseUrl: await s.start() })
   for (const [code, retryable] of [['internal', true], ['internal', true], ['swap_tag_not_applied', true], ['same_mint', false]] as const)
     await assert.rejects(d.quote({ inputMint: 'a', outputMint: 'b', amount: '5' }), isKind('dca', (e) => e.code === code && e.retryable === retryable))
+})
+
+test('DCA: certified goes out as a boolean and only when the caller says it; signer, deposit and debt come back; signer_unavailable may be retried at HTTP 200 and 503', async (t) => {
+  const plain = { ok: true, txn_base64: 'AQ==', blockhash: 'h', last_valid_block_height: '5', position: 'p', cost: { feeLamports: '5000' }, summary: { kind: 'open', owner: 'o', feePayer: 'o', instructions: [] }, authority: 'a', escrowAccount: 'e', index: 0, plan: {} }
+  const signer = { address: 's', certificate: 'Y2VydA==' }
+  const s = new PlantedServer([
+    { status: 200, body: { ok: true } }, { status: 200, body: { ...plain, cost: { feeLamports: '5000', signerDeposit: '2703025' }, signer } }, { status: 200, body: { ok: true } }, { status: 200, body: plain },
+    { status: 200, body: { ok: false, err: 'signer_unavailable', detail: 'retry in a few seconds' } }, { status: 503, body: { ok: false, err: 'signer_unavailable', detail: 'retry in a few seconds' } },
+  ])
+  t.after(() => s.stop())
+  const d = new CarbiumDca({ baseUrl: await s.start() })
+  const quote = { inputMint: 'a', outputMint: 'b', amount: '5', owner: 'o' }
+  const order = { owner: 'o', inputMint: 'a', outputMint: 'b', cycles: 2, amountPerCycle: '5', intervalSecs: 60 }
+  await d.quote({ ...quote, certified: true, cycles: 2 })
+  const own = await d.open({ ...order, certified: true })
+  const deposit: string | undefined = own.cost.signerDeposit
+  assert.deepEqual([own.signer?.address, own.signer?.certificate, deposit], ['s', 'Y2VydA==', '2703025'])
+  await d.quote(quote)
+  assert.equal((await d.open(order)).signer, undefined)
+  assert.deepEqual([s.seen[0]?.url, s.seen[2]?.url], ['/quote?inputMint=a&outputMint=b&amount=5&owner=o&certified=true&cycles=2', '/quote?inputMint=a&outputMint=b&amount=5&owner=o'])
+  assert.deepEqual([JSON.parse(s.seen[1]?.body ?? ''), JSON.parse(s.seen[3]?.body ?? '')], [{ ...order, certified: true }, order])
+  for (const status of [200, 503]) await assert.rejects(d.open({ ...order, certified: true }), isKind('dca', (e) => e.code === 'signer_unavailable' && e.httpStatus === status && e.retryable), String(status))
+  assert.equal(s.seen.length, 6, 'each call is sent once')
+  // @ts-expect-error certified is a boolean: the API refuses the string at open and ignores it at a quote
+  const text: DcaOpenRequest = { ...order, certified: 'true' }
+  const debt: DcaPosition['middleDebt'] = { payer: 's', owed: '2039280' }
+  assert.deepEqual([typeof text.certified, debt.owed], ['string', '2039280'])
 })
 
 test('DCA send: the body holds exactly the two documented fields; an extra field from an untyped caller is not sent', async (t) => {

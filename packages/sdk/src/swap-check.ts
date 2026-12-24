@@ -5,7 +5,7 @@
  * @module
  */
 import type { RpcApi } from './rpc/client.ts'
-import type { Quote } from './rpc/types.ts'
+import type { Quote, QuoteParams } from './rpc/types.ts'
 
 /** What the swap must do: the quote it was built from, and the wallet that signs. */
 export interface SwapCheck {
@@ -35,6 +35,20 @@ export interface SwapCheck {
    * network fee (two signatures) and the priority fee, no more. Without it, a build with another signer is refused.
    */
   feePayer?: string
+}
+
+/**
+ * The reasons a quote is not what you asked for: other mints, more input, or a minimum under your slippage. The checks below
+ * hold the transaction to its quote, so hold the quote to your request first. The expected output itself is the service's.
+ */
+export function quoteRefusals(quote: Pick<Quote, 'srcAmountIn' | 'destAmountOut' | 'minAmountOut' | 'inputMint' | 'outputMint'>, asked: QuoteParams): string[] {
+  const why: string[] = []
+  if (quote.inputMint !== asked.src_mint || quote.outputMint !== asked.dst_mint) why.push(`a quote of ${quote.inputMint} to ${quote.outputMint}, not the pair you asked for`)
+  if (BigInt(quote.srcAmountIn) > BigInt(asked.amount_in)) why.push(`a quote that takes ${quote.srcAmountIn}, over the ${asked.amount_in} you asked`)
+  // The service takes the slippage before the router's and your own fee on the output and rounds each down: up to 3 units apart.
+  const least = (BigInt(quote.destAmountOut) * BigInt(10_000 - asked.slippage_bps)) / 10_000n - 3n
+  if (BigInt(quote.minAmountOut) < least) why.push(`a minimum of ${quote.minAmountOut}, under the ${asked.slippage_bps} bps of slippage you asked`)
+  return why
 }
 
 const SOL = 'So11111111111111111111111111111111111111112'

@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../../.."
 rm -rf .pack && mkdir -p .pack
 pnpm --filter @carbium/sdk build >/dev/null
-pnpm --filter carbium build >/dev/null
+pnpm --filter ./packages/cli build >/dev/null
 (cd packages/sdk && pnpm pack --pack-destination ../../.pack >/dev/null)
 (cd packages/cli && pnpm pack --pack-destination ../../.pack >/dev/null)
 ls -la .pack

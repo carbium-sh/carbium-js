@@ -11,6 +11,8 @@ export interface DoorOptions {
   publicLimited?: boolean
   /** quote is refused as too small, as the service answers a dust amount: 400 -32602 with error.data.min_amount_in, and with usd true srcAmountUsd, or usdUnavailable for an amount_in of 1. */
   quoteDust?: boolean
+  /** A quote whose minimum is far under the slippage asked. */
+  quoteLoose?: boolean
   /** getProgramAccounts is refused as a shape the door does not serve: 501 -32004 with error.data field, value and 100 served values. */
   unservedShape?: boolean
 }
@@ -26,7 +28,7 @@ export function plantedDoor(o: DoorOptions): PlantedServer {
     if (p === '/rpc') {
       const body = JSON.parse(req.body) as { id: number; method: string; params?: unknown[] }
       const ok = (result: unknown): Reply => ({ status: 200, body: { jsonrpc: '2.0', id: body.id, result } })
-      const quote = (body.params ?? {}) as unknown as { amount_in?: string; user_pubkey?: string; usd?: boolean }
+      const quote = (body.params ?? {}) as unknown as { src_mint?: string; dst_mint?: string; amount_in?: string; user_pubkey?: string; usd?: boolean }
       if (!req.headers['x-api-key']) {
         if (!PUBLIC_METHODS.includes(body.method)) return { status: 401, body: { jsonrpc: '2.0', id: body.id, error: { code: -32001, message: 'this call needs an api key: calls with no key serve only the public methods; get a free key at carbium.sh', data: { reason: 'KEY_REQUIRED', retryable: false } } } }
         if (o.publicLimited) return { status: 429, headers: { 'retry-after': '1', 'retry-after-ms': '600' }, body: { jsonrpc: '2.0', id: body.id, error: { code: -32005, message: 'no-key limit for your address reached; retry after Retry-After, or use a free api key for a limit of your own', data: { reason: 'PUBLIC_LIMITED', retryable: true } } } }
@@ -42,7 +44,7 @@ export function plantedDoor(o: DoorOptions): PlantedServer {
         case 'getBlock': return ok({ blockhash: 'b', previousBlockhash: 'a', parentSlot: 1, blockHeight: 1, blockTime: 1, signatures: ['s1', 's2'] })
         case 'quote': if (o.quoteDust) return { status: 400, body: { jsonrpc: '2.0', id: body.id, error: { code: -32602, message: 'amount too small: the output rounds to nothing', data: { status: 422, code: 'dust_amount', why: 'out_within_rounding', min_out_atoms: 11, min_amount_in: 612597353645, ...(quote.usd !== true ? {} : quote.amount_in === '1' ? { usdUnavailable: true } : { srcAmountUsd: 0.0004 }) } } } }
           // A user_pubkey on the fee list is quoted with no router fee.
-          return ok({ quoteId: 'q1', srcAmountIn: '1', destAmountOut: '2', minAmountOut: '1', slippageBps: 50, swapMode: 'BaseIn', inputMint: 'a', outputMint: 'b', routePlan: [], ...(quote.user_pubkey ? { feeSkipped: 'waived' } : {}) })
+          return ok({ quoteId: 'q1', srcAmountIn: '1', destAmountOut: o.quoteLoose ? '1000000' : '2', minAmountOut: '1', slippageBps: 50, swapMode: 'BaseIn', inputMint: quote.src_mint ?? 'a', outputMint: quote.dst_mint ?? 'b', routePlan: [], ...(quote.user_pubkey ? { feeSkipped: 'waived' } : {}) })
         case 'swap': {
           // quote_id refuse:<code> answers the router's refusal as services.carbium.sh served it on 2 Dec 2026; fee_payer adds the gasless fields.
           const ask = (body.params ?? {}) as unknown as { quote_id?: string; fee_payer?: string }
@@ -72,7 +74,7 @@ export function plantedDoor(o: DoorOptions): PlantedServer {
     if (p.startsWith('/v1/')) return { status: 200, body: req.method === 'GET' ? [] : { ok: true, echo: p } }
     if (p === '/dca/health') return { status: 200, body: { ok: true, keeper: 'k' } }
     if (p === '/dca/send') return { status: 200, body: { ok: true, kind: 'open', signature: 'SENT', sent: true, position: 'p' } }
-    if (p.startsWith('/dca/')) return req.method === 'POST' ? { status: 200, body: { ok: true, txn_base64: 'AQID', blockhash: 'h', last_valid_block_height: 9, position: 'p', cost: {}, summary: { kind: p.slice(5), owner: 'o', feePayer: 'o', instructions: [] }, authority: 'a', escrowAccount: 'e', index: 0, plan: {} } } : { status: 200, body: { ok: true, positions: [], orders: [], next: null, out: '1', minOut: '1', rateE6: '1', feeBps: 10, inDecimals: 6, outDecimals: 9, valueUsdc: 1, limits: {} } }
+    if (p.startsWith('/dca/')) return req.method === 'POST' ? { status: 200, body: { ok: true, txn_base64: 'AQID', blockhash: 'h', last_valid_block_height: 9, position: 'p', cost: {}, ...((JSON.parse(req.body) as { certified?: boolean }).certified ? { signer: { address: 's', certificate: 'Y2VydA==' } } : {}), summary: { kind: p.slice(5), owner: 'o', feePayer: 'o', instructions: [] }, authority: 'a', escrowAccount: 'e', index: 0, plan: {} } } : { status: 200, body: { ok: true, positions: [], orders: [], next: null, out: '1', minOut: '1', rateE6: '1', feeBps: 10, inDecimals: 6, outDecimals: 9, valueUsdc: 1, limits: {} } }
     if (p.startsWith('/tk/tokens/') && p !== '/tk/tokens/batch') return { status: 200, body: { mint: p.slice(11), symbol: 'SOL', name: `Wrapped SOL (key ${o.serviceKey})`, decimals: 9, logo_url: null, logo_status: 'missing', is_token22: false, daily_volume_usd: 1, first_seen_at: 1, last_seen_at: 1, supply: '0', mint_authority: null, freeze_authority: null, metaplex_uri: null, update_authority: null, seller_fee_basis_points: 0, token_standard: null, description: null, external_url: null, extensions: null, tags: null } }
     if (p === '/tk/tokens') return { status: 200, body: { items: [{ mint: 'm', symbol: 'M', name: 'M', decimals: 6 }], page: 1, limit: 20, total: 1 } }
     if (p === '/tk/tokens/batch') return { status: 200, body: { items: [], unknown: ['u'] } }

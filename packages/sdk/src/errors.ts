@@ -60,10 +60,16 @@ export interface CarbiumErrorInit {
 const SECRET = /(c_serv_|c_acct_|whsec_)[A-Za-z0-9+/=_-]{5,}/g
 const KEY_IN_URL = /((?:api[-_]?key|apiKey|token)=)[^&\s"'<>]+/gi
 const KEY_IN_SUBPROTOCOL = /(api-key\.)[A-Za-z0-9_-]+/g
+// Characters that do not show: controls but tab and line breaks, soft hyphen, zero-widths, direction marks, variation
+// selectors, tags; and any escape a JSON or debug text writes for one. One inside a key splits it for a pattern, not for a
+// reader.
+const HIDDEN = /[\0-\x08\v\f\x0e-\x1f\x7f-\x9f\ufff9-\ufffb]|\p{Default_Ignorable_Code_Point}|\\(?:u\{[0-9a-fA-F]{1,6}\}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{2}|[0bf])/gu
 
-/** Replaces service keys, account keys, webhook secrets and key-bearing URL parts with a placeholder. */
+/** Replaces service keys, account keys, webhook secrets and key-bearing URL parts with a placeholder. Text that holds one loses its hidden characters too. */
 export function redactSecrets(text: string): string {
-  return text.replace(SECRET, '$1…').replace(KEY_IN_URL, '$1…').replace(KEY_IN_SUBPROTOCOL, '$1…')
+  const shown = text.replace(HIDDEN, '')
+  const cut = shown.replace(SECRET, '$1…').replace(KEY_IN_URL, '$1…').replace(KEY_IN_SUBPROTOCOL, '$1…')
+  return cut === shown ? text : cut
 }
 
 /** Keys as well as values; an object, list or Error past six levels becomes '…', never passed through. */
@@ -95,15 +101,16 @@ export class CarbiumError extends Error {
   readonly data: unknown
 
   constructor(init: CarbiumErrorInit) {
-    const tail = init.requestId ? ` (x-request-id: ${init.requestId})` : ''
+    const requestId = init.requestId === undefined ? undefined : redactSecrets(init.requestId)
+    const tail = requestId ? ` (x-request-id: ${requestId})` : ''
     super(redactSecrets(init.message) + tail, init.cause === undefined ? undefined : { cause: redactDeep(init.cause) })
     this.kind = init.kind
     this.httpStatus = init.httpStatus ?? 0
-    this.code = init.code ?? null
-    this.reason = init.reason
+    this.code = typeof init.code === 'string' ? redactSecrets(init.code) : (init.code ?? null)
+    this.reason = init.reason === undefined ? undefined : redactSecrets(init.reason)
     this.retryable = init.retryable ?? false
     this.retryAfterMs = init.retryAfterMs
-    this.requestId = init.requestId
+    this.requestId = requestId
     this.method = init.method
     this.data = redactDeep(init.data)
   }
