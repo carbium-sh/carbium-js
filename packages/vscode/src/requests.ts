@@ -57,6 +57,7 @@ export const SAMPLE = `// Click Run above a request: the answer opens beside thi
 
   // Live over WebSocket: needs a key, and stops by itself.
   { "method": "slotSubscribe" }
+  // Carbon Stream is the method carbonStream: it needs the DEV plan or above, and a key with the grpc scope.
 ]
 `
 

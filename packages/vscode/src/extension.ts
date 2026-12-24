@@ -1,12 +1,14 @@
 import { DEFAULT_DOCS_URLS, DocsIndex } from '@carbium/mcp'
 import { isCarbiumError } from '@carbium/sdk'
 import * as vscode from 'vscode'
+import { checkFilters } from './filters.ts'
 import { checkKey, Keys, SHAPE, type Kind } from './keys.ts'
 import { registerMcp } from './mcp.ts'
 import { Panel } from './panel.ts'
 import { answer, inspected, liveText, summary } from './render.ts'
 import { parseRequests, SAMPLE, STREAM_CLIENT, type Request } from './requests.ts'
 import { call, costQuestion, explain, isLive, LiveView, needsKey, notOffered, redactor, type Action, type Refusal } from './service.ts'
+import type { View } from './view.ts'
 
 const SCHEME = 'carbium'
 const FILES: vscode.DocumentSelector = { pattern: '**/*.carbium.jsonc' }
@@ -28,7 +30,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const panel = new Panel(keys)
   const docs = new DocsIndex({ urls: DEFAULT_DOCS_URLS.filter((url) => url.startsWith('https://carbium.sh/')) })
   const texts = new Map<string, string>()
-  const views = new Map<string, LiveView>()
+  const views = new Map<string, View>()
   const textChanged = new vscode.EventEmitter<vscode.Uri>()
   const lensesChanged = new vscode.EventEmitter<void>()
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left)
@@ -49,7 +51,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const missingKey = (what: string): Refusal => (vscode.workspace.isTrusted ? needsKey(what) : { text: `${what} needs your key, and keys are not used in a folder you have not trusted.`, actions: ['trust'] })
 
   function put(uri: vscode.Uri, text: string): void {
-    texts.set(uri.toString(), text)
+    // one block of a live stream can be tens of MiB
+    texts.set(uri.toString(), text.length > MAX_ANSWER ? `${/^(\/\/.*\n)*/.exec(text)![0]}// These messages are too large to show here: a narrower filter makes them smaller.\n` : text)
     textChanged.fire(uri)
   }
   /** Shows a read only document beside the editor, in the column earlier answers use. */
@@ -63,7 +66,9 @@ export function activate(context: vscode.ExtensionContext): void {
   }
   const busy = <T>(title: string, work: () => Promise<T>): Thenable<T> => vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: `Carbium: ${title}` }, work)
 
-  async function live(method: LiveView['method'], params: unknown, id: string): Promise<void> {
+  async function live(method: LiveView['method'] | 'carbonStream', params: unknown, id: string): Promise<void> {
+    // loaded on its first use, and before the key is read: a key replaced during the load would miss this view
+    const StreamView = method === 'carbonStream' ? (await import('./stream.ts')).StreamView : undefined
     const apiKey = await serviceKey()
     if (!apiKey) return refuse(missingKey(method))
     const key = vscode.Uri.from({ scheme: SCHEME, path: `/${method}.jsonc`, query: id }).toString()
@@ -79,11 +84,13 @@ export function activate(context: vscode.ExtensionContext): void {
       if (open.length) status.show()
       else status.hide()
     }
-    let view: LiveView | undefined // the socket reports its state before the constructor returns
-    view = new LiveView(method, params, apiKey, () => {
+    let view: View | undefined // the socket reports its state before the constructor returns
+    const changed = (): void => {
       if (view?.ended !== undefined) lensesChanged.fire()
       timer ??= setTimeout(draw, 250)
-    }, (refusal) => void refuse(refusal))
+    }
+    const refused = (refusal: Refusal): void => void refuse(refusal)
+    view = method === 'carbonStream' ? new StreamView!(params, apiKey, changed, refused) : new LiveView(method, params, apiKey, changed, refused)
     views.set(key, view)
     try {
       uri = await show(`${method}.jsonc`, id, liveText(view))
@@ -97,7 +104,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   async function run(request: Request, id: string): Promise<void> {
     const { method, params } = request
-    const refused = notOffered(method)
+    const refused = notOffered(method) ?? (method === 'carbonStream' ? checkFilters(params) : undefined)
     if (refused) return refuse({ text: refused, actions: [] })
     const question = costQuestion(method, params)
     if (question && (await vscode.window.showWarningMessage(plain(question), { modal: true }, 'Run')) !== 'Run') return

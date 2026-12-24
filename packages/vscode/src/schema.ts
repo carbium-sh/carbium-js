@@ -1,8 +1,9 @@
 import { DAS_METHODS, RPC_METHODS } from '@carbium/mcp'
 import { SUBSCRIPTIONS } from '@carbium/sdk'
+import { STREAM_PARAMS } from './filters.ts'
 
 /** Everything a request file can run. sendTransaction is left out by RPC_METHODS. */
-export const OFFERED: readonly string[] = [...RPC_METHODS, ...DAS_METHODS, 'quote', 'swap', 'prices', 'health', ...SUBSCRIPTIONS]
+export const OFFERED: readonly string[] = [...RPC_METHODS, ...DAS_METHODS, 'quote', 'swap', 'prices', 'health', ...SUBSCRIPTIONS, 'carbonStream']
 
 type Json = Record<string, unknown>
 interface Param { name: string; required?: boolean; schema: Json }
@@ -10,9 +11,18 @@ interface Method { name: string; tags: Array<{ name: string }>; paramStructure: 
 export interface OpenRpc { methods: Method[]; components: { schemas: Record<string, Json> } }
 
 const REF = '#/components/schemas/'
-const LABEL: Record<string, string> = { rpc: 'Solana RPC', das: 'DAS', quote: 'Quote and router', websocket: 'Live over WebSocket' }
+const LABEL: Record<string, string> = { rpc: 'Solana RPC', das: 'DAS', quote: 'Quote and router', websocket: 'Live over WebSocket', stream: 'Carbon Stream' }
 /** Without it these three refuse a version 1 transaction. */
 const VERSIONED = new Set(['getTransaction', 'getBlock', 'blockSubscribe'])
+
+/** Not in the OpenRPC document: it is a gRPC call, and its name is this extension's own. */
+const CARBON_STREAM: Method = {
+  name: 'carbonStream',
+  tags: [{ name: 'stream' }],
+  paramStructure: 'by-name',
+  params: Object.entries(STREAM_PARAMS.properties!).map(([name, schema]) => ({ name, schema })),
+  examples: [{ params: [{ name: 'accounts', value: { mine: { account: ['EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'] } } }] }],
+}
 
 /** The JSON schema of a request file, from the public OpenRPC document. */
 export function requestSchema(spec: OpenRpc): Json {
@@ -31,7 +41,7 @@ export function requestSchema(spec: OpenRpc): Json {
     }))
   }
   const methods = OFFERED.map((name) => {
-    const m = spec.methods.find((x) => x.name === name)
+    const m = [...spec.methods, CARBON_STREAM].find((x) => x.name === name)
     if (!m) throw new Error(`openrpc.json lacks ${name}`)
     return m
   })

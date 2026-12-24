@@ -4,6 +4,7 @@ import { after, before, beforeEach, test } from 'node:test'
 import { DAS_METHODS, RPC_METHODS } from '@carbium/mcp'
 import { CarbiumError, SUBSCRIPTIONS } from '@carbium/sdk'
 import { exactNumber, parseExact, pretty } from '../src/exact.ts'
+import { checkFilters } from '../src/filters.ts'
 import { checkKey } from '../src/keys.ts'
 import { answer, decimal, inspected, summary } from '../src/render.ts'
 import { parseRequests, SAMPLE } from '../src/requests.ts'
@@ -29,10 +30,10 @@ const schema = requestSchema(JSON.parse(readFileSync(new URL('../src/openrpc.jso
   items: { properties: { method: { enum: string[] } }; defaultSnippets: Array<{ label: string; body: { params?: unknown[] } }>; allOf: Array<{ if: { properties: { method: { const: string } } }; then: { properties: { params: { type: string } } } }> }
 }
 
-test('the schema offers every served read, quote, swap, prices, health and nine subscriptions, and nothing that sends', () => {
+test('the schema offers every served read, quote, swap, prices, health, nine subscriptions and Carbon Stream, and nothing that sends', () => {
   const names = schema.items.properties.method.enum
-  assert.deepEqual([...names].sort(), [...RPC_METHODS, ...DAS_METHODS, 'quote', 'swap', 'prices', 'health', ...SUBSCRIPTIONS].sort())
-  assert.equal(names.length, 77)
+  assert.deepEqual([...names].sort(), [...RPC_METHODS, ...DAS_METHODS, 'quote', 'swap', 'prices', 'health', ...SUBSCRIPTIONS, 'carbonStream'].sort())
+  assert.equal(names.length, 78)
   assert.equal(SUBSCRIPTIONS.length, 9)
   assert.deepEqual(names.filter((n) => /unsubscribe$/i.test(n) || n === 'sendTransaction'), [])
   assert.equal(schema.items.allOf.length, names.length)
@@ -49,6 +50,13 @@ test('the inserted getTransaction, getBlock and blockSubscribe take version 1 tr
     const params = schema.items.defaultSnippets.find((s) => s.label === name)!.body.params!
     assert.equal((params.at(-1) as Record<string, unknown>)['maxSupportedTransactionVersion'], 1, name)
   }
+})
+
+test('the inserted carbonStream names one account, and passes the check', () => {
+  const { params } = schema.items.defaultSnippets.find((s) => s.label === 'carbonStream')!.body
+  assert.deepEqual(Object.keys(params as object), ['accounts'])
+  assert.equal(checkFilters(params), undefined)
+  assert.equal(schema.items.allOf.find((a) => a.if.properties.method.const === 'carbonStream')!.then.properties.params.type, 'object')
 })
 
 test('the sample holds the five first requests, each one offered', () => {
