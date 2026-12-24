@@ -1,0 +1,9 @@
+{
+  "name": "store-tools",
+  "private": true,
+  "description": "The two publishing tools of vscode.yml, with every dependency locked: they run where a store token can be had",
+  "dependencies": {
+    "@vscode/vsce": "4.1.1",
+    "ovsx": "1.5.0"
+  }
+}

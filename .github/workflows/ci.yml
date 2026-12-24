@@ -46,6 +46,33 @@ jobs:
       - run: packages/cli/test/completion/run.sh
       - run: packages/mcp/test/smoke/run.sh
       - run: docker build -q -t carbium-mcp:ci -f packages/mcp/Dockerfile .pack && node packages/mcp/test/smoke/image.mjs carbium-mcp:ci packages/mcp/server.json
+  vscode:
+    # The packed editor extension in a real editor. Its own job and script name, as `pnpm test` also gates each npm release.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter ./packages/vscode run package
+      - run: xvfb-run -a pnpm --filter ./packages/vscode run test:e2e
+      - run: pnpm --filter ./packages/vscode exec ../../scripts/leak-check.sh --vsix carbium.vsix
+  leak-check-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck scripts/leak-check.sh scripts/leak-check-test.sh
+      - run: scripts/leak-check-test.sh
   binaries:
     # The Linux binaries, built and run on each architecture, and install.sh against a local mirror of a release. The
     # macOS and Windows binaries are built and run by release.yml (run it by hand for a dry run).
