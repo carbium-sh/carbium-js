@@ -9,11 +9,13 @@ One domain, `services.carbium.sh`, standard TLS, Solana mainnet: port 443 for RP
 One service key (`c_serv_…`) works on RPC, DAS, WebSocket, quote and the Carbon Stream, within its plan and scopes; the Account API takes a session or a `c_acct_` key. This file holds what the planes share; each area's file holds the rest.
 
 By area, each file on its own: [RPC](https://carbium.sh/skill/rpc.md), [DAS](https://carbium.sh/skill/das.md), [Quote and router](https://carbium.sh/skill/quote.md), [Carbon Stream](https://carbium.sh/skill/stream.md), [WebSocket](https://carbium.sh/skill/websocket.md), [Webhooks](https://carbium.sh/skill/webhooks.md), [Account](https://carbium.sh/skill/account.md).
+Tools: the MCP server `npx -y @carbium/mcp` (https://carbium.sh/sdk/mcp.md); a plugin for Claude Code, Cursor and Codex (https://carbium.sh/sdk#plugins).
+With no key, a few reads and the quote API answer 30 calls a minute per IP address.
 
 ## Read this first
 
 1. RPC, DAS and quote calls are JSON-RPC 2.0 over `POST`: put `"method"` before `"params"` ([RPC](https://carbium.sh/skill/rpc.md)).
-2. Send `"maxSupportedTransactionVersion": 1` on `getTransaction`, `getBlock` and `blockSubscribe`: without it, version-1 transactions answer `-32015` ([RPC](https://carbium.sh/skill/rpc.md)).
+2. Send `"maxSupportedTransactionVersion": 1` on `getTransaction`, `getBlock` and `blockSubscribe`: without it, or with 0, version-1 transactions answer `-32015` ([RPC](https://carbium.sh/skill/rpc.md)).
 3. Never auto-retry `sendTransaction`: check `getSignatureStatuses`, and resend the same signed bytes until the block height passes `lastValidBlockHeight` ([RPC](https://carbium.sh/skill/rpc.md)).
 4. Read every answer by its HTTP status first, as Errors below says.
 5. Quote amounts are decimal strings in base units: parse them with `BigInt` ([Quote and router](https://carbium.sh/skill/quote.md)).
@@ -54,7 +56,7 @@ The runnable file and the paid path: "Agents: onboard yourself with only a Solan
 - **WebSocket** ([websocket.md](https://carbium.sh/skill/websocket.md)): Solana's subscriptions at `wss://services.carbium.sh`; one socket carries up to 1,000 subscriptions, routed by `params.subscription`. After any reconnect, resubscribe everything and re-read state over RPC; answer pings. `accountSubscribe` notifies for wallets and for accounts of the programs in https://carbium.sh/stream-programs.txt; for any other account it stays silent.
 - **Carbon Stream** ([stream.md](https://carbium.sh/skill/stream.md)): Yellowstone gRPC at `https://services.carbium.sh:9443` for DEV, BUSINESS and PRO keys (FREE is refused). Put the whole filter set in the first request, ping every 10 s, raise the receive limit to 64 MiB, and seed state over RPC first, since there is no startup snapshot. An `account` list follows wallets' balances, `transactions.accountInclude` their transactions.
 - **Webhooks** ([webhooks.md](https://carbium.sh/skill/webhooks.md)): a signed HTTPS `POST` to your address for each finalized transaction that touches your Solana addresses, on the DEV, BUSINESS and PRO plans. Manage them at `https://carbium.sh/v1/webhooks` with a session or an account API key, never a service key.
-- **Quote and router** ([quote.md](https://carbium.sh/skill/quote.md)): `quote` returns a route across 20 on-chain venue families; call `swap` within 30 s for one unsigned transaction, then check it, sign it as `user_pubkey` only, never modify it, and send it with `skipPreflight: true`. On expiry or an on-chain slippage failure (`Custom:6004`), quote again. Confirm it with `getSignatureStatuses`. Any `platformFee` or `integratorFee` is already inside `destAmountOut` and `minAmountOut`.
+- **Quote and router** ([quote.md](https://carbium.sh/skill/quote.md)): `quote` returns a route across 24 on-chain venue families; call `swap` within 30 s for one unsigned transaction, then check it, sign it as `user_pubkey` only, never modify it, and send it with `skipPreflight: true`. On expiry or an on-chain slippage failure (`Custom:6004`), quote again. Confirm it with `getSignatureStatuses`. Any `platformFee` or `integratorFee` is already inside `destAmountOut` and `minAmountOut`.
 - **Account API** ([account.md](https://carbium.sh/skill/account.md)): `https://carbium.sh/v1` with a session or an account API key (`Authorization: Bearer c_acct_…`): service keys, IP allowlists, per-method caps, webhooks and usage. An account API key cannot buy or upgrade a plan, buy a paid module, pay by card or cancel anything; a Full control key can add credits to a running paid plan in USDC or USDT with POST /v1/billing/crypto-intent.
 
 ## Limits and prices
@@ -91,11 +93,8 @@ The key-state, credit, rate and retry rules every plane shares: "Cross-plane" in
 
 ## Common mistakes
 
-- The short dashboard prefix (`c_serv_` plus four characters) instead of the whole key.
-- `x-api-key` on the gRPC stream: it reads metadata `x-token` (or `authorization: Bearer`).
 - A FREE key on the gRPC stream: not a wrong key, FREE has no stream (`PERMISSION_DENIED` `streaming is not included in this tier; upgrade the plan`).
 - `"params"` before `"method"`, or a third permit method in one batch.
-- `maxSupportedTransactionVersion` absent or 0 on `getTransaction`, `getBlock` or `blockSubscribe`.
 - Retrying a 4xx unchanged, or re-signing a transaction that may still land.
 - Calling RPC methods over the WebSocket: they answer `-32601`.
 - Expecting `accountSubscribe`, or a gRPC `accounts` list, to stream a vote account.

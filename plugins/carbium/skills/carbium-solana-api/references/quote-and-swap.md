@@ -4,21 +4,21 @@ Contents, with the line each part starts on in this file:
 
 - `quote`: params: line 39
 - Venue families (`dex` labels): line 59
-- `quote`: result: line 92
-- On-chain router fee (`platformFee`): line 125
-- Integrator fee (`integratorFee`): line 140
-- `quote`: errors: line 152
-  - `-32051` `error.data.why`: what an agent can act on: line 176
-- `swap`: params: line 203
-- `swap`: result: line 212
-- Signing, sending and confirming: line 246
-- `swap`: refusals: line 255
-- Moving off `GET /cq1/quote`: line 277
-- `prices`: line 292
-- `priceSubscribe`: line 302
-- `health`: line 320
-- Quote plans and what counts: line 324
-- Agent checklist (quote plane): line 342
+- `quote`: result: line 96
+- On-chain router fee (`platformFee`): line 129
+- Integrator fee (`integratorFee`): line 144
+- `quote`: errors: line 156
+  - `-32051` `error.data.why`: what an agent can act on: line 180
+- `swap`: params: line 207
+- `swap`: result: line 216
+- Signing, sending and confirming: line 250
+- `swap`: refusals: line 259
+- Moving off `GET /cq1/quote`: line 281
+- `prices`: line 296
+- `priceSubscribe`: line 306
+- `health`: line 324
+- Quote plans and what counts: line 328
+- Agent checklist (quote plane): line 346
 
 The quote plane uses JSON-RPC 2.0 over HTTPS at `POST https://services.carbium.sh`, on RPC's endpoint with RPC's key carriers, or with no key at 30 calls a minute per IP address. It has four verbs: `quote`, `swap`, `prices` and `health`. `POST /quote` is not an endpoint, so put the method name in the JSON body. `GET /cq1/quote` is the old path: move to `quote` (see Moving off `GET /cq1/quote`).
 
@@ -79,6 +79,10 @@ Wrapped SOL is `So11111111111111111111111111111111111111112`. Use it for SOL at 
 | `byreal` | Byreal CLMM |
 | `xmm` | Carbium xMM (SOL/USDC) |
 | `caracal` | Caracal stable-coin pools |
+| `saber` | Saber stable-swap pools |
+| `metadao` | MetaDAO futarchy pools |
+| `sendfun-curve` | send.fun bonding curve |
+| `sendfun-amm` | send.fun AMM |
 | `sanctum-lst` | Stake pool deposit: into a staked coin's own stake pool, always a route's last leg |
 
 Pin one family with `"dex":"o-whirlpool"` or several with `"dex":["o-whirlpool","r-clmm"]`. The same labels appear in `routePlan[].swapInfo.label`. An unpinned quote searches every family the router serves. The router decides which labels exist: a label it does not serve answers `-32052`, and its `error.data.known_dex` lists the labels it serves.
