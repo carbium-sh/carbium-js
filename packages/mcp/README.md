@@ -9,6 +9,7 @@ never appear in any output.
 
 [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=carbium&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBjYXJiaXVtL21jcCJdfQ==)
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Carbium-0098FF?style=flat-square)](https://insiders.vscode.dev/redirect/mcp/install?name=carbium&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40carbium%2Fmcp%22%5D%7D)
+[![Add to Kiro](https://kiro.dev/images/add-to-kiro.svg)](https://kiro.dev/launch/mcp/add?name=carbium&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40carbium%2Fmcp%22%5D%7D)
 
 ```sh
 npx -y @carbium/mcp

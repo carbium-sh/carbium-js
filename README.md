@@ -18,6 +18,12 @@ npm install -g carbium        # the command line; binaries, Homebrew and Scoop: 
 npx -y @carbium/mcp           # the MCP server, started by your MCP client: https://carbium.sh/sdk/mcp
 ```
 
+Add the MCP server to your editor:
+
+[![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=carbium&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBjYXJiaXVtL21jcCJdfQ==)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Carbium-0098FF?style=flat-square)](https://insiders.vscode.dev/redirect/mcp/install?name=carbium&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40carbium%2Fmcp%22%5D%7D)
+[![Add to Kiro](https://kiro.dev/images/add-to-kiro.svg)](https://kiro.dev/launch/mcp/add?name=carbium&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40carbium%2Fmcp%22%5D%7D)
+
 Each package has its own version and its own releases. Nothing here holds a private key, signs or sends: swap and DCA
 builds return an unsigned transaction for your own wallet.
 
@@ -32,5 +38,9 @@ pnpm test
 `pnpm install` sets `core.hooksPath` to `hooks`, whose pre-push hook runs `scripts/leak-check.sh` on every pushed ref.
 Versions are bumped and releases cut by the maintainers only; a GitHub release tagged `sdk-vX.Y.Z`, `cli-vX.Y.Z` or
 `mcp-vX.Y.Z` publishes that package.
+
+## Privacy and support
+
+Privacy policy: https://carbium.sh/privacy. Support: support@carbium.sh.
 
 MIT.
