@@ -4,6 +4,14 @@ Solana mainnet developer tools for Antigravity, powered by [`@carbium/mcp`](http
 
 This plugin is read-only by default: no tool holds a private key, signs, sends, or moves funds. Router build actions return a single unsigned transaction for the user's own wallet to inspect and sign. Every successful answer is framed inside `<carbium-data>` tags as untrusted data, errors come back as capped `[carbium-mcp] error:` results, and keys and webhook secrets are redacted from all server output and errors.
 
+## Install
+
+```sh
+agy plugin install https://github.com/carbium-sh/carbium-js/tree/main/plugins/carbium
+```
+
+This installs the `carbium-solana-api` skill and the MCP server. The skill teaches the agent all of Carbium's Solana API: RPC, DAS, WebSocket, Carbon Stream, quote and router, webhooks and the account API. The MCP server gives it the tools below.
+
 ## Prerequisites
 
 - Node.js `22.12` or later (`npx -y @carbium/mcp@0.1.9 --carbium-sh-only`).

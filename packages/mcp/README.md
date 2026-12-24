@@ -114,6 +114,12 @@ hidden settings:
 gemini extensions install https://github.com/carbium-sh/carbium-js
 ```
 
+Antigravity, as a plugin that also carries the `carbium-solana-api` skill:
+
+```sh
+agy plugin install https://github.com/carbium-sh/carbium-js/tree/main/plugins/carbium
+```
+
 In a container (ghcr.io), for clients that run one: `-i`, never `-t`; add `-e CARBIUM_ACCOUNT_KEY` for the account
 tools. It runs as a non-root user and works with `--read-only`.
 
