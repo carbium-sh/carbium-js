@@ -102,8 +102,9 @@ and `dstAmountUsd`, or `usdUnavailable`. `xmm: 0` keeps the xMM venue (SOL/USDC)
 Check the transaction before your wallet signs it. A tampered answer can carry an instruction that takes from your
 wallet, a raised input, a lowered floor, a route leg that spends more than its share, or an output paid to someone else.
 `quoteRefusals` holds the quote to what you asked: the pair, the input and your slippage. `swapRefusals` reads the bytes; `swapBalanceRefusals` simulates the swap on an RPC you trust (not the one that built it)
-and checks your own balances, which catches an output paid to an account that is not yours. Sign only when all three
-return no reason. Add `integrator: { account, bps }` when you asked the quote for a fee (its bps is checked, not the account the
+and checks your own balances, which catches an output paid to an account that is not yours. One limit: it takes up to
+1,000,000 lamports (0.001 SOL) in each account the swap opens for rent, whoever owns the account, so SOL up to that sent to
+a stranger's new account passes. Sign only when all three return no reason. Add `integrator: { account, bps }` when you asked the quote for a fee (its bps is checked, not the account the
 fee is paid into). Both checks read v0 and `txVersion: 1` builds. For a gasless swap into SOL, send `fee_payer` (a payer
 on Carbium's list) with `swap`: the answer then carries `feePayer`, `gaslessAdvanceLamports` and
 `gaslessReimburseLamports`, and the payer signs key 0, your wallet key 1. Give the checks the same payer as `feePayer`:

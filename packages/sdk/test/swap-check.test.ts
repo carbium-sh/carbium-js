@@ -378,18 +378,21 @@ test('the balance check: your output rises by the minimum and nothing else of yo
   // the network fee, and the token balances.
   const sim = (pre: number[], post: number[], tokensBefore: unknown[], tokensAfter: unknown[], err: unknown = null, fee: number | null = 15_000) =>
     rpcOk({ context: { slot: 1 }, value: { err, logs: [], fee, preBalances: pre, postBalances: post, preTokenBalances: tokensBefore, postTokenBalances: tokensAfter } })
-  const OTHER = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', SOL0 = 1_000_000_000, RENT = 2_039_280
+  const OTHER = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', SOL0 = 1_000_000_000, RENT = 754_475
   // pancake is SOL in, USDC out: the swap opens the wallet's USDC account (account 2, no balance before) and pays its rent.
   const g = pancake, USDC = g.quote.outputMint, input = Number(g.quote.srcAmountIn), min = BigInt(g.quote.minAmountOut)
   const paid = [SOL0 - input - 15_000 - RENT, 0, RENT]
   // clmm is USDC in, SOL out: the router closes its temporary account to the wallet, so the output shows in lamports.
   const h = clmm, hIn = BigInt(h.quote.srcAmountIn), hOut = Number(h.quote.minAmountOut), hUsdc = h.quote.inputMint
   const spentUsdc = [tb(1, hUsdc, h.user, hIn)], noUsdc = [tb(1, hUsdc, h.user, 0n)]
+  // v1usdc is USDC in, 0.07 SOL out: over the 0.001 SOL a new account may hold as rent.
+  const w = v1usdc, SOL = w.quote.outputMint, wOut = Number(w.quote.minAmountOut), wHalf = Math.ceil(wOut / 2)
+  const wSpent = [tb(1, hUsdc, w.user, BigInt(w.quote.srcAmountIn))], wNone = [tb(1, hUsdc, w.user, 0n)]
   // v1sol is SOL in, USDC out in a version 1 transaction, read the same way.
   const v = v1sol, vMin = BigInt(v.quote.minAmountOut), vPaid = [SOL0 - Number(v.quote.srcAmountIn) - 15_000 - RENT, 0, RENT]
   // gasless is USDC in, SOL out behind a fee payer (account 0, its lamports unchanged): your wallet is account 1, with no SOL
   // before. The check reads token balances by owner and mint, so the scripted ones need not sit at the build's own index.
-  const gl = gasless, glIn = BigInt(gl.quote.srcAmountIn), glOut = Number(gl.quote.minAmountOut), FP = 5 * SOL0, glHalf = Math.ceil((glOut + 15_000) / 2)
+  const gl = gasless, glIn = BigInt(gl.quote.srcAmountIn), glOut = Number(gl.quote.minAmountOut), FP = 5 * SOL0, glHalf = Math.ceil((glOut + 15_000) / 2), glWrap = Math.ceil(glOut / 2)
   const glSpent = [tb(2, hUsdc, gl.user, glIn)], glNone = [tb(2, hUsdc, gl.user, 0n)]
   const cases: Array<[string, Fixture, ReturnType<typeof rpcOk>, RegExp | null]> = [
     ['an honest token output', g, sim([SOL0, 0, 0], paid, [], [tb(2, USDC, g.user, min)]), null],
@@ -410,6 +413,14 @@ test('the balance check: your output rises by the minimum and nothing else of yo
     // clmm's create, instruction 2, opens account 4: rent set aside for it must sit in a token account after the swap.
     ['a create that opens no token account', h, sim([SOL0, 0, 0, 0, 0], [SOL0 + hOut - 15_000 - RENT, 0, 0, 0, RENT], spentUsdc, noUsdc), /a token account create that opens account 4, which is no token account/],
     ['a create that opens your token account', h, sim([SOL0, 0, 0, 0, 0], [SOL0 + hOut - 15_000 - RENT, 0, 0, 0, RENT], spentUsdc, [...noUsdc, tb(4, OTHER, h.user, 0n)]), null],
+    // A new account's lamports are rent only up to 1,000,000, and wrapped SOL in it is never rent (account 2 is new in each).
+    ["the SOL output paid to a stranger's new account", w, sim([SOL0, 0, 0], [SOL0 - 15_000, 0, SOL0], wSpent, wNone), new RegExp(`your SOL changes by 1000000 lamports, under ${wOut}`)],
+    ["the SOL output paid to a stranger's new wrapped SOL account", w, sim([SOL0, 0, 0], [SOL0 - 15_000 - RENT, 0, RENT + wOut], wSpent, [...wNone, tb(2, SOL, ATTACKER, BigInt(wOut))]), new RegExp(`your SOL changes by 0 lamports, under ${wOut}`)],
+    ['half the SOL output in your own new wrapped SOL account', w, sim([SOL0, 0, 0], [SOL0 - 15_000 - RENT, 0, RENT + wHalf], wSpent, [...wNone, tb(2, SOL, w.user, BigInt(wHalf))]), new RegExp(`your SOL changes by ${wHalf} lamports, under ${wOut}`)],
+    ['the SOL output in your own new wrapped SOL account', w, sim([SOL0, 0, 0], [SOL0 - 15_000 - RENT, 0, RENT + wOut], wSpent, [...wNone, tb(2, SOL, w.user, BigInt(wOut))]), null],
+    ["3 SOL more sent to a stranger's new account", g, sim([5 * SOL0, 0, 0, 0], [2 * SOL0 - input - 15_000 - RENT, 0, RENT, 3 * SOL0], [], [tb(2, USDC, g.user, min)]), new RegExp(`your SOL changes by ${1_000_000 - input - 3 * SOL0} lamports, under`)],
+    ["a gasless output paid to a stranger's new account", gl, sim([FP, 0, 0, 0], [FP, 0, 0, SOL0], glSpent, glNone), new RegExp(`your SOL changes by 1015000 lamports, under ${glOut}`)],
+    ['half a gasless output in your own new wrapped SOL account', gl, sim([FP, RENT + 15_000, 0, 0], [FP, 0, 0, RENT + glWrap], glSpent, [...glNone, tb(3, SOL, gl.user, BigInt(glWrap))]), new RegExp(`your SOL changes by ${glWrap} lamports, under ${glOut}`)],
     ['an honest gasless swap', gl, sim([FP, 0, 0], [FP, glOut - 15_000, 0], glSpent, glNone), null],
     // Just over half: counting your wallet's own new lamports a second time, as rent, would pass it.
     ['a gasless swap that pays you just over half', gl, sim([FP, 0, 0], [FP, glHalf - 15_000, 0], glSpent, glNone), new RegExp(`your SOL changes by ${glHalf} lamports, under ${glOut}`)],
@@ -439,4 +450,21 @@ test('the balance check: your output rises by the minimum and nothing else of yo
   const own = new PlantedServer([sim([SOL0, 0, 0], paid, [], [tb(2, USDC, g.user, min)])])
   t.after(() => own.stop())
   assert.deepEqual(await swapBalanceRefusals(createCarbium({ endpoint: await own.start(), retry: false }).rpc, g.transaction, check(g, { feePayer: g.user })), [])
+})
+
+test('real swaps that open accounts pass the balance check, and SOL sent on to a new account does not', async (t) => {
+  const { swaps: opened } = JSON.parse(readFileSync(new URL('opened.json', import.meta.url), 'utf8')) as { swaps: Array<Fixture & { simulation: { preBalances: number[]; postBalances: number[] } }> }
+  for (const f of opened) {
+    const run = async (value: unknown): Promise<string[]> => {
+      const s = new PlantedServer([rpcOk({ context: { slot: 1 }, value })])
+      t.after(() => s.stop())
+      return swapBalanceRefusals(createCarbium({ endpoint: await s.start(), retry: false }).rpc, f.transaction, check(f))
+    }
+    const { preBalances: pre, postBalances: post } = f.simulation
+    assert.ok(pre.some((n, i) => n === 0 && post[i]! > 0), `${f.name}: opens an account`)
+    assert.deepEqual(swapRefusals(f.transaction, check(f)), [], f.name)
+    assert.deepEqual(await run(f.simulation), [], f.name)
+    const sent = { ...f.simulation, preBalances: [...pre, 0], postBalances: [post[0]! - 20_000_000, ...post.slice(1), 20_000_000] }
+    assert.match((await run(sent)).join(), /^your SOL changes by -?\d+ lamports, under/, f.name)
+  }
 })
