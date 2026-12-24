@@ -23,5 +23,7 @@ test('the licence of every bundled package is in the package', () => {
   const names = Object.values(BUNDLED).flat().filter((name) => name !== '@carbium/mcp')
   assert.ok(names.length >= 20)
   for (const name of names) assert.ok(`\n${text}`.includes(`\n${name}\n\n`), name)
+  // @modelcontextprotocol/server carries copies of these in its own files
+  for (const name of ['ajv', 'ajv-formats', 'content-type', 'fast-deep-equal', 'fast-uri', 'json-schema-traverse']) assert.match(text, new RegExp(`\n${name} [\\d.]+, in @modelcontextprotocol/server\n\n[^]{0,200}Copyright`), name)
   assert.match(text, /yellowstone-grpc-proto[^\n]*\nChanged: the calls SubscribeDeshred and SubscribeGossip are removed/)
 })

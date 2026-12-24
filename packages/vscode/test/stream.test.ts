@@ -248,6 +248,20 @@ describe('Carbon Stream', { concurrency: true, timeout: 120_000 }, () => {
     assert.equal(v.credits, 22)
   })
 
+  test('credits: a connection that brings only pings costs nothing, and its pings are not billed', async (t) => {
+    const pings: Step = (call) => { for (let i = 0; i < 6; i++) call.write({ filters: ['x'.repeat(10_000)], ping: {} }) }
+    const quiet = await door(t, pings)
+    const a = view(t, quiet.target)
+    await a.when('60 KB of pings', () => a.v.bytes > 60_000)
+    assert.equal(a.v.credits, 0)
+    assert.match(liveText(a.v), /0 messages, 60,\d{3} bytes received, about 0 credits/)
+
+    const second = await door(t, both((call) => void call.write(slot(150)), later(50, refuse(status.UNAVAILABLE, 'going away'))), pings)
+    const b = view(t, second.target)
+    await b.when('60 KB of pings after an update', () => b.v.bytes > 60_000)
+    assert.equal(b.v.credits, 2, 'one start and one question about the replay')
+  })
+
   test('a request that names fromSlot never goes live without its replay', async (t) => {
     const first = await door(t, gap, (call) => void call.write(slot(200)))
     const a = view(t, first.target, { ...SLOTS, fromSlot: '50' })

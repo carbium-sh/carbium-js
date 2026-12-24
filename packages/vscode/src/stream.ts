@@ -92,8 +92,10 @@ export class StreamView extends View {
   /** Starts the service charges: those that delivered an update, and a replay that met a gap. */
   #starts = 0
   #replayInfos = 0
-  /** The call now open: when it was made, whether it asked for a replay, and whether its start and its loss are counted. */
-  #call = { since: 0, replays: false, counted: false, lost: false }
+  /** Bytes the service bills: those of a connection that delivered an update. */
+  #billed = 0
+  /** The call now open: when it was made, whether it asked for a replay, whether its start and its loss are counted, and its bytes before the start was. */
+  #call = { since: 0, replays: false, counted: false, lost: false, bytes: 0 }
   /** Runs only while a call is open. */
   #silence: ReturnType<typeof setTimeout> | undefined
   #goOn: () => void = () => undefined
@@ -117,7 +119,7 @@ export class StreamView extends View {
           this.#silence = undefined
           if (s.type === 'stopped') return // done carries the reason
           if (s.type === 'connected') { // the call is made, not answered yet: a frame is what opens the view
-            this.#call = { since: performance.now(), replays: s.fromSlot !== undefined, counted: false, lost: false }
+            this.#call = { since: performance.now(), replays: s.fromSlot !== undefined, counted: false, lost: false, bytes: 0 }
             this.#silence = setTimeout(() => this.end({ text: this.bytes ? 'Carbon Stream sent nothing for a while, not even a ping. Check your connection, then run it again.' : UNREACHABLE, actions: [] }), silentMs)
             return
           }
@@ -140,7 +142,7 @@ export class StreamView extends View {
   }
 
   get credits(): number {
-    return this.#starts * this.#startCredits + Math.floor((this.bytes / 1048576) * 20) + this.#replayInfos
+    return this.#starts * this.#startCredits + Math.floor((this.#billed / 1048576) * 20) + this.#replayInfos
   }
 
   protected hangUp(): void {
@@ -151,14 +153,18 @@ export class StreamView extends View {
   }
 
   #countStart(): void {
-    if (!this.#call.counted) this.#starts++
+    if (this.#call.counted) return
     this.#call.counted = true
+    this.#starts++
+    this.#billed += this.#call.bytes
   }
 
   /** Each frame as it arrives, a ping or a pong too: on a quiet account they are all that comes. */
   #frame(bytes: number): void {
     if (this.ended !== undefined) return
     this.bytes += bytes
+    if (this.#call.counted) this.#billed += bytes
+    else this.#call.bytes += bytes
     this.#silence?.refresh()
     if (performance.now() - this.#call.since >= STEADY_MS) this.lost = 0
     if (this.state === 'open') return

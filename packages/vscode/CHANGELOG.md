@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Carbon Stream in the editor: a `carbonStream` request completes and is checked as you type, and **Run live** opens a view that counts messages, bytes and credits. It works on every system, with nothing to install.
-- The list of bundled packages now also has the licence of @modelcontextprotocol/core.
+- The list of bundled packages now also has the licences of @modelcontextprotocol/core and of six packages that come inside @modelcontextprotocol/server.
 
 ## 0.1.0
 
