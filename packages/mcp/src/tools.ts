@@ -1,4 +1,4 @@
-import { createCarbium, CarbiumAccount, CarbiumDca, CarbiumTokens, LIMITS, METHODS, type Carbium, type MethodName, type AccountApiKey, type MethodCap, type KeyScope } from '@carbium/sdk'
+import { createCarbium, CarbiumAccount, CarbiumDca, CarbiumTokens, LIMITS, METHODS, quoteRefusals, type Carbium, type MethodName, type QuoteParams, type AccountApiKey, type MethodCap, type KeyScope } from '@carbium/sdk'
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { DEFAULT_DOCS_URLS, DocsIndex } from './docs.ts'
@@ -143,24 +143,25 @@ export function createServer(options: ServerOptions = {}): McpServer {
   const u64 = z.union([z.string(), z.number()])
   if (io) server.registerTool('carbium_dca', {
     title: 'DCA (dollar-cost averaging) on the Carbium dex',
-    description: 'Reads and unsigned transaction builds for the DCA API at dex.carbium.io. Keyless. Actions: quote, positions (owner), history (owner), position (address), health, build_open, build_update, build_withdraw, build_close. A build returns one unsigned v0 transaction (txn_base64) for the owner\'s own wallet to sign and send; this tool never signs or sends.',
+    description: 'Reads and unsigned transaction builds for the DCA API at dex.carbium.io. Keyless. Actions: quote, positions (owner), history (owner), position (address), health, build_open, build_update, build_withdraw, build_close. A build returns one unsigned v0 transaction (txn_base64) for the owner\'s own wallet to sign and send; this tool never signs or sends. With certified, build_open answers signer { address, certificate }: verify it with keeperOf in the DCA guide\'s check.mjs before the owner signs.',
     inputSchema: z.object({
       action: z.enum(['quote', 'positions', 'history', 'position', 'health', 'build_open', 'build_update', 'build_withdraw', 'build_close']),
       owner: z.string().optional(), inputMint: z.string().optional(), outputMint: z.string().optional(), amount: u64.optional(), slippageBps: z.number().int().optional(),
       address: z.string().optional(), after: z.string().optional(), openedSlot: z.number().int().optional(), position: z.string().optional(),
       cycles: z.number().int().optional(), amountPerCycle: u64.optional(), totalAmount: u64.optional(), intervalSecs: z.number().int().optional(), frequency: z.enum(['hourly', 'daily', 'weekly', 'biweekly', 'monthly']).optional(),
       minOutE6: u64.optional(), maxPrice: z.string().nullable().optional().describe('a decimal string: the most whole input tokens per whole output token, for example "150.5"; null clears it at build_update'), maxSlippageBps: z.number().int().optional(), startAt: z.number().int().optional(), index: z.number().int().optional(), paused: z.boolean().optional(),
+      certified: z.boolean().optional().describe('only when the user asks for it: build_open gives the DCA a signer of its own, with a small SOL deposit on it; at quote, with cycles and owner, the cost counts that deposit'),
     }),
     annotations: BUILD,
   }, guard(async (a) => {
     switch (a.action) {
-      case 'quote': return dca.quote({ inputMint: need(a.inputMint, 'inputMint'), outputMint: need(a.outputMint, 'outputMint'), amount: need(a.amount, 'amount'), ...(a.slippageBps === undefined ? {} : { slippageBps: a.slippageBps }), ...(a.owner ? { owner: a.owner } : {}) })
+      case 'quote': return dca.quote({ inputMint: need(a.inputMint, 'inputMint'), outputMint: need(a.outputMint, 'outputMint'), amount: need(a.amount, 'amount'), ...(a.slippageBps === undefined ? {} : { slippageBps: a.slippageBps }), ...(a.owner ? { owner: a.owner } : {}), ...(a.certified ? { certified: true, owner: need(a.owner, 'owner (with certified)'), cycles: need(a.cycles, 'cycles (with certified)') } : {}) })
       case 'positions': return dca.positions(need(a.owner, 'owner'), a.after ? { after: a.after } : {})
       case 'history': return dca.history(need(a.owner, 'owner'), a.after ? { after: a.after } : {})
       case 'position': return dca.position(need(a.address, 'address'), a.openedSlot === undefined ? {} : { openedSlot: a.openedSlot })
       case 'health': return dca.health()
       case 'build_open': {
-        const base = { owner: need(a.owner, 'owner'), inputMint: need(a.inputMint, 'inputMint'), outputMint: need(a.outputMint, 'outputMint'), cycles: need(a.cycles, 'cycles'), ...(a.maxSlippageBps === undefined ? {} : { maxSlippageBps: a.maxSlippageBps }), ...(a.startAt === undefined ? {} : { startAt: a.startAt }), ...(a.index === undefined ? {} : { index: a.index }), ...(a.minOutE6 === undefined ? {} : { minOutE6: a.minOutE6 }), ...(a.maxPrice === undefined || a.maxPrice === null ? {} : { maxPrice: a.maxPrice }) }
+        const base = { owner: need(a.owner, 'owner'), inputMint: need(a.inputMint, 'inputMint'), outputMint: need(a.outputMint, 'outputMint'), cycles: need(a.cycles, 'cycles'), ...(a.certified ? { certified: true } : {}), ...(a.maxSlippageBps === undefined ? {} : { maxSlippageBps: a.maxSlippageBps }), ...(a.startAt === undefined ? {} : { startAt: a.startAt }), ...(a.index === undefined ? {} : { index: a.index }), ...(a.minOutE6 === undefined ? {} : { minOutE6: a.minOutE6 }), ...(a.maxPrice === undefined || a.maxPrice === null ? {} : { maxPrice: a.maxPrice }) }
         const amount = a.amountPerCycle !== undefined ? { amountPerCycle: a.amountPerCycle } : { totalAmount: need(a.totalAmount, 'amountPerCycle or totalAmount') }
         const interval = a.intervalSecs !== undefined ? { intervalSecs: a.intervalSecs } : { frequency: need(a.frequency, 'intervalSecs or frequency') }
         return dca.open({ ...base, ...amount, ...interval })
@@ -212,9 +213,14 @@ export function createServer(options: ServerOptions = {}): McpServer {
       annotations: BUILD,
     }, guard(async (a) => {
       switch (a.action) {
-        case 'quote':
+        case 'quote': {
           if ((a.integrator_fee_bps === undefined) !== (a.integrator_fee_account === undefined)) throw new Error('integrator_fee_bps and integrator_fee_account go together: give both or neither')
-          return carbium.quote.quote({ src_mint: need(a.src_mint, 'src_mint'), dst_mint: need(a.dst_mint, 'dst_mint'), amount_in: need(a.amount_in, 'amount_in'), slippage_bps: a.slippage_bps ?? 50, ...(a.dex === undefined ? {} : { dex: a.dex }), ...(a.txVersion === undefined ? {} : { txVersion: a.txVersion }), ...(a.swapTag === undefined ? {} : { swapTag: a.swapTag }), ...(a.user_pubkey === undefined ? {} : { user_pubkey: a.user_pubkey }), ...(a.xmm === undefined ? {} : { xmm: a.xmm }), ...(a.usd === undefined ? {} : { usd: a.usd }), ...(a.maxAccounts === undefined ? {} : { maxAccounts: a.maxAccounts }), ...(a.integrator_fee_bps === undefined ? {} : { integrator_fee_bps: a.integrator_fee_bps }), ...(a.integrator_fee_account === undefined ? {} : { integrator_fee_account: a.integrator_fee_account }) })
+          const asked: QuoteParams = { src_mint: need(a.src_mint, 'src_mint'), dst_mint: need(a.dst_mint, 'dst_mint'), amount_in: need(a.amount_in, 'amount_in'), slippage_bps: a.slippage_bps ?? 50, ...(a.dex === undefined ? {} : { dex: a.dex }), ...(a.txVersion === undefined ? {} : { txVersion: a.txVersion }), ...(a.swapTag === undefined ? {} : { swapTag: a.swapTag }), ...(a.user_pubkey === undefined ? {} : { user_pubkey: a.user_pubkey }), ...(a.xmm === undefined ? {} : { xmm: a.xmm }), ...(a.usd === undefined ? {} : { usd: a.usd }), ...(a.maxAccounts === undefined ? {} : { maxAccounts: a.maxAccounts }), ...(a.integrator_fee_bps === undefined ? {} : { integrator_fee_bps: a.integrator_fee_bps }), ...(a.integrator_fee_account === undefined ? {} : { integrator_fee_account: a.integrator_fee_account }) }
+          const quote = await carbium.quote.quote(asked)
+          const why = quoteRefusals(quote, asked)
+          if (why.length) throw new Error(`not used: the service answered ${why.join('; ')}`)
+          return quote
+        }
         case 'build': return carbium.quote.swap({ quote_id: need(a.quote_id, 'quote_id'), user_pubkey: need(a.user_pubkey, 'user_pubkey'), ...(a.compute_unit_price_micro_lamports === undefined ? {} : { compute_unit_price_micro_lamports: a.compute_unit_price_micro_lamports }), ...(a.fee_payer === undefined ? {} : { fee_payer: a.fee_payer }) })
         case 'prices': return carbium.quote.prices({ mints: need(a.mints, 'mints') })
         case 'health': return carbium.quote.health()

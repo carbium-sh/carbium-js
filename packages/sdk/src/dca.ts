@@ -17,7 +17,7 @@ export interface DcaOptions {
   timeoutMs?: number
 }
 
-const RETRYABLE = new Set(['rate_limited', 'rate_limited_open', 'rpc_unavailable', 'quote_unavailable', 'door_busy', 'swap_tag_not_applied', 'internal'])
+const RETRYABLE = new Set(['rate_limited', 'rate_limited_open', 'rpc_unavailable', 'quote_unavailable', 'door_busy', 'signer_unavailable', 'swap_tag_not_applied', 'internal'])
 
 function dcaError(a: HttpAnswer, method: string): CarbiumError {
   const body = typeof a.json === 'object' && a.json !== null ? (a.json as Record<string, unknown>) : {}

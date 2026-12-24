@@ -6,7 +6,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../../.." && pwd)
 readme=$(realpath "${1:-$root/packages/cli/README.md}")
-(cd "$root" && pnpm --filter @carbium/sdk build >/dev/null && pnpm --filter carbium build >/dev/null)
+(cd "$root" && pnpm --filter @carbium/sdk build >/dev/null && pnpm --filter ./packages/cli build >/dev/null)
 nice -n 19 docker run --rm -i --memory=1g --cpus=2 --pids-limit=256 -e DEBIAN_FRONTEND=noninteractive -v "$root:/w:ro" -v "$readme:/README.md:ro" \
   -v "$(node -p process.execPath):/usr/local/bin/node:ro" debian:trixie-slim bash -s <<'SH'
 set -euo pipefail

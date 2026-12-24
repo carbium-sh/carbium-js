@@ -128,7 +128,7 @@ tools. It runs as a non-root user and works with `--read-only`.
   "mcpServers": {
     "carbium": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.9"],
+      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.10"],
       "env": { "CARBIUM_KEY": "${CARBIUM_KEY}" }
     }
   }
@@ -151,7 +151,7 @@ and `carbium_dca` are left out, and no instruction or description names them. Wi
 |---|---|---|
 | `carbium_docs_search` | searches Carbium's own guide (carbium.sh/skill.md, its area files and llms.txt, and the DCA guide unless `--carbium-sh-only`): methods, limits, errors, retry rules | none |
 | `carbium_tokens` | token names, symbols, decimals, logos and volume: lookup, search, batch, image_url | none |
-| `carbium_dca` | DCA reads (quote, positions, history, position, health) and unsigned builds (open, update, withdraw, close) | none |
+| `carbium_dca` | DCA reads (quote, positions, history, position, health) and unsigned builds (open, update, withdraw, close); `certified` opens a DCA with a signer of its own | none |
 | `carbium_rpc` | any served Solana JSON-RPC read method with positional params; `sendTransaction` is not offered | service; none for `getHealth`, `getVersion`, `getSlot`, `getBlockHeight`, `getEpochInfo`, `getLatestBlockhash`, `isBlockhashValid`, `getGenesisHash` |
 | `carbium_das` | the ten DAS methods with one params object (Helius field names) | service |
 | `carbium_swap` | quote (with `user_pubkey`, a wallet on Carbium's fee list is quoted with no router fee; `xmm` 0 keeps the xMM venue out; `usd` true adds the USD values; `dex` pins up to 32 venue labels; `maxAccounts` caps the accounts; `integrator_fee_bps` with `integrator_fee_account` adds your own fee), prices, health, and `build`: one unsigned swap transaction for `user_pubkey`; with `fee_payer` (a payer on Carbium's list), a gasless swap into SOL that the payer and the wallet both sign, its answer carrying `feePayer`, `gaslessAdvanceLamports` and `gaslessReimburseLamports` | none, or service (quote scope) |

@@ -449,6 +449,49 @@ test('ws tail price sends the mints named as one object, none for the whole tabl
   assert.deepEqual(ws.seen.filter((s) => s.method === 'priceSubscribe').map((s) => s.params), [[{ mints: ['MintA', 'MintB'] }], null])
 })
 
+test('ws tail --count prints exactly that many when more notifications arrive in the same read (the rest were printed too)', async (t) => {
+  const ws = new FakeSocket('burst')
+  const url = await ws.start()
+  t.after(() => ws.stop())
+  const r = await runner(url, home())(['ws', 'tail', 'slot', '--count', '1', '--endpoint', url], ENV, undefined, 15_000)
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.stdout.trim().split('\n').length, 1, r.stdout)
+  assert.match(r.stderr, /closed after 1 notification\n/)
+  for (const tail of [['ws', 'tail', 'slot'], ['stream', 'tail', '--slots']]) for (const count of ['0', '-1', 'abc', '1.5']) {
+    const bad = await runner(url, home())([...tail, `--count=${count}`, '--endpoint', url], ENV, undefined, 15_000)
+    assert.equal(bad.status, 2, `${tail[0]} --count=${count}: ${bad.stderr}`)
+    assert.match(bad.stderr, /--count must be a whole number above 0/)
+  }
+  assert.equal(ws.seen.length, 1, 'no connection for a bad count')
+})
+
+test('dca --certified: the opening and the quote carry it, a quote without --cycles or --owner is refused before any call, and nothing carries it unasked', async (t) => {
+  const { door: d, run } = await door(t)
+  const open = ['dca', 'build', 'open', '--owner', 'o', '--in', 'a', '--out', 'b', '--cycles', '2', '--total', '10', '--frequency', 'daily', '--json']
+  const own = await run([...open, '--certified'], ENV)
+  assert.equal(own.status, 0, own.stderr)
+  assert.deepEqual((JSON.parse(own.stdout) as { signer?: unknown }).signer, { address: 's', certificate: 'Y2VydA==' })
+  assert.equal((await run(open, ENV)).status, 0)
+  assert.deepEqual(bodies(d, 'POST', '/dca/open').map((b) => b['certified']), [true, undefined])
+  const quote = ['dca', 'quote', 'a', 'b', '1']
+  for (const short of [['--certified'], ['--certified', '--cycles', '2'], ['--certified', '--owner', 'o']]) {
+    const r = await run([...quote, ...short], ENV)
+    assert.equal(r.status, 2, short.join(' '))
+    assert.match(r.stderr, /--certified needs --cycles and --owner/)
+  }
+  assert.equal((await run([...quote, '--certified', '--cycles', '2', '--owner', 'o'], ENV)).status, 0)
+  assert.equal((await run([...quote, '--owner', 'o'], ENV)).status, 0)
+  assert.deepEqual(d.seen.filter((s) => s.url.startsWith('/dca/quote')).map((s) => s.url), ['/dca/quote?inputMint=a&outputMint=b&amount=1&owner=o&certified=true&cycles=2', '/dca/quote?inputMint=a&outputMint=b&amount=1&owner=o'])
+})
+
+test('quote ends 1 when the answer gives a minimum under the slippage asked (it was printed as a good quote)', async (t) => {
+  const { run } = await door(t, { quoteLoose: true })
+  const r = await run(['quote', 'a', 'b', '1000'], ENV)
+  assert.equal(r.status, 1, r.stdout)
+  assert.match(r.stderr, /not used: the service answered a minimum of 1, under the 50 bps of slippage you asked/)
+  assert.equal(r.stdout, '')
+})
+
 test('plain output cuts no table cell, pads no column past 100, keeps a column that holds objects (err), and gives each list item under a key one bullet', async () => {
   const SIG = '5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYVCJjBRah7iCGHG3mjmpCCBzJ7eChxbtESf9UcJiKcLyH7rJg3wHq'
   assert.equal(SIG.length, 88)

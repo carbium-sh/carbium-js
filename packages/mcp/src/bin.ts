@@ -28,8 +28,7 @@ if (process.argv.includes('--version') || process.argv.includes('-v')) {
   process.exit(0)
 }
 
-const prefix = (k: string | undefined): string => (k ? k.slice(0, 11) : 'none')
-log(`v${VERSION}; service key ${apiKey ? prefix(apiKey) : 'none (public methods only, 30 calls a minute per IP address)'}; account key ${prefix(accountKey)}; writes ${allowWrites ? 'on' : 'off'}${carbiumShOnly ? '; carbium.sh tools only' : ''}`)
+log(`v${VERSION}; service key ${apiKey ? 'set' : 'none (public methods only, 30 calls a minute per IP address)'}; account key ${accountKey ? 'set' : 'none'}; writes ${allowWrites ? 'on' : 'off'}${carbiumShOnly ? '; carbium.sh tools only' : ''}`)
 
 const options = {
   ...(apiKey ? { apiKey } : {}),

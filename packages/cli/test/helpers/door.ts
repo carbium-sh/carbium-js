@@ -103,15 +103,15 @@ export class CliDoor {
   }
 }
 
-/** JSON-RPC subscriptions over WebSocket: 'notify' acks a subscribe and sends three notifications; 'revoke' acks, then closes 1008 key_revoked. */
+/** JSON-RPC subscriptions over WebSocket: 'notify' acks a subscribe and sends three notifications, 'burst' the same in one write; 'revoke' acks, then closes 1008 key_revoked. */
 export class FakeSocket {
   readonly seen: Array<{ method: string; params: unknown }> = []
   /** The handshake URL of each connection. */
   readonly urls: string[] = []
-  readonly #mode: 'notify' | 'revoke'
+  readonly #mode: 'notify' | 'burst' | 'revoke'
   #server: WebSocketServer | undefined
 
-  constructor(mode: 'notify' | 'revoke') {
+  constructor(mode: 'notify' | 'burst' | 'revoke') {
     this.#mode = mode
   }
 
@@ -133,7 +133,9 @@ export class FakeSocket {
         if (this.#mode === 'revoke') return void setTimeout(() => ws.close(1008, 'key_revoked'), 20)
         const price = (i: number): unknown => (i === 1 ? { snapshot: true, solUsd: 132.5, builtUnix: 1796900000, priced: 1, stale: 0, noroute: 0, total: 1, rows: [['MintA', 1.5, 900, 'So11111111111111111111111111111111111111112']] } : { snapshot: false, rows: [['MintA', null, null, null]] })
         const result = (i: number): unknown => (m.method === 'slotSubscribe' ? { slot: 10 + i, parent: 9 + i, root: i } : m.method === 'rootSubscribe' ? i : m.method === 'priceSubscribe' ? price(i) : { context: { slot: 10 + i }, value: { n: i } })
-        for (let i = 1; i <= 3; i++) setTimeout(() => ws.send(JSON.stringify({ jsonrpc: '2.0', method: m.method.replace(/Subscribe$/, 'Notification'), params: { subscription: sub, result: result(i) } })), 10 * i)
+        const notify = (i: number): void => ws.send(JSON.stringify({ jsonrpc: '2.0', method: m.method.replace(/Subscribe$/, 'Notification'), params: { subscription: sub, result: result(i) } }))
+        if (this.#mode === 'burst') return void setTimeout(() => { req.socket.cork(); for (let i = 1; i <= 3; i++) notify(i); req.socket.uncork() }, 10)
+        for (let i = 1; i <= 3; i++) setTimeout(() => notify(i), 10 * i)
       })
     })
     return `http://127.0.0.1:${server.address().port}`

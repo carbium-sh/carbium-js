@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { getAddressDecoder, getBase64Encoder, getCompiledTransactionMessageDecoder, getCompiledTransactionMessageEncoder, getTransactionDecoder } from '@solana/kit'
-import { createCarbium, swapBalanceRefusals, swapRefusals, type Quote, type SwapCheck } from '../dist/index.mjs'
+import { createCarbium, quoteRefusals, swapBalanceRefusals, swapRefusals, type Quote, type SwapCheck } from '../dist/index.mjs'
 import { PlantedServer, rpcOk } from './helpers/planted.ts'
 
 interface Fixture { name: string; user: string; feePayer?: string; quote: Quote; transaction: string }
@@ -91,6 +91,26 @@ function compact(m: Msg, flags: number, legs: number, bytes: number[]): void {
 
 test('each real swap the service builds passes, version 0 and 1, its integrator fee included when asked', () => {
   for (const f of swaps) assert.deepEqual(swapRefusals(f.transaction, check(f)), [], f.name)
+})
+
+test('a quote is held to what was asked: a lowered minimum, more input or another pair is refused (each passed, as the transaction was compared with the quote alone)', () => {
+  // Live answers of 24 Dec 2026: the fee off the input and off the output, an integrator fee, 0 and 43.21% of slippage.
+  for (const [bps, srcAmountIn, destAmountOut, minAmountOut] of [[50, '10000000', '604487', '601464'], [333, '1234567', '20402194', '19722801'], [333, '7777777', '7175995', '6937033'], [0, '999999', '1000392', '1000392'], [4321, '123456789', '19908', '11305'],
+    // By the guide's formulas, two fees off the output rounded apart: 3 units, the most there can be.
+    [100, '1', '504778', '499727'], [1, '1', '9993', '9989'], [1, '1', '9262868919', '9261942629']] as const) {
+    const asked = { src_mint: 'a', dst_mint: 'b', amount_in: srcAmountIn, slippage_bps: bps }
+    const quote = { srcAmountIn, destAmountOut, minAmountOut, inputMint: 'a', outputMint: 'b' }
+    assert.deepEqual(quoteRefusals(quote, asked), [], `${bps} bps`)
+    assert.deepEqual(quoteRefusals({ ...quote, minAmountOut: '1' }, asked), [`a minimum of 1, under the ${bps} bps of slippage you asked`])
+  }
+  const asked = { src_mint: 'a', dst_mint: 'b', amount_in: 1000, slippage_bps: 50 }
+  const quote = { srcAmountIn: '1000', destAmountOut: '1000000', minAmountOut: '995000', inputMint: 'a', outputMint: 'b' }
+  assert.deepEqual(quoteRefusals({ ...quote, minAmountOut: '994997' }, asked), [], 'the rounding of the service')
+  assert.equal(quoteRefusals({ ...quote, minAmountOut: '994996' }, asked).length, 1)
+  assert.deepEqual(quoteRefusals({ ...quote, srcAmountIn: '1001' }, asked), ['a quote that takes 1001, over the 1000 you asked'])
+  assert.deepEqual(quoteRefusals({ ...quote, srcAmountIn: '900' }, asked), [], 'a partial fill takes less')
+  assert.deepEqual(quoteRefusals({ ...quote, inputMint: 'x' }, asked), ['a quote of x to b, not the pair you asked for'])
+  assert.deepEqual(quoteRefusals({ ...quote, outputMint: 'x' }, asked), ['a quote of a to x, not the pair you asked for'])
 })
 
 test('a swap through Caracal is not refused: router venues 40 to 48 have no leg fields, 49 is refused', () => {

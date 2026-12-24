@@ -104,7 +104,7 @@ to empty it.
 | keys | `keys list`, `keys save <name>`, `keys create`, `keys rotate`, `keys revoke`, `keys delete`, `keys rename`, `keys scope`, `keys caps`, `keys allowlist`, `keys limits` | account (writes for changes) |
 | webhooks | `webhooks list\|get\|deliveries`, `webhooks create --key-id --url --address... --secret-file`, `update <id> [--url] [--address...] [--name] [--tx-status] [--key-id] [--auth-header-env VAR\|--clear-auth-header]`, `pause`, `resume`, `test`, `rotate --secret-file`, `delete` | account (writes for changes) |
 | account | `usage [--daily\|--hourly\|--latency\|--load\|--quote]`, `balance`, `account`, `account invoices\|payments\|crypto-intent`, `modules`, `modules enable <module>`, `plans` | account |
-| dca | `dca quote\|positions\|history\|position\|health`, `dca build open\|update\|withdraw\|close [--tx-out file]` | none |
+| dca | `dca quote\|positions\|history\|position\|health`, `dca build open\|update\|withdraw\|close [--tx-out file]`; `--certified` on `dca build open` and `dca quote` for a signer of the DCA's own | none |
 | tokens | `tokens lookup\|search\|batch\|image` | none |
 | local | `config list\|get\|set\|reset\|profiles\|use`, `completion bash\|zsh\|fish` | |
 
