@@ -5,7 +5,7 @@
 # third-party code) can get an npm publish token. Build and tests run in a job with no write token; the jsr job runs
 # jsr@0.14.3 and its own dependencies with an OIDC token JSR accepts. A cli release is the draft release.yml made: its
 # assets and their attestation are checked before npm. A version already on npm (the first ones, by hand) is not
-# published again, so the jobs after it still run.
+# published again, so the jobs after it still run. A vscode-v release is the editor extension's: vscode.yml publishes it.
 name: publish
 on:
   release:
@@ -13,6 +13,8 @@ on:
 permissions: {}
 jobs:
   build:
+    # every other job needs this one, so all are skipped with it
+    if: ${{ !startsWith(github.event.release.tag_name, 'vscode-v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

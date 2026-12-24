@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Refuses a push or a CI run whose commits carry internal files, API keys or internal addresses.
+# Refuses a push or a CI run whose commits carry internal files, API keys or internal addresses, or a packed editor
+# extension that carries them, a token, a private key, a home folder path or a file that is not part of the product.
 # Usage: scripts/leak-check.sh [git rev-list arguments]   (default: HEAD, every commit reachable from it)
+#        scripts/leak-check.sh --vsix FILE
 set -euo pipefail
 
 [ "$#" -gt 0 ] || set -- HEAD
@@ -34,10 +36,9 @@ if [ -r "$extra" ]; then
   grep -E -e "$text" </dev/null >/dev/null 2>&1 || compiles=$?
   [ "$compiles" -le 1 ] || stop "a pattern in $extra does not compile"
 fi
-commits=$(git rev-list "$@") || stop "cannot list the commits to check"
-objects=$(git rev-list --objects "$@") || stop "cannot list the objects to check"
 tmp=$(mktemp) || stop "cannot make a temporary file"
-trap 'rm -f "$tmp"' EXIT
+unpacked=
+trap 'rm -rf "$tmp" ${unpacked:+"$unpacked"}' EXIT
 
 bad=0
 refuse() { echo "leak-check: $1"; bad=1; }
@@ -51,6 +52,36 @@ hits() {
     done
   } | sort -n -u | tr '\n' ' ' || true
 }
+
+finish() { [ "$bad" -ne 0 ] || echo "leak-check: clean"; exit "$bad"; }
+
+if [ "$1" = --vsix ]; then
+  [ "$#" -eq 2 ] && [ -f "$2" ] || stop "--vsix takes one file"
+  paths+='|(^|/)([.]env[^/]*|[^/]*[.](map|node)|src|test|node_modules)(/|$)'
+  text+='|api-key[.][A-Za-z0-9_-]{8,}'
+  text+='|-----BEGIN [A-Z ]*PRIVATE KEY'
+  text+='|gh[pousr]_[A-Za-z0-9_]{30,}|github_pat_[A-Za-z0-9_]{30,}'
+  text+='|npm_[A-Za-z0-9]{36}'
+  text+='|ovsx(at|ap|tp|p)[_-][A-Za-z0-9-]{36,}'
+  text+='|(^|[^A-Za-z0-9._-])/home/[A-Za-z0-9._-]+'
+  names=$(unzip -Z1 "$2") || stop "cannot list $2"
+  while IFS= read -r name; do refuse "path that does not belong: $name"; done < <(printf '%s\n' "$names" | grep -a -i -E -e "$paths" || true)
+  while IFS= read -r name; do refuse "packed twice: $name"; done < <(printf '%s\n' "$names" | sort | uniq -d)
+  [ -z "$(printf '%s\n' "$names" | hits)" ] || refuse "a path name carries a key or an internal address"
+  [ "$bad" -eq 0 ] || finish
+  unpacked=$(mktemp -d) || stop "cannot make a temporary folder"
+  unzip -q "$2" -d "$unpacked" </dev/null || stop "cannot unpack $2"
+  while IFS= read -r -d '' file; do
+    name=${file#"$unpacked"/}
+    if [ -L "$file" ] || [ ! -r "$file" ]; then refuse "not a readable plain file: $name"; continue; fi
+    lines=$(hits <"$file")
+    [ -z "$lines" ] || refuse "$name: line $lines"
+  done < <(find "$unpacked" ! -type d -print0)
+  finish
+fi
+
+commits=$(git rev-list "$@") || stop "cannot list the commits to check"
+objects=$(git rev-list --objects "$@") || stop "cannot list the objects to check"
 
 # Path names, commit by commit: a file whose content is already known under another name is still listed.
 for commit in $commits; do
@@ -79,5 +110,4 @@ for arg in "$@"; do
   [ -z "$(git cat-file tag "$arg" | hits)" ] || refuse "tag ${arg:0:12}: its message carries a key or an internal address"
 done
 
-[ "$bad" -eq 0 ] && echo "leak-check: clean"
-exit "$bad"
+finish
