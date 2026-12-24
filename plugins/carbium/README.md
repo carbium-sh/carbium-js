@@ -25,7 +25,7 @@ For agents running with a service key, create a dedicated key with per-key caps 
 
 | Tool | Key | What it does |
 |---|---|---|
-| `carbium_docs_search` | None | Searches `carbium.sh/skill.md` and `llms.txt` for methods, limits, errors, and retry rules. |
+| `carbium_docs_search` | None | Searches Carbium's own guide for methods, limits, errors, and retry rules. |
 | `carbium_rpc` | None for 8 public methods; `CARBIUM_KEY` for all served read methods | Runs served Solana JSON-RPC read methods (`sendTransaction` is not offered). Keyless public methods: `getHealth`, `getVersion`, `getSlot`, `getBlockHeight`, `getEpochInfo`, `getLatestBlockhash`, `isBlockhashValid`, `getGenesisHash`. |
 | `carbium_swap` | None (30 calls/min/IP); once `CARBIUM_KEY` is set, that key with the quote scope and the account's Quote module | Fetches router `quote`, `prices`, `health`, or `build` (one unsigned router transaction for `user_pubkey`; with `fee_payer`, a payer on Carbium's list, a gasless router transaction into SOL that the payer and the wallet both sign, returning `feePayer`, `gaslessAdvanceLamports`, and `gaslessReimburseLamports`). |
 | `carbium_das` | `CARBIUM_KEY` | Queries ten DAS methods using Helius-compatible field names (1 credit per call). |

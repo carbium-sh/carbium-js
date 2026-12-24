@@ -309,6 +309,14 @@ test('DCA API: ok:false bodies become dca errors with their code, bigint amounts
   await assert.rejects(d.health(), isKind('dca', (e) => e.message === 'HTTP 502' && e.retryable))
 })
 
+test('a DCA call refused with internal or swap_tag_not_applied is retryable, with HTTP 200 and with its own status', async (t) => {
+  const s = new PlantedServer([[200, 'internal'], [500, 'internal'], [200, 'swap_tag_not_applied'], [200, 'same_mint']].map(([status, err]) => ({ status: status as number, body: { ok: false, err } })))
+  t.after(() => s.stop())
+  const d = new CarbiumDca({ baseUrl: await s.start() })
+  for (const [code, retryable] of [['internal', true], ['internal', true], ['swap_tag_not_applied', true], ['same_mint', false]] as const)
+    await assert.rejects(d.quote({ inputMint: 'a', outputMint: 'b', amount: '5' }), isKind('dca', (e) => e.code === code && e.retryable === retryable))
+})
+
 test('DCA send: the body holds exactly the two documented fields; an extra field from an untyped caller is not sent', async (t) => {
   const s = new PlantedServer([{ status: 200, body: { ok: true, kind: 'open', signature: 'sig', sent: true, position: 'p' } }])
   t.after(() => s.stop())

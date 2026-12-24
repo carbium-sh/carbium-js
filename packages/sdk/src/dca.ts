@@ -17,7 +17,7 @@ export interface DcaOptions {
   timeoutMs?: number
 }
 
-const RETRYABLE = new Set(['rate_limited', 'rate_limited_open', 'rpc_unavailable', 'quote_unavailable', 'door_busy'])
+const RETRYABLE = new Set(['rate_limited', 'rate_limited_open', 'rpc_unavailable', 'quote_unavailable', 'door_busy', 'swap_tag_not_applied', 'internal'])
 
 function dcaError(a: HttpAnswer, method: string): CarbiumError {
   const body = typeof a.json === 'object' && a.json !== null ? (a.json as Record<string, unknown>) : {}
@@ -105,7 +105,7 @@ export class CarbiumDca {
   close(request: DcaCloseRequest, options: { signal?: AbortSignal } = {}): Promise<DcaBuild> {
     return this.#call('close', 'POST', '/close', request, options.signal)
   }
-  /** POST /send: relays a transaction this API built once the owner's wallet signed it. Never retried by the SDK. */
+  /** POST /send: relays a transaction this API built once the owner's wallet signed it. Never retried by the SDK: after `internal` or `dca_unavailable`, read the position before you send again. */
   send(request: DcaSendRequest, options: { signal?: AbortSignal } = {}): Promise<DcaSent> {
     const { txn_base64, built_txn_base64 } = request // only the documented fields go out
     return this.#call('send', 'POST', '/send', { txn_base64, built_txn_base64 }, options.signal)

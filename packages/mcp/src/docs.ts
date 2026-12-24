@@ -1,6 +1,6 @@
 import { checkEndpoint } from '@carbium/sdk'
 
-/** A keyless search over carbium.sh/skill.md and llms.txt, fetched on first use and split by heading. */
+/** A keyless search over Carbium's own guide (its index, its area files, llms.txt and the DCA guide), fetched on first use and split by heading. */
 export interface DocSection {
   source: string
   trail: string
@@ -13,15 +13,54 @@ export interface DocsSearchResult {
   indexed: number
 }
 
-export const DEFAULT_DOCS_URLS: readonly string[] = ['https://carbium.sh/skill.md', 'https://carbium.sh/llms.txt']
+export const DEFAULT_DOCS_URLS: readonly string[] = [
+  'https://carbium.sh/skill.md',
+  ...['rpc', 'das', 'quote', 'stream', 'websocket', 'webhooks', 'account'].map((area) => `https://carbium.sh/skill/${area}.md`),
+  'https://carbium.sh/llms.txt',
+  'https://carbium.io/docs/dca/skill.md',
+]
 const SECTION_MAX_CHARS = 4000
 const REFRESH_MS = 6 * 60 * 60 * 1000
+const RETRY_MS = 60_000
+
+/** One guide file as sections: a heading opens one (a # line inside a code block does not), and a long one is kept in parts cut at line breaks. */
+function split(text: string, source: string): DocSection[] {
+  const sections: DocSection[] = []
+  const trail: string[] = []
+  let heading = source
+  let buf: string[] = []
+  let code = false
+  const flush = (): void => {
+    let rest = buf.join('\n').trim()
+    buf = []
+    const path = [...trail, heading].filter((t, i, a) => t && a.indexOf(t) === i).join(' > ')
+    while (rest) {
+      const at = rest.length > SECTION_MAX_CHARS ? rest.lastIndexOf('\n', SECTION_MAX_CHARS) : rest.length
+      const end = at > 0 ? at : SECTION_MAX_CHARS
+      sections.push({ source, trail: path, text: rest.slice(0, end) })
+      rest = rest.slice(end).replace(/^\n/, '')
+    }
+  }
+  for (const line of text.split('\n')) {
+    if (/^\s*```/.test(line)) code = !code
+    const m = code ? null : /^(#{1,4})\s+(.*)$/.exec(line)
+    if (m) {
+      flush()
+      const level = m[1]!.length
+      trail.splice(level - 1)
+      heading = m[2]!.trim()
+      trail[level - 1] = heading
+    } else buf.push(line)
+  }
+  flush()
+  return sections
+}
 
 export class DocsIndex {
   readonly #urls: readonly string[]
   readonly #fetch: typeof fetch
-  #sections: DocSection[] = []
-  #fetchedAt = 0
+  readonly #files = new Map<string, { sections: DocSection[]; at: number }>()
+  #retryAt = 0
   #loading: Promise<void> | undefined
 
   constructor(options: { urls?: readonly string[]; fetch?: typeof fetch } = {}) {
@@ -30,40 +69,23 @@ export class DocsIndex {
     this.#fetch = options.fetch ?? globalThis.fetch
   }
 
-  async #load(): Promise<void> {
-    const sections: DocSection[] = []
-    for (const url of this.#urls) {
+  /** Reads each file named; one that fails keeps the copy held, if any, and is asked again after a minute. */
+  async #load(urls: readonly string[]): Promise<void> {
+    const read = await Promise.allSettled(urls.map(async (url) => {
       const res = await this.#fetch(url, { signal: AbortSignal.timeout(10_000), headers: { accept: 'text/markdown, text/plain' } })
       if (!res.ok) throw new Error(`${url} answered ${res.status}`)
-      const text = await res.text()
-      const source = new URL(url).pathname.replace(/^\//, '')
-      const trail: string[] = []
-      let heading = source
-      let buf: string[] = []
-      const flush = (): void => {
-        const body = buf.join('\n').trim()
-        if (body) sections.push({ source, trail: [...trail, heading].filter((t, i, a) => a.indexOf(t) === i).join(' > '), text: body })
-        buf = []
-      }
-      for (const line of text.split('\n')) {
-        const m = /^(#{1,4})\s+(.*)$/.exec(line)
-        if (m) {
-          flush()
-          const level = m[1]!.length
-          trail.splice(level - 1)
-          heading = m[2]!.trim()
-          trail[level - 1] = heading
-        } else buf.push(line)
-      }
-      flush()
-    }
-    this.#sections = sections
-    this.#fetchedAt = Date.now()
+      this.#files.set(url, { sections: split(await res.text(), new URL(url).pathname.replace(/^\//, '')), at: Date.now() })
+    }))
+    const failed = read.find((r) => r.status === 'rejected')
+    if (failed) this.#retryAt = Date.now() + RETRY_MS
+    if (failed && !this.#files.size) throw failed.reason
   }
 
   async ensure(): Promise<void> {
-    if (this.#sections.length && Date.now() - this.#fetchedAt < REFRESH_MS) return
-    this.#loading ??= this.#load().finally(() => (this.#loading = undefined))
+    const now = Date.now()
+    const due = this.#urls.filter((url) => now - (this.#files.get(url)?.at ?? -Infinity) >= REFRESH_MS)
+    if (!due.length || (this.#files.size && now < this.#retryAt)) return
+    this.#loading ??= this.#load(due).finally(() => (this.#loading = undefined))
     await this.#loading
   }
 
@@ -72,7 +94,9 @@ export class DocsIndex {
     const terms = query.toLowerCase().split(/[^a-z0-9_.-]+/i).filter((t) => t.length > 1)
     const phrase = query.toLowerCase().trim()
     const exact = /^[A-Za-z][A-Za-z0-9_]{3,}$/.test(query.trim()) ? query.trim() : undefined
-    const scored = this.#sections
+    const files = [...this.#files.values()]
+    const sections = this.#urls.flatMap((url) => this.#files.get(url)?.sections ?? [])
+    const scored = sections
       .map((s) => {
         const lower = s.text.toLowerCase()
         const trail = s.trail.toLowerCase()
@@ -90,13 +114,9 @@ export class DocsIndex {
       .sort((a, b) => b.score - a.score)
       .slice(0, Math.max(1, Math.min(6, limit)))
     return {
-      sections: scored.map(({ s, score }) => {
-        const over = s.text.length > SECTION_MAX_CHARS
-        const text = over ? s.text.slice(0, s.text.lastIndexOf('\n', SECTION_MAX_CHARS) > 0 ? s.text.lastIndexOf('\n', SECTION_MAX_CHARS) : SECTION_MAX_CHARS) : s.text
-        return { ...s, text, score, ...(over ? { truncated: true as const } : {}) }
-      }),
-      fetchedAt: new Date(this.#fetchedAt).toISOString(),
-      indexed: this.#sections.length,
+      sections: scored.map(({ s, score }) => ({ ...s, score })),
+      fetchedAt: new Date(Math.min(...files.map((f) => f.at))).toISOString(),
+      indexed: sections.length,
     }
   }
 }
