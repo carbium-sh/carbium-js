@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "paths": { "ai": ["../node_modules/ai6/dist/index.d.ts"] } },
+  "include": ["../src", "./types.ts"]
+}

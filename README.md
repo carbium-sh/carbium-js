@@ -7,6 +7,7 @@ Carbium's JavaScript and TypeScript packages for Solana on [services.carbium.sh]
 | [`@carbium/sdk`](packages/sdk) | Typed client for RPC, DAS, WebSocket subscriptions, Carbon Stream (Yellowstone gRPC), quote and swap, the account API, webhook signature checks, the DCA API and the token API |
 | [`carbium`](packages/cli) | The command line: sign in, service keys, RPC and DAS by method name, quotes and unsigned swap builds, prices, WebSocket and Carbon Stream tails, webhooks, usage, DCA and token lookups |
 | [`@carbium/mcp`](packages/mcp) | An MCP server for Claude Code, Cursor, VS Code, Codex and any MCP client: RPC reads, DAS, quotes, prices, unsigned swap and DCA builds, token lookups, Carbium's docs and the account API |
+| [`@carbium/ai-sdk`](packages/ai-sdk) | Tools for the AI SDK: live quotes, token prices and unsigned transactions with no key, wallet holdings and RPC reads with one |
 
 Docs: https://carbium.sh/docs. The machine-readable guide is https://carbium.sh/skill.md.
 
@@ -14,6 +15,7 @@ Install them from npm:
 
 ```sh
 npm install @carbium/sdk      # the SDK, also on JSR: deno add jsr:@carbium/sdk
+npm install @carbium/ai-sdk ai zod   # the tools for the AI SDK
 npm install -g carbium        # the command line; binaries, Homebrew and Scoop: https://carbium.sh/sdk/cli
 npx -y @carbium/mcp           # the MCP server, started by your MCP client: https://carbium.sh/sdk/mcp
 ```
@@ -36,8 +38,8 @@ pnpm test
 ```
 
 `pnpm install` sets `core.hooksPath` to `hooks`, whose pre-push hook runs `scripts/leak-check.sh` on every pushed ref.
-Versions are bumped and releases cut by the maintainers only; a GitHub release tagged `sdk-vX.Y.Z`, `cli-vX.Y.Z` or
-`mcp-vX.Y.Z` publishes that package.
+Versions are bumped and releases cut by the maintainers only; a GitHub release tagged `sdk-vX.Y.Z`, `cli-vX.Y.Z`,
+`mcp-vX.Y.Z` or `ai-sdk-vX.Y.Z` publishes that package.
 
 ## Privacy and support
 

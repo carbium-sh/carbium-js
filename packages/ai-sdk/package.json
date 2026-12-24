@@ -1,0 +1,39 @@
+{
+  "name": "@carbium/ai-sdk",
+  "version": "0.1.0",
+  "description": "Solana tools for the AI SDK: live router quotes, token prices, unsigned transactions, wallet holdings and RPC reads. Quotes need no key",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "repository": { "type": "git", "url": "git+https://github.com/carbium-sh/carbium-js.git", "directory": "packages/ai-sdk" },
+  "homepage": "https://carbium.sh/sdk/ai-sdk",
+  "bugs": "https://github.com/carbium-sh/carbium-js/issues",
+  "keywords": ["ai", "ai-sdk", "vercel-ai-sdk", "tools", "tool-calling", "ai-agent", "solana", "solana-api", "solana-rpc", "quote-api", "router", "defi", "das", "carbium"],
+  "engines": { "node": ">=22.12" },
+  "files": ["dist", "README.md", "LICENSE"],
+  "publishConfig": { "access": "public" },
+  "exports": { ".": { "types": "./dist/index.d.mts", "default": "./dist/index.mjs" }, "./package.json": "./package.json" },
+  "dependencies": {
+    "@carbium/sdk": "workspace:^"
+  },
+  "peerDependencies": {
+    "ai": "^6.0.0 || ^7.0.0",
+    "zod": "^3.25.76 || ^4.1.8"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json && tsc -p test/tsconfig.ai6.json",
+    "test": "pnpm build && node --test --test-concurrency=1 --test-timeout=60000 'test/*.test.ts'",
+    "lint": "publint --strict && attw --pack . --profile esm-only"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.5",
+    "@types/node": "22.20.5",
+    "ai": "7.1.18",
+    "ai6": "npm:ai@6.0.352",
+    "publint": "0.3.25",
+    "tsdown": "0.23.7",
+    "typescript": "7.0.2",
+    "zod": "4.6.7"
+  }
+}
