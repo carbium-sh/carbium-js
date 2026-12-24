@@ -1,6 +1,6 @@
 import { checkEndpoint } from './endpoint.ts'
 import { CarbiumError, isCarbiumError, type CarbiumErrorInit, type CarbiumErrorKind } from './errors.ts'
-import { backoffDelayMs, decideRetry, serverHintMs, type RetryOptions, type RetryPlan } from './retry.ts'
+import { backoffDelayMs, decideRetry, HISTORY_UNAVAILABLE, serverHintMs, type RetryOptions, type RetryPlan } from './retry.ts'
 import { METHODS } from './rpc/methods.gen.ts'
 import { VERSION } from './version.ts'
 
@@ -147,7 +147,16 @@ export function refuseRedirect(res: Response, method: string): void {
   }
 }
 
+/** The wait before attempt + 1, or undefined when the call ends here: no plan, no attempt left, or a hint over maxHintMs. */
+function nextWait(retry: RetryOptions | false, plan: RetryPlan | null, attempt: number, hintMs?: number): number | undefined {
+  if (retry === false || plan === null || attempt >= Math.min(retry.maxAttempts ?? plan.maxAttempts, plan.maxAttempts)) return undefined
+  if (hintMs !== undefined && hintMs > (retry.maxHintMs ?? 30_000)) return undefined
+  return backoffDelayMs(plan, attempt, hintMs, retry.random ?? Math.random)
+}
+
 interface Answer {
+  /** The attempt this answer came on, 1 for the first. */
+  attempt: number
   status: number
   body: unknown
   headers: Headers
@@ -204,7 +213,9 @@ export class JsonRpcTransport {
    * One JSON-RPC batch, 1 to 100 calls, answered in order. Refused locally before sending when it breaks a door rule:
    * a method that never batches, DAS mixed with other planes, more than two permit methods, more than one compute permit
    * call (simulateTransaction, sendTransaction with preflight), more than two getBlock calls, or a body over the cap.
-   * A door refusal of the whole batch throws; a per-call error comes back as { ok: false, error }.
+   * A door refusal of the whole batch throws; a per-call error comes back as { ok: false, error }. The two such errors the
+   * guide says to send again (a history page's HISTORY_INDEX_UNAVAILABLE and `das upstream timed out`, both uncharged) are
+   * sent again alone under the retry options, unless the batch holds a sendTransaction. Answers in hand are never lost to that.
    */
   async batch(calls: ReadonlyArray<JsonRpcCall>, options: CallOptions = {}): Promise<BatchResult[]> {
     if (calls.length === 0 || calls.length > LIMITS.maxBatch) {
@@ -228,39 +239,57 @@ export class JsonRpcTransport {
     if (blocks > LIMITS.maxGetBlockPerBatch) throw new CarbiumError({ kind: 'request', message: `a batch holds at most ${LIMITS.maxGetBlockPerBatch} getBlock calls, not ${blocks}: split it` })
     const firstId = this.#nextId
     this.#nextId += calls.length
-    const body = JSON.stringify(calls.map((c, i) => (c.params === undefined ? { jsonrpc: '2.0', id: firstId + i, method: c.method } : { jsonrpc: '2.0', id: firstId + i, method: c.method, params: c.params })))
+    const sent = calls.map((c, i) => (c.params === undefined ? { jsonrpc: '2.0', id: firstId + i, method: c.method } : { jsonrpc: '2.0', id: firstId + i, method: c.method, params: c.params }))
     const label = calls.some((c) => c.method === 'sendTransaction') ? 'sendTransaction' : `batch(${calls[0]?.method})`
-    const a = await this.#send(body, label, options, true)
+    let a = await this.#send(JSON.stringify(sent), label, options, true)
     if (!Array.isArray(a.body)) {
       const err = (a.body as RpcAnswer | null)?.error
       throw err ? rpcError(label, a.status, err, a.headers).error : new CarbiumError({ kind: 'upstream', httpStatus: a.status, message: 'the door answered a batch with a single object' })
     }
     const answers = a.body as RpcAnswer[]
     const first = answers[0]?.error
-    if (first && answers.length > 0 && answers.every((el) => el?.error && el.error.code === first.code && dataField(el.error.data, 'reason') !== undefined && dataField(el.error.data, 'reason') === dataField(first.data, 'reason'))) {
+    if (first && dataField(first.data, 'reason') !== HISTORY_UNAVAILABLE && answers.every((el) => el?.error && el.error.code === first.code && dataField(el.error.data, 'reason') !== undefined && dataField(el.error.data, 'reason') === dataField(first.data, 'reason'))) {
       throw rpcError(label, a.status, first, a.headers).error // the door refused the whole batch: every element carries the same refusal
     }
-    const byId = new Map<number, RpcAnswer>()
-    for (const el of answers) if (typeof el?.id === 'number') byId.set(el.id, el)
-    return calls.map((c, i) => {
-      const el = byId.get(firstId + i)
-      if (!el) return { ok: false, error: new CarbiumError({ kind: 'upstream', method: c.method, httpStatus: a.status, message: 'no answer for this batch element' }) }
-      if (el.error) return { ok: false, error: rpcError(c.method, a.status, el.error, a.headers).error }
-      return { ok: true, result: el.result }
-    })
+    const out: BatchResult[] = calls.map((c) => ({ ok: false, error: new CarbiumError({ kind: 'upstream', method: c.method, httpStatus: a.status, message: 'no answer for this batch element' }) }))
+    let asked = new Set(calls.keys())
+    for (;;) {
+      const again = new Set<number>()
+      let wait = 0
+      for (const el of a.body as RpcAnswer[]) {
+        const i = typeof el?.id === 'number' ? el.id - firstId : -1
+        const call = calls[i]
+        if (!call || !asked.has(i)) continue // a resend answers only the calls it holds
+        if (!el.error) {
+          if ('result' in el) out[i] = { ok: true, result: el.result } // neither: malformed, the call keeps the error it has
+          continue
+        }
+        const { error, plan } = rpcError(call.method, a.status, el.error, a.headers)
+        out[i] = { ok: false, error }
+        const ms = error.code === -32011 && label !== 'sendTransaction' ? nextWait(options.retry ?? this.#retry, plan, a.attempt, error.retryAfterMs) : undefined
+        if (ms === undefined) continue
+        again.add(i)
+        wait = Math.max(wait, ms)
+      }
+      if (again.size === 0) return out
+      try {
+        await sleep(wait, options.signal)
+        a = await this.#send(JSON.stringify(sent.filter((_, i) => again.has(i))), 'batch', options, true, a.attempt + 1)
+      } catch {
+        return out // a failed resend or an abort: the answers in hand stand, and each failed call keeps its own error
+      }
+      if (!Array.isArray(a.body)) return out
+      asked = again
+    }
   }
 
-  async #send(body: string, method: string, options: CallOptions, isBatch: boolean): Promise<Answer> {
+  async #send(body: string, method: string, options: CallOptions, isBatch: boolean, attempt = 1): Promise<Answer> {
     const bytes = new TextEncoder().encode(body).byteLength
     if (bytes > LIMITS.bodyMaxBytes) throw new CarbiumError({ kind: 'request', method, message: `request body is ${bytes} bytes; the cap is ${LIMITS.bodyMaxBytes}: split the batch or narrow the call` })
     const retry = options.retry ?? this.#retry
-    const userMax = retry === false ? 1 : retry.maxAttempts
-    const maxHintMs = retry === false ? 0 : (retry.maxHintMs ?? 30_000)
-    const random = retry === false ? Math.random : (retry.random ?? Math.random)
     const headers: Record<string, string> = { 'content-type': 'application/json', 'solana-client': `js/@carbium/sdk@${VERSION}` }
     if (this.#apiKey !== undefined) headers['x-api-key'] = this.#apiKey
-    const stop = (plan: RetryPlan | null, attempt: number): boolean => plan === null || attempt >= (userMax === undefined ? plan.maxAttempts : Math.min(userMax, plan.maxAttempts))
-    for (let attempt = 1; ; attempt++) {
+    for (; ; attempt++) {
       let res: Response
       let text: string
       const signals: AbortSignal[] = [AbortSignal.timeout(this.#timeoutMs)]
@@ -274,8 +303,9 @@ export class JsonRpcTransport {
         if (isCarbiumError(cause)) throw cause // a refused redirect: final
         // a network error or a timeout, with no answer: 4 attempts for a read (skill.md), none for a send
         const plan = decideRetry({ method, httpStatus: 0, code: null, message: '', data: undefined })
-        if (stop(plan, attempt)) throw new CarbiumError({ kind: 'transport', method, message: cause instanceof Error ? cause.message : 'request failed', retryable: plan !== null, cause })
-        await sleep(backoffDelayMs(plan as RetryPlan, attempt, undefined, random), options.signal)
+        const wait = nextWait(retry, plan, attempt)
+        if (wait === undefined) throw new CarbiumError({ kind: 'transport', method, message: cause instanceof Error ? cause.message : 'request failed', retryable: plan !== null, cause })
+        await sleep(wait, options.signal)
         continue
       }
       let parsed: unknown
@@ -284,16 +314,16 @@ export class JsonRpcTransport {
       } catch {
         parsed = undefined
       }
-      const answer: Answer = { status: res.status, body: parsed, headers: res.headers }
+      const answer: Answer = { attempt, status: res.status, body: parsed, headers: res.headers }
       if (res.status === 200 && typeof parsed === 'object' && parsed !== null) {
         if (Array.isArray(parsed) || isBatch) return answer // per-element errors are the caller's
         const err = (parsed as RpcAnswer).error
         if (!err) return answer
         // a method-level error at 200: retried only on the rows the policy names
         const r = rpcError(method, 200, err, res.headers, options.minContextSlot)
-        if (stop(r.plan, attempt)) return answer
-        if (r.error.retryAfterMs !== undefined && r.error.retryAfterMs > maxHintMs) return answer // not waited for, as on the other paths
-        await sleep(backoffDelayMs(r.plan as RetryPlan, attempt, r.error.retryAfterMs, random), options.signal)
+        const wait = nextWait(retry, r.plan, attempt, r.error.retryAfterMs)
+        if (wait === undefined) return answer
+        await sleep(wait, options.signal)
         continue
       }
       const errBody = Array.isArray(parsed) ? (parsed[0] as RpcAnswer | undefined)?.error : typeof parsed === 'object' && parsed !== null ? (parsed as RpcAnswer).error : undefined
@@ -302,9 +332,9 @@ export class JsonRpcTransport {
         throw new CarbiumError({ kind: 'upstream', method, httpStatus: 200, message: `malformed JSON-RPC answer: ${text.trim().slice(0, 120) || 'empty body'}`, ...(rid ? { requestId: rid } : {}) })
       }
       const r = rpcError(method, res.status, errBody ?? { message: text.trim().slice(0, 200) || `HTTP ${res.status}` }, res.headers)
-      if (stop(r.plan, attempt)) throw r.error
-      if (r.error.retryAfterMs !== undefined && r.error.retryAfterMs > maxHintMs) throw r.error
-      await sleep(backoffDelayMs(r.plan as RetryPlan, attempt, r.error.retryAfterMs, random), options.signal)
+      const wait = nextWait(retry, r.plan, attempt, r.error.retryAfterMs)
+      if (wait === undefined) throw r.error
+      await sleep(wait, options.signal)
     }
   }
 }

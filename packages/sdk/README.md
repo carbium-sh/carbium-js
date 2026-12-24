@@ -65,12 +65,12 @@ JavaScript); token amounts and quote-plane amounts are decimal strings and stay 
 
 Token scans (`getTokenAccountsByOwner`, `getTokenAccountsByDelegate`) are billed by rows, 1 credit for 20 then 1 per row,
 up to 9,981 credits; `getProgramAccounts` costs 10; a `getTransactionsForAddress` walk costs 1 plus 1 per upstream call
-after the first, up to 1,025 at `limit` 1000. Name a mint, keep `limit` small, and read the method notes at https://carbium.sh/skill.md before running
+after the first, up to 1,025 at `limit` 1000. Name a mint, keep `limit` small, and read the method notes at https://carbium.sh/skill/rpc.md before running
 one in a loop.
 
 Quote with `quote`. The old REST path `GET /cq1/quote` is no longer offered, and with it went `carbium.cq1Quote`,
 `JsonRpcTransport.cq1Quote`, the `Cq1Quote` and `Cq1QuoteParams` types and `carbium quote --rest`; to move off it, see
-"Moving off `GET /cq1/quote`" in https://carbium.sh/skill.md.
+"Moving off `GET /cq1/quote`" in https://carbium.sh/skill/quote.md.
 
 ### Swap: quote, build, sign with your own wallet, send
 
@@ -159,11 +159,12 @@ load two copies of the class).
 | `requestId` | `x-request-id`, to quote to support |
 | `data` | `error.data` as served |
 
-The retry policy is the one published in skill.md and applies to every HTTP call on services.carbium.sh: wait the larger of the server's hint
+The retry policy is the one published at https://carbium.sh/skill/account.md ("One retry and backoff policy") and applies to every HTTP call on services.carbium.sh: wait the larger of the server's hint
 (`retry-after-ms`, else `retryAfterMs` in the error's data, else `Retry-After`) and 250 ms doubling to 4 s, plus up to 250 ms of jitter; a hint is never cut, and a hint over `maxHintMs` (30 s by default) is not waited for: the error comes back at once with it in `retryAfterMs`;
 at most 4 attempts unless the published row says otherwise; a 500, 502, 503 or 504 on a read is retried (a 504 once), except a 502 `response too large`, a 504 `upstream_slow` and the 503s that say no quote service stands behind the endpoint (`quote upstream not configured`, `swap upstream not configured`, `quote plane upstream not configured`). `sendTransaction`, 401, 402 (credits exhausted), 403, bad params (apart from `getTransactionsForAddress`'s `-32602` "the walk read no history", which is retried), unknown methods and every
 answer marked `retryable: false` are never retried. `createCarbium({ retry: false })` turns retries off, and
-`{ retry: { maxAttempts } }` lowers the attempt count. Keys never appear in error messages, data or logs.
+`{ retry: { maxAttempts } }` lowers the attempt count. In a batch, a call that comes back with `HISTORY_INDEX_UNAVAILABLE` or `das upstream timed out`
+(neither is charged) is sent again alone within the same attempts, unless the batch holds a `sendTransaction`; if it still fails, its error stays in its own result. Keys never appear in error messages, data or logs.
 
 ## WebSocket subscriptions
 
@@ -189,7 +190,7 @@ disconnect: `onReseed` fires after every reconnect so you re-read what you may h
 `stream_gap_reseed_required`). `signatureSubscribe` fires once; after a reconnect, check `getSignatureStatuses`.
 
 The key travels in the `Sec-WebSocket-Protocol` handshake header by default, which works in browsers and Node. In
-Node you may pass the `ws` package (`new CarbiumSocket({ apiKey, WebSocket: ws, carrier: 'header' })`) to use the
+Node you may pass the `ws` package, 8.23.0 or later (`new CarbiumSocket({ apiKey, WebSocket: ws, carrier: 'header' })`) to use the
 `x-api-key` header and see handshake refusals by status. Any key used in a browser is visible to that page's user.
 
 ## Carbon Stream (Yellowstone gRPC, Node only)
@@ -255,7 +256,7 @@ Groups: `keys` (list, create, rotate, revoke, delete, rename, setScope, setCaps,
 (list, get, deliveries, create, update, delete, rotateSecret, test), `usage` (daily, perKey, load, hourly, latency, quote),
 `account` (get, balance, invoices, payments, modules, cryptoIntent, createCryptoIntent), `modules.enableFree`, `self`,
 `activity`. With a full key, `createCryptoIntent` buys credits on the running paid plan in USDC or USDT: before your
-wallet signs its `tx`, check it as step 3 of the crypto-intent steps at https://carbium.sh/skill.md says, with `blocks` in
+wallet signs its `tx`, check it as step 3 of the crypto-intent steps at https://carbium.sh/skill/account.md says, with `blocks` in
 place of `months` (its one `TransferChecked` moves the plan's `amount_minor` from `GET /v1/plans` × `blocks` × 10,000 to
 the token account of Carbium's wallet as the guide prints it, never the answer's own amount or recipient). Plans,
 modules, card payments and making account keys stay on the dashboard.

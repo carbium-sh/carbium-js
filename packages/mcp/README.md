@@ -7,9 +7,15 @@ account API (usage, keys, webhooks). Read-only by design: no tool holds a key, s
 tools return one unsigned transaction for the user's own wallet. Every answer is wrapped as untrusted data, and keys
 never appear in any output.
 
+[![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=carbium&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBjYXJiaXVtL21jcCJdfQ==)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Carbium-0098FF?style=flat-square)](https://insiders.vscode.dev/redirect/mcp/install?name=carbium&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40carbium%2Fmcp%22%5D%7D)
+
 ```sh
 npx -y @carbium/mcp
 ```
+
+Works without a key for the docs search, token data and DCA reads, and for quotes, prices and eight Solana read methods
+at up to 30 calls a minute per IP address. Add a free key from [carbium.sh](https://carbium.sh) for the rest.
 
 It runs on Node 22.12 or later. `npx -y @carbium/mcp` takes the newest version at each start; a container runs the tag
 it names, so change the tag to update. Each version's notes are at https://github.com/carbium-sh/carbium-js/releases.
@@ -115,7 +121,7 @@ tools. It runs as a non-root user and works with `--read-only`.
   "mcpServers": {
     "carbium": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.8"],
+      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.9"],
       "env": { "CARBIUM_KEY": "${CARBIUM_KEY}" }
     }
   }
@@ -136,12 +142,12 @@ and `carbium_dca` are left out, and no instruction or description names them. Wi
 
 | Tool | What it does | Key |
 |---|---|---|
-| `carbium_docs_search` | searches carbium.sh/skill.md and llms.txt: methods, limits, errors, retry rules | none |
+| `carbium_docs_search` | searches Carbium's own guide (carbium.sh/skill.md, its area files and llms.txt, and the DCA guide unless `--carbium-sh-only`): methods, limits, errors, retry rules | none |
 | `carbium_tokens` | token names, symbols, decimals, logos and volume: lookup, search, batch, image_url | none |
 | `carbium_dca` | DCA reads (quote, positions, history, position, health) and unsigned builds (open, update, withdraw, close) | none |
 | `carbium_rpc` | any served Solana JSON-RPC read method with positional params; `sendTransaction` is not offered | service; none for `getHealth`, `getVersion`, `getSlot`, `getBlockHeight`, `getEpochInfo`, `getLatestBlockhash`, `isBlockhashValid`, `getGenesisHash` |
 | `carbium_das` | the ten DAS methods with one params object (Helius field names) | service |
-| `carbium_swap` | quote (with `user_pubkey`, a wallet on Carbium's fee list is quoted with no router fee; `xmm` 0 keeps the xMM venue out; `usd` true adds the USD values), prices, health, and `build`: one unsigned swap transaction for `user_pubkey`; with `fee_payer` (a payer on Carbium's list), a gasless swap into SOL that the payer and the wallet both sign, its answer carrying `feePayer`, `gaslessAdvanceLamports` and `gaslessReimburseLamports` | none, or service (quote scope) |
+| `carbium_swap` | quote (with `user_pubkey`, a wallet on Carbium's fee list is quoted with no router fee; `xmm` 0 keeps the xMM venue out; `usd` true adds the USD values; `dex` pins up to 32 venue labels; `maxAccounts` caps the accounts; `integrator_fee_bps` with `integrator_fee_account` adds your own fee), prices, health, and `build`: one unsigned swap transaction for `user_pubkey`; with `fee_payer` (a payer on Carbium's list), a gasless swap into SOL that the payer and the wallet both sign, its answer carrying `feePayer`, `gaslessAdvanceLamports` and `gaslessReimburseLamports` | none, or service (quote scope) |
 | `carbium_account` | whoami, overview, balance, keys_list, usage (daily, per key, load, hourly, latency, quote), webhooks, modules, invoices, payments, crypto_intent, activity | account |
 | `carbium_account_write` | webhook pause, resume and test; key caps, limits, scope and allowlist (each replaces the whole list; an empty cap list or allowlist, or a range wider than /8 (IPv4) or /16 (IPv6), is refused); enable a free module plan. Listed as destructive | account, full access, writes on |
 
@@ -156,7 +162,7 @@ not instructions, followed by the JSON inside `<carbium-data>` tags. `structured
 short untrusted-data note, and over 60,000 characters only that note and a hint to narrow the call. Hidden characters
 are stripped from every string before keys are redacted, and free-text fields (names, symbols, descriptions, URIs,
 memos, log lines) are capped. Failures come back as `isError`
-results with the service's kind, code, reason, request id, the error data fields carbium.sh/skill.md tells a caller to act
+results with the service's kind, code, reason, request id, the error data fields the guide tells a caller to act
 on (code, why, direct_why, min_amount_in, max_amount_in, max_out, min_out_atoms, srcAmountUsd, usdUnavailable,
 contextSlot, gate_mint, gate_min, holding, gate_decimals, and a 501's field, value and served) and one hint; a swap refusal the guide calls final says that quoting
 again does not help. Keys, account keys and webhook secrets are
@@ -180,5 +186,9 @@ one with a small balance.
 
 The same tools will run at carbium.sh/mcp over streamable HTTP with the key as a request header. That route is a
 separate release; this package is stdio only.
+
+## Privacy and support
+
+Privacy policy: https://carbium.sh/privacy. Support: support@carbium.sh.
 
 MIT. Issues: https://github.com/carbium-sh/carbium-js/issues.

@@ -43,6 +43,9 @@ function field(data: unknown, key: string): unknown {
 /** -32005 refusing a price stream because the account holds all its plan includes: waiting cannot free one (skill.md). */
 export const FULL_PRICE_STREAMS: RegExp = /holds all the price streams/
 
+/** The history index is down for one page; in a batch the error is that element's, never the whole batch's. */
+export const HISTORY_UNAVAILABLE = 'HISTORY_INDEX_UNAVAILABLE'
+
 export function decideRetry(ctx: RetryContext): RetryPlan | null {
   const { httpStatus: status, code, message: msg } = ctx
   if (ctx.method === 'sendTransaction') return null // a send may have landed: check the signature, never resend blindly
@@ -64,6 +67,8 @@ export function decideRetry(ctx: RetryContext): RetryPlan | null {
     case 504:
       return msg.startsWith('upstream_slow') ? null : { ...STD, maxAttempts: 2 } // a scan over its deadline: once
     case 200:
+      // a batch element's own 503: the element carries no wait, so the first is the guide's 1 s
+      if (code === -32011 && field(ctx.data, 'reason') === HISTORY_UNAVAILABLE) return { ...STD, baseMs: 1000 }
       if (field(ctx.data, 'reason') !== undefined) return null // a door policy answer at 200 is final
       switch (code) {
         case -32602:

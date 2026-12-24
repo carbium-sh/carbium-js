@@ -518,7 +518,7 @@ export interface QuoteParams {
   /** Base units; a decimal string above 2^53. */
   amount_in: number | string
   slippage_bps: number
-  /** One venue family label or 1 to 18 of them; `dexes` is its alias. */
+  /** One venue family label or 1 to 32 of them; `dexes` is its alias. */
   dex?: string | string[]
   dexes?: string | string[]
   txVersion?: 0 | 1

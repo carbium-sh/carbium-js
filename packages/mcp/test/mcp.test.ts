@@ -289,17 +289,17 @@ test('a quote refused as too small carries the error data the guide acts on and 
   assert.deepEqual(await data({}), { code: 'dust_amount', why: 'out_within_rounding', min_out_atoms: 11, min_amount_in: 612597353645 }, 'no usd, no USD values')
 })
 
-test('a quote takes 18 venue families, the signing wallet and xmm: the pin, user_pubkey and xmm reach the service, feeSkipped comes back, and 19 labels are refused before any request', async (t) => {
+test('a quote takes 32 venue families, the signing wallet and xmm: the pin, user_pubkey and xmm reach the service, feeSkipped comes back, and 33 labels are refused before any request', async (t) => {
   const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
   const base = await door.start()
   const { client, close } = await connect({ apiKey: SERVICE, ...doorUrls(base) })
   t.after(async () => { await close(); await door.stop() })
-  const dex = Array.from({ length: 18 }, (_, i) => `v${i}`)
+  const dex = Array.from({ length: 32 }, (_, i) => `v${i}`)
   const r = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1', dex, user_pubkey: 'w', xmm: 0 } })
   assert.equal(r.isError, undefined, text(r))
   assert.deepEqual((JSON.parse(door.seen[0]!.body) as { params: unknown }).params, { src_mint: 'a', dst_mint: 'b', amount_in: '1', slippage_bps: 50, dex, user_pubkey: 'w', xmm: 0 })
   assert.equal((r.structuredContent as { result: { feeSkipped?: string } }).result.feeSkipped, 'waived')
-  const over = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1', dex: [...dex, 'v18'] } })
+  const over = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1', dex: [...dex, 'v32'] } })
   assert.equal(over.isError, true)
   assert.match(text(over), /Input validation error: Invalid arguments for tool carbium_swap/)
   assert.equal(door.seen.length, 1, 'the refused call sent nothing')
@@ -307,6 +307,25 @@ test('a quote takes 18 venue families, the signing wallet and xmm: the pin, user
   assert.equal(xmm.isError, true)
   assert.match(text(xmm), /Input validation error: Invalid arguments for tool carbium_swap/)
   assert.equal(door.seen.length, 1, 'xmm 2 sent nothing')
+})
+
+test('a quote carries maxAccounts and an integrator fee as given; out of range, or one half of the fee, nothing is sent', async (t) => {
+  const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
+  const base = await door.start()
+  const { client, close } = await connect({ apiKey: SERVICE, ...doorUrls(base) })
+  t.after(async () => { await close(); await door.stop() })
+  const quote = (more: Fixture): ReturnType<Client['callTool']> => client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1', ...more } })
+  const fee = { maxAccounts: 40, integrator_fee_bps: 20, integrator_fee_account: 'w' }
+  const r = await quote(fee)
+  assert.equal(r.isError, undefined, text(r))
+  assert.deepEqual((JSON.parse(door.seen[0]!.body) as { params: unknown }).params, { src_mint: 'a', dst_mint: 'b', amount_in: '1', slippage_bps: 50, ...fee })
+  for (const bad of [{ maxAccounts: 0 }, { maxAccounts: 65 }, { ...fee, integrator_fee_bps: 5001 }, { integrator_fee_bps: 20 }, { integrator_fee_account: 'w' }]) {
+    const no = await quote(bad)
+    assert.equal(no.isError, true, JSON.stringify(bad))
+    if (Object.keys(bad).length === 1 && !('maxAccounts' in bad)) assert.match(text(no), /integrator_fee_bps and integrator_fee_account go together/)
+  }
+  assert.equal(door.seen.length, 1, 'a refused quote sent nothing')
+  for (const edge of [{ maxAccounts: 1 }, { maxAccounts: 64 }, { ...fee, integrator_fee_bps: 0 }, { ...fee, integrator_fee_bps: 5000 }]) assert.equal((await quote(edge)).isError, undefined, JSON.stringify(edge))
 })
 
 test('a 501 whose served list runs over 32 entries keeps the first 32 and says how many were left out (the whole list came back)', async (t) => {
@@ -472,23 +491,100 @@ test('an answer over the size cap: the text block and structuredContent both sta
   assert.deepEqual(dataResult({ name: 'x' }, new Redactor()).structuredContent, { note, result: { name: 'x' } })
 })
 
-test('carbium_docs_search returns a section of up to 4,000 characters whole and cuts a longer one at a line break', async (t) => {
+/** A docs site by URL (a missing one answers 503) and the requests it saw. */
+function site(files: Record<string, string>): { fetch: typeof globalThis.fetch; asked: string[] } {
+  const asked: string[] = []
+  const fetch = (async (url: string) => { asked.push(url); return files[url] === undefined ? new Response('', { status: 503 }) : new Response(files[url]) }) as unknown as typeof globalThis.fetch
+  return { fetch, asked }
+}
+interface Found { sections: Array<{ source: string; trail: string; text: string; truncated?: true }>; fetchedAt: string; unread?: string[] }
+const searchDocs = async (client: Client, query: string, limit = 1): Promise<Found> => {
+  const r = await client.callTool({ name: 'carbium_docs_search', arguments: { query, limit } })
+  assert.equal(r.isError, undefined, text(r))
+  return (r.structuredContent as { result: Found }).result
+}
+
+test('carbium_docs_search returns a section of up to 4,000 characters whole, and every line of a longer one, in parts cut at line breaks', async (t) => {
   const line = (tag: string, i: number): string => `${tag} line ${String(i).padStart(3, '0')} ${'w'.repeat(40)}`
   const short = Array.from({ length: 56 }, (_, i) => line('alphaterm', i)).join('\n')
-  const long = Array.from({ length: 110 }, (_, i) => line('betaterm', i)).join('\n')
+  const long = Array.from({ length: 110 }, (_, i) => line('betaterm', i)).join('\n') + '\nomegaterm ends it'
   assert.ok(short.length >= 3000 && short.length < 4000 && long.length > 4000)
-  const md = `# Docs\n\n## Short\n${short}\n\n## Long\n${long}\n`
-  const fetch = (async () => new Response(md, { status: 200, headers: { 'content-type': 'text/markdown' } })) as typeof globalThis.fetch
+  const { fetch } = site({ 'http://127.0.0.1:9/docs/skill.md': `# Docs\n\n## Short\n${short}\n\n## Long\n${long}\n` })
   const { client, close } = await connect({ docsUrls: ['http://127.0.0.1:9/docs/skill.md'], fetch })
   t.after(close)
-  const top = async (query: string): Promise<{ text: string; truncated?: true } | undefined> =>
-    ((await client.callTool({ name: 'carbium_docs_search', arguments: { query, limit: 1 } })).structuredContent as { result: { sections: Array<{ text: string; truncated?: true }> } }).result.sections[0]
-  const s = await top('alphaterm')
-  assert.equal(s?.text, short)
-  assert.equal(s?.truncated, undefined)
-  const l = await top('betaterm')
-  assert.equal(l?.text, long.slice(0, long.lastIndexOf('\n', 4000)))
-  assert.equal(l?.truncated, true)
+  assert.equal((await searchDocs(client, 'alphaterm')).sections[0]?.text, short)
+  const parts = (await searchDocs(client, 'betaterm', 6)).sections
+  assert.ok(parts.length >= 2 && parts.every((p) => p.text.length <= 4000 && p.trail === 'Docs > Long'))
+  assert.deepEqual(parts.flatMap((p) => p.text.split('\n')).sort(), long.split('\n').sort())
+  assert.match((await searchDocs(client, 'omegaterm')).sections[0]?.text ?? '', /omegaterm ends it$/)
+})
+
+test('a guide line longer than 4,000 characters comes back in parts, nothing lost', async (t) => {
+  const line = 'deltaterm ' + Array.from({ length: 1800 }, (_, i) => String(i % 10).repeat(4)).join(' ')
+  const { fetch } = site({ 'http://127.0.0.1:9/a.md': `## Long\n${line}\n` })
+  const { client, close } = await connect({ docsUrls: ['http://127.0.0.1:9/a.md'], fetch })
+  t.after(close)
+  const parts = (await searchDocs(client, 'deltaterm Long', 6)).sections.map((s) => s.text)
+  assert.ok(parts.length === 3 && parts.every((p) => p.length <= 4000), parts.map((p) => p.length).join())
+  assert.equal(parts.sort((a, b) => line.indexOf(a) - line.indexOf(b)).join('').length, line.length)
+})
+
+test('carbium_docs_search reads the whole guide: the index, its seven area files, llms.txt and the DCA guide, which --carbium-sh-only leaves out', async () => {
+  const areas = ['rpc', 'das', 'quote', 'stream', 'websocket', 'webhooks', 'account'].map((a) => `https://carbium.sh/skill/${a}.md`)
+  const sh = ['https://carbium.sh/skill.md', ...areas, 'https://carbium.sh/llms.txt'], dca = 'https://carbium.io/docs/dca/skill.md'
+  for (const [options, urls] of [[{}, [...sh, dca]], [{ carbiumShOnly: true }, sh]] as Array<[ServerOptions, string[]]>) {
+    const { fetch, asked } = site(Object.fromEntries(urls.map((u) => [u, u.endsWith('/rpc.md') ? '## Errors\nPROGRAM_NOT_PROVISIONED is final' : '# Other\nnothing here'])))
+    const { client, close } = await connect({ ...options, fetch })
+    const found = await searchDocs(client, 'PROGRAM_NOT_PROVISIONED')
+    await close()
+    assert.deepEqual([...asked].sort(), [...urls].sort())
+    assert.equal(found.sections[0]?.source, 'skill/rpc.md')
+    assert.equal(found.sections[0]?.trail, 'Errors')
+  }
+})
+
+test('carbium_docs_search answers from the files it could read, asks again for a missing one after a minute, and keeps old text when a refresh fails', async (t) => {
+  const start = Date.parse('2026-12-24T00:00:00Z')
+  let now = start
+  t.mock.method(Date, 'now', () => now)
+  const [a, b] = ['http://127.0.0.1:9/a.md', 'http://127.0.0.1:9/b.md'] as [string, string]
+  const files: Record<string, string> = {}
+  const { fetch, asked } = site(files)
+  const { client, close } = await connect({ docsUrls: [a, b], fetch })
+  t.after(close)
+  const none = await client.callTool({ name: 'carbium_docs_search', arguments: { query: 'alphaterm' } })
+  assert.equal(none.isError, true)
+  assert.match(text(none), /a\.md answered 503/)
+  files[a] = '# A\nalphaterm'
+  files[b] = ''
+  const partial = await searchDocs(client, 'alphaterm')
+  assert.equal(partial.sections.length, 1, 'with nothing held, the next search reads again at once')
+  assert.deepEqual(partial.unread, [b], 'the answer names the file it could not read, an empty one too')
+  files[b] = '# B\nbetaterm'
+  now += 59_000
+  asked.length = 0
+  assert.equal((await searchDocs(client, 'betaterm')).sections.length, 0)
+  assert.deepEqual(asked, [])
+  now += 1000
+  const whole = await searchDocs(client, 'betaterm')
+  assert.equal(whole.sections.length, 1)
+  assert.equal(whole.unread, undefined)
+  assert.deepEqual(asked, [b])
+  delete files[a]
+  delete files[b]
+  now += 7 * 60 * 60 * 1000
+  const old = await searchDocs(client, 'alphaterm')
+  assert.equal(old.sections.length, 1)
+  assert.equal(old.fetchedAt, new Date(start).toISOString())
+})
+
+test('a # comment inside a code block of the guide does not cut the example apart', async (t) => {
+  const { fetch } = site({ 'http://127.0.0.1:9/a.md': '## Calls\nintro\n```sh\n# gammaterm comment\ncurl one\n```\nend\n' })
+  const { client, close } = await connect({ docsUrls: ['http://127.0.0.1:9/a.md'], fetch })
+  t.after(close)
+  const s = (await searchDocs(client, 'gammaterm')).sections[0]
+  assert.equal(s?.trail, 'Calls')
+  assert.equal(s?.text, 'intro\n```sh\n# gammaterm comment\ncurl one\n```\nend')
 })
 
 test('a key split by a zero-width character is redacted once hidden characters are stripped, in data answers and in errors', () => {

@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createCarbium, isCarbiumError, type CarbiumError } from '../dist/index.mjs'
-import { PlantedServer, rpcErr, rpcOk } from './helpers/planted.ts'
+import { PlantedServer, rpcErr, rpcOk, type Reply } from './helpers/planted.ts'
 
 const noJitter = { random: () => 0 }
 const KEY = 'c_serv_' + 'testkey0000000000000000'
@@ -189,4 +189,108 @@ test('the key travels in x-api-key only, with the solana-client header, and neve
   assert.equal(req.headers.authorization, undefined)
   const body = JSON.parse(req.body)
   assert.deepEqual(Object.keys(body), ['jsonrpc', 'id', 'method'])
+})
+
+// A batch's elements at HTTP 200: the two errors the guide says to resend (rpc.md and das.md, both uncharged).
+type El = { id: number; method: string }
+const HISTORY = { code: -32011, message: 'address history index temporarily unavailable, retry', data: { reason: 'HISTORY_INDEX_UNAVAILABLE', retryable: true } }
+const DAS_TIMEOUT = { code: -32011, message: 'das upstream timed out' }
+const elements = (s: PlantedServer, i: number): El[] => JSON.parse(s.seen[i]?.body ?? '[]') as El[]
+/** A batch answer, last element first: the error `fail` names for a call, else its method as the result. */
+const answer = (fail: (c: El) => object | undefined, headers?: Record<string, string>) => (req: { body: string }): Reply => ({
+  status: 200,
+  ...(headers ? { headers } : {}),
+  body: (JSON.parse(req.body) as El[]).map((c) => { const error = fail(c); return { jsonrpc: '2.0', id: c.id, ...(error ? { error } : { result: c.method }) } }).reverse(),
+})
+const pages = (c: El): object | undefined => (c.method === 'getSignaturesForAddress' ? HISTORY : undefined)
+const page = { method: 'getSignaturesForAddress' as const, params: ['a'] as [string] }
+const outcome = (r: unknown): unknown[] => (r as Array<{ ok: boolean; result?: unknown; error?: CarbiumError }>).map((x) => (x.ok ? x.result : x.error?.code))
+
+test('a history page unavailable inside a batch is sent again alone, after at least 1 s, and the answers keep the order of the calls', async () => {
+  const s = new PlantedServer([answer(pages), answer(() => undefined)])
+  const { result } = await run(s, (c) => c.batch([{ method: 'getSlot' }, page, { method: 'getBlockHeight' }]))
+  assert.deepEqual(outcome(result), ['getSlot', 'getSignaturesForAddress', 'getBlockHeight'])
+  assert.equal(s.seen.length, 2)
+  assert.deepEqual(elements(s, 1), [elements(s, 0)[1]], 'the second request holds the failed call alone, with its first id')
+  assert.ok(s.gap(0) >= 1000 && s.gap(0) < 1600, `waited ${s.gap(0)} ms`)
+})
+
+test('a DAS element that timed out inside a batch is sent again alone', async () => {
+  let tries = 0
+  const s = new PlantedServer([answer((c) => (c.id !== 1 ? DAS_TIMEOUT : undefined)), answer(() => (tries++, undefined))])
+  const { result } = await run(s, (c) => c.batch(['x', 'y', 'z'].map((id) => ({ method: 'getAsset', params: { id } }))))
+  assert.deepEqual(outcome(result), ['getAsset', 'getAsset', 'getAsset'])
+  assert.equal(s.seen.length, 2)
+  assert.equal(tries, 2)
+  assert.deepEqual(elements(s, 1), elements(s, 0).slice(1))
+  assert.ok(s.gap(0) >= 250 && s.gap(0) < 850, `waited ${s.gap(0)} ms`)
+})
+
+test('a batch of history pages that stay unavailable ends as one error per page after 4 requests, never as a refused batch', async () => {
+  for (const [calls, retry, requests] of [[[page, page], { random: () => 0 }, 4], [[page], { random: () => 0, maxAttempts: 2 }, 2], [[page, page], false, 1]] as const) {
+    const s = new PlantedServer([answer(pages)])
+    const { result, error } = await run(s, (c) => c.transport.batch([...calls], { retry }))
+    assert.equal(error, undefined)
+    assert.deepEqual(outcome(result), calls.map(() => -32011))
+    assert.equal(s.seen.length, requests)
+  }
+})
+
+test('one attempt count covers a batch: tries before its first answer are not tried again for its elements', async () => {
+  const s = new PlantedServer([rpcErr(503, -32603, 'upstream RPC unavailable'), answer(pages)])
+  const { result } = await run(s, (c) => c.batch([{ method: 'getSlot' }, page]))
+  assert.deepEqual(outcome(result), ['getSlot', -32011])
+  assert.equal(s.seen.length, 4)
+})
+
+test('a resend that fails never loses the answers in hand: 402, a 503 that stays, and an answer that is no array', async () => {
+  for (const [reply, requests] of [[rpcErr(402, -32002, 'credits exhausted', { reason: 'CREDITS_EXHAUSTED', retryable: false }), 2], [rpcErr(503, -32603, 'upstream RPC unavailable'), 4], [rpcOk(1), 2]] as const) {
+    const s = new PlantedServer([answer(pages), reply])
+    const { result, error } = await run(s, (c) => c.batch([{ method: 'getSlot' }, page]))
+    assert.equal(error, undefined)
+    assert.deepEqual(outcome(result), ['getSlot', -32011])
+    assert.equal(s.seen.length, requests)
+  }
+})
+
+test('nothing of a batch is sent twice when it holds a send, when the hint is over maxHintMs, or for any other error', async () => {
+  const send = new PlantedServer([answer(pages)])
+  const { result } = await run(send, (c) => c.batch([page, { method: 'sendTransaction', params: ['AQ==', { skipPreflight: true }] }]))
+  assert.deepEqual(outcome(result), [-32011, 'sendTransaction'])
+  assert.equal(send.seen.length, 1)
+  const far = new PlantedServer([answer(pages, { 'retry-after': '60' })])
+  const held = await run(far, (c) => c.batch([{ method: 'getSlot' }, page]))
+  assert.equal((held.result as Array<{ error?: CarbiumError }>)[1]?.error?.retryAfterMs, 60_000)
+  assert.equal(far.seen.length, 1)
+  const others = new PlantedServer([answer((c) => (c.method === 'getSlot' ? { code: -32005, message: 'node is behind' } : c.method === 'getBalance' ? { code: -32602, message: 'invalid params' } : pages(c))), answer(() => undefined)])
+  const mixed = await run(others, (c) => c.batch([{ method: 'getSlot' }, { method: 'getBalance', params: ['x'] }, page]))
+  assert.deepEqual(outcome(mixed.result), [-32005, -32602, 'getSignaturesForAddress'])
+  assert.deepEqual(elements(others, 1).map((c) => c.method), ['getSignaturesForAddress'])
+})
+
+test('a resend answer that names a call it did not hold changes nothing for that call', async () => {
+  const s = new PlantedServer([answer(pages), (req) => ({ status: 200, body: [{ id: (JSON.parse(req.body) as El[])[0]!.id, result: 'page' }, { id: 1, error: { code: -32602, message: 'not asked' } }] })])
+  const { result } = await run(s, (c) => c.batch([{ method: 'getSlot' }, page]))
+  assert.deepEqual(outcome(result), ['getSlot', 'page'])
+})
+
+test('an abort during the wait before a resend returns the answers in hand at once and sends nothing more', async () => {
+  const s = new PlantedServer([answer(pages, { 'retry-after': '5' })]), at = Date.now()
+  const { result, error } = await run(s, (c) => c.transport.batch([{ method: 'getSlot' }, page], { signal: AbortSignal.timeout(300) }))
+  assert.equal(error, undefined)
+  assert.deepEqual(outcome(result), ['getSlot', -32011])
+  assert.equal(s.seen.length, 1)
+  assert.ok(Date.now() - at < 2000, `the abort at 300 ms was seen after ${Date.now() - at} ms`)
+})
+
+test('each round holds only the calls still failing, and an answer with neither result nor error leaves a call its own error', async () => {
+  const down = (...ids: number[]) => answer((c) => (ids.includes(c.id) ? DAS_TIMEOUT : undefined))
+  const assets = [1, 2, 3].map((id) => ({ method: 'getAsset' as const, params: { id: `${id}` } }))
+  const s = new PlantedServer([down(2, 3), down(3), down()])
+  const { result } = await run(s, (c) => c.batch(assets))
+  assert.deepEqual(outcome(result), ['getAsset', 'getAsset', 'getAsset'])
+  assert.deepEqual([0, 1, 2].map((i) => elements(s, i).map((c) => c.id)), [[1, 2, 3], [2, 3], [3]])
+  const blank = new PlantedServer([down(2, 3), { status: 200, body: [{ jsonrpc: '2.0', id: 2 }, { jsonrpc: '2.0', id: 3, result: null }] }])
+  const held = await run(blank, (c) => c.batch(assets))
+  assert.deepEqual(outcome(held.result), ['getAsset', -32011, null])
 })

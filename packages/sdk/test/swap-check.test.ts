@@ -1,6 +1,6 @@
-// The checks before signing a swap. swapRefusals against ten real unsigned swap answers (test/swaps.json: four version 0
+// The checks before signing a swap. swapRefusals against twelve real unsigned swap answers (test/swaps.json: four version 0
 // with router forms 1, 2 and 4, concentrated-liquidity and Whirlpool legs and an integrator fee, three version 1, two
-// gasless builds behind a fee payer, and one leg on xMM, venue 39, which has no leg fields), the compact form 3 laid out
+// gasless builds behind a fee payer, one leg on xMM, venue 39, and two routes through Caracal, venue 41), the compact form 3 laid out
 // as cqxp-pid compact.rs reads it (the service has not served one), and copies with one thing changed, each refused for
 // its own reason; swapBalanceRefusals through a client against scripted simulation answers.
 import { test } from 'node:test'
@@ -93,6 +93,26 @@ test('each real swap the service builds passes, version 0 and 1, its integrator 
   for (const f of swaps) assert.deepEqual(swapRefusals(f.transaction, check(f)), [], f.name)
 })
 
+test('a swap through Caracal is not refused: router venues 40 to 48 have no leg fields, 49 is refused', () => {
+  const at = (venue: number, field: number[] = []): string[] => {
+    const m = open(xmm), d = router(m)
+    assert.equal(d[23], 39)
+    routerIx(m).data = Uint8Array.from([...d.slice(0, 23), venue, ...field, ...d.slice(24)])
+    return swapRefusals(close(m), check(xmm))
+  }
+  const compactAt = (venue: number): string[] => {
+    const m = open(xmm)
+    compact(m, 0b101, 1, [venue])
+    return swapRefusals(close(m), check(xmm))
+  }
+  for (let venue = 40; venue <= 48; venue++) {
+    assert.deepEqual(at(venue), [], `venue ${venue}`)
+    assert.deepEqual(compactAt(venue), [], `venue ${venue}, compact`)
+    assert.notDeepEqual(at(venue, [0]), [], `venue ${venue} with a field byte`)
+  }
+  for (const why of [at(49), compactAt(49)]) assert.ok(why.some((w) => w.includes('a leg on a venue this check does not know (49)')))
+})
+
 test('every venue that carries leg fields: an honest leg passes, an exact-output leg or a price limit (all 16 bytes) is refused', () => {
   const big = 1n << 64n // a price limit whose low eight bytes are zero
   for (const venue of [3, 4, 24, 25]) {
@@ -148,13 +168,13 @@ test('a tampered swap is refused before signing, each change for its own reason'
     ['a legacy message', meteora, (m) => { m.version = 'legacy'; delete m.addressTableLookups }, /a legacy transaction/],
     ['the router not last', clmm, (m) => m.instructions.push(m.instructions.splice(2, 1)[0]!), /no Carbium Router instruction last/],
     ['two router instructions', meteora, (m) => m.instructions.push({ ...m.instructions.at(-1)! }), /an instruction a swap does not need/],
-    ['a venue the check does not know', clmm, (m) => { router(m)[23] = 40 }, /a venue this check does not know \(40\)/],
+    ['a venue the check does not know', clmm, (m) => { router(m)[23] = 49 }, /a venue this check does not know \(49\)/],
     ['the archived venue 16', meteora, (m) => { router(m)[23] = 16 }, /a venue this check does not know \(16\)/],
     ['a router instruction of another kind', meteora, (m) => { router(m)[0] = 0x10 }, /a router instruction of kind 16/],
     ['a byte past the router instruction', meteora, (m) => { const ix = m.instructions.at(-1)!; ix.data = Uint8Array.from([...ix.data!, 0]) }, /bytes past the end of the router instruction/],
     ['an integrator fee not asked for', integrated, () => {}, /an integrator fee of 20 bps you did not ask for/, {}, false],
     ['an integrator fee above the one asked', integrated, () => {}, /an integrator fee of 20 bps you did not ask for/, { integrator: { ...integrator, bps: 10 } }],
-    ['a compact leg on a venue the check does not know', clmm, (m) => compact(m, 0b101, 1, [40]), /a venue this check does not know \(40\)/],
+    ['a compact leg on a venue the check does not know', clmm, (m) => compact(m, 0b101, 1, [49]), /a venue this check does not know \(49\)/],
     ['a compact form with a raised input', clmm, (m) => { compact(m, 0b101, 1, [4]); le(router(m), 2, BigInt(clmm.quote.srcAmountIn) + 1n, 8) }, /an input of \d+, not the quote's/],
     ['a compact form with a floor under the minimum', clmm, (m) => { compact(m, 0b101, 1, [4]); le(router(m), 10, BigInt(clmm.quote.minAmountOut) - 1n, 8) }, /a floor of \d+, under/],
     ['a compact form with an integrator fee not asked for', clmm, (m) => compact(m, 0b1101, 1, [20, 0, 4]), /an integrator fee of 20 bps you did not ask for/],
