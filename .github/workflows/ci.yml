@@ -61,9 +61,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: pnpm --filter ./packages/vscode run package
-      - run: xvfb-run -a pnpm --filter ./packages/vscode run test:e2e
-      - run: pnpm --filter ./packages/vscode exec ../../scripts/leak-check.sh --vsix carbium.vsix
+      - run: pnpm --filter ./packages/vscode --fail-if-no-match run package
+      - run: xvfb-run -a pnpm --filter ./packages/vscode --fail-if-no-match run test:e2e
+      - run: pnpm --filter ./packages/vscode --fail-if-no-match exec ../../scripts/leak-check.sh --vsix carbium.vsix
   leak-check-test:
     runs-on: ubuntu-latest
     timeout-minutes: 5
