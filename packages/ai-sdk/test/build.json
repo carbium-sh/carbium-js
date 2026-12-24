@@ -1,0 +1,42 @@
+{
+  "note": "One keyless quote of services.carbium.sh and the unsigned transaction built from it, read 24 Dec 2026: never signed or sent.",
+  "user": "HA7t8N44QvoyGyLMYH7NhgiNFeVeUsYQGhtGgMPoQmKa",
+  "quote": {
+    "srcAmountIn": "10000000",
+    "destAmountOut": "602503",
+    "minAmountOut": "599490",
+    "slippageBps": 50,
+    "swapMode": "BaseIn",
+    "inputMint": "So11111111111111111111111111111111111111112",
+    "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "routePlan": [
+      {
+        "hop": 0,
+        "percent": "100",
+        "swapInfo": {
+          "ammKey": "9qbTeg5Vqx84KE2qath4QJJT3Nt3sdr7Zuz9qkdNPo9U",
+          "label": "pancakeswap-v3",
+          "inputMint": "So11111111111111111111111111111111111111112",
+          "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "inAmount": "10000000",
+          "outAmount": "602503"
+        }
+      }
+    ],
+    "quoteId": "368cb344ec7a0b379e9bd6ed1e2f459f",
+    "feeSkipped": "waived",
+    "srcAmountUsd": 0.60215753,
+    "dstAmountUsd": 0.602503
+  },
+  "swap": {
+    "transaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQACBfAQ/8EHrMdfmMPelGqqS1/aSstY7rRULMisF6voy/AdMmNRhODfVTa6ALTn6J+vIaIYFIHGdceJXgyS0P959Re5dMyR6n0RxjOnGtY0QmwKVTeFtVOyO+CAK6fyFkRytAMGRm/lIRcy/+ytunLDm+e8jOW7xfcSayxDmzpAAAAACS4z9ktBeCLUI6P5L5+46qLypy99kKzH34mnZaBQjpZfmkAr0E1kL/Oqsbe142kM44arKJ0LMcjorW0lEfgxoAMDAAUC+WsDAAMACQNuxwAAAAAAAAQgAAEREg8AGAsBAg4MCBITEBEWCQoFDQcGFxQAFQ8CFhI7AoCWmAAAAAAAwiUJAAAAAAAAAAEAAAAYAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGQAAAEBAQEAAAECMEFQIYymZfnGSEGp42eEGeAmL6x8AqnUAzR0orJ/VrYACQAEBQECMwMGFhk9E/BFDKT+4G5tNeeQ7ar8lzDw5QvIhHfvPJbBKKAmCn5/gIGCg4SH04kBiA==",
+    "blockhash": "7SC9nBFspX9dP8A6Ln6nXnYJmd7nRuTeEzZNQfzXQzC7",
+    "lastValidBlockHeight": 463337240,
+    "minAmountOut": "599490",
+    "computeUnitLimit": 224249,
+    "priorityFeeLamports": "11449",
+    "rentLamports": "754475",
+    "ataCreates": 1,
+    "feeSkipped": "waived"
+  }
+}
