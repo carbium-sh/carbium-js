@@ -86,13 +86,12 @@ jobs:
           - { asset: carbium-linux-arm64, runner: ubuntu-24.04-arm }
           - { asset: carbium-linux-arm64-musl, runner: ubuntu-24.04-arm, alpine: true }
           - { asset: carbium-darwin-x64, runner: macos-15-intel }
-          - { asset: carbium-darwin-arm64, runner: macos-15 }
           - { asset: carbium-windows-x64.exe, runner: windows-latest }
           - { asset: carbium-windows-arm64.exe, runner: windows-11-arm }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     permissions: {}
-    steps:
+    steps: &smoke
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: assets
@@ -113,6 +112,16 @@ jobs:
           fi
           [ "$got" = "$WANT" ] || { echo "$ASSET --version printed '$got', want '$WANT'"; exit 1; }
           echo "$ASSET --version: $got"
+
+  smoke-arm-mac:
+    # Not a need of the release job: arm Macs can be out of stock for hours, which cancels the job and would hold the
+    # release back. Read it before the draft is published by hand.
+    needs: [build, sign-macos]
+    strategy: { matrix: { include: [{ asset: carbium-darwin-arm64, runner: macos-latest }] } }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions: {}
+    steps: *smoke
 
   winget:
     # The winget manifests filled with this release's version and hashes, for the maintainer to submit; nothing is
