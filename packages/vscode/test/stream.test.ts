@@ -157,13 +157,14 @@ describe('Carbon Stream', { concurrency: true, timeout: 120_000 }, () => {
   })
 
   // each start is charged, so a stream that ends the same way every time must neither rush nor go on for ever
-  for (const [name, step] of [['a gap', gap], ['a ping, then a gap', both(ping, later(30, gap))], ['an update, then a gap', both((call) => void call.write(slot(150)), later(30, gap))]] as const) {
-    test(`${name} on every subscribe: five of them, two seconds apart, and one reason`, async (t) => {
+  // The SDK's own waits: the second start goes at once, then 2 s doubling, and 2 s again after a stream that delivered an update.
+  for (const [name, step, waits] of [['a gap', gap, [2, 4, 8]], ['a ping, then a gap', both(ping, later(30, gap)), [2, 4, 8]], ['an update, then a gap', both((call) => void call.write(slot(150)), later(30, gap)), [2, 2, 2]]] as const) {
+    test(`${name} on every subscribe: a second at once, then ${waits.join(', ')} seconds apart, five in all, and one reason`, async (t) => {
       const { target, seen } = await door(t, step)
       const w = view(t, target)
-      await ended(w, 20_000)
+      await ended(w, 25_000)
       assert.equal(seen.length, 5)
-      for (let i = 1; i < 5; i++) assert.ok(seen[i]!.at - seen[i - 1]!.at > 1900, `${Math.round(seen[i]!.at - seen[i - 1]!.at)} ms between two starts`)
+      for (const [i, wait] of waits.entries()) assert.ok(seen[i + 2]!.at - seen[i + 1]!.at > wait * 1000 - 100, `${Math.round(seen[i + 2]!.at - seen[i + 1]!.at)} ms before start ${i + 3}`)
       assert.deepEqual(w.refusals.map((r) => r.text), ['Carbon Stream: gap: re-seed required'])
     })
   }
@@ -176,7 +177,7 @@ describe('Carbon Stream', { concurrency: true, timeout: 120_000 }, () => {
       setTimeout(() => v.stop(), 50)
     }`)
     assert.ok(Number(/left after (\d+) ms/.exec(out)?.[1]) < 1000, out)
-    assert.equal(seen.length, 1)
+    assert.equal(seen.length, 2, 'the second goes at once, the third would have waited')
   })
 
   test('a refusal that may pass is tried five times, then its own sentence is the reason, not the port', async (t) => {

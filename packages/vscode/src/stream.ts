@@ -80,8 +80,6 @@ const COMMITMENT: Record<string, number> = { processed: 0, confirmed: 1, finaliz
 const SILENT_MS = 45_000
 /** A connection that lasted this long was a good one: the losses before it no longer count. */
 const STEADY_MS = 10_000
-/** After a gap the SDK subscribes again at once, and each start is charged. */
-const GAP_WAIT_MS = 2000
 
 /** One stream on its own connection. It ends at a cap, on stop(), on a final refusal, after five losses in a row and when nothing arrives. */
 export class StreamView extends View {
@@ -98,7 +96,6 @@ export class StreamView extends View {
   #call = { since: 0, replays: false, counted: false, lost: false, bytes: 0 }
   /** Runs only while a call is open. */
   #silence: ReturnType<typeof setTimeout> | undefined
-  #goOn: () => void = () => undefined
 
   constructor(params: unknown, apiKey: string, changed: () => void, onRefusal: (refusal: Refusal) => void, silentMs: number = SILENT_MS, target?: string, channel?: ChannelCredentials) {
     super(changed, onRefusal)
@@ -109,10 +106,6 @@ export class StreamView extends View {
       this.#connection = connect(apiKey, (bytes) => this.#frame(bytes), () => void this.#replayInfos++, target, channel)
       this.#open = this.#connection.stream.subscribeWithReconnect({ ...filters, ...(commitment === undefined ? {} : { commitment: COMMITMENT[String(commitment)] ?? (commitment as number) }) }, {
         onUpdate: (update) => this.#update(update),
-        onReseed: () => new Promise((resolve) => {
-          const timer = setTimeout(resolve, GAP_WAIT_MS)
-          this.#goOn = () => (clearTimeout(timer), resolve())
-        }),
         onStatus: (s) => {
           if (this.ended !== undefined) return
           clearTimeout(this.#silence)
@@ -149,7 +142,6 @@ export class StreamView extends View {
     clearTimeout(this.#silence)
     this.#open?.close()
     this.#connection?.close()
-    this.#goOn()
   }
 
   #countStart(): void {
