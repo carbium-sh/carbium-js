@@ -3,7 +3,7 @@
  * No tool holds a private key, signs or sends.
  * @module
  */
-import { CarbiumTokens, createCarbium, isCarbiumError, LIMITS, swapRefusals, type Carbium, type MethodName, type Quote, type Token } from '@carbium/sdk'
+import { CarbiumTokens, createCarbium, isCarbiumError, LIMITS, quoteRefusals, swapRefusals, type Carbium, type MethodName, type QuoteParams, type Token } from '@carbium/sdk'
 import { tool, type Tool } from 'ai'
 import { z } from 'zod'
 import { clean, dataResult, Redactor } from '../../mcp/src/guard.ts'
@@ -205,17 +205,16 @@ export function carbiumTools(options: CarbiumToolsOptions = {}): CarbiumTools {
     ])
     if (!from) throw new Error(`the decimals of ${src} are not known yet, so an amount of it cannot be set. With a key they are read from the chain: ${NEEDS_KEY}`)
     const base = toBase(q.amount, from.decimals)
+    const asked: QuoteParams = { src_mint: src, dst_mint: dst, amount_in: base.toString(), slippage_bps: q.slippageBps, usd: true, ...(wallet ? { user_pubkey: wallet } : {}) }
     const quote = await carbium.quote
-      .quote({ src_mint: src, dst_mint: dst, amount_in: base.toString(), slippage_bps: q.slippageBps, usd: true, ...(wallet ? { user_pubkey: wallet } : {}) }, { ...(signal ? { signal } : {}) })
+      .quote(asked, { ...(signal ? { signal } : {}) })
       .catch((e: unknown) => {
         const min = isCarbiumError(e) ? (e.data as { min_amount_in?: unknown } | null | undefined)?.min_amount_in : undefined
         if (Number.isSafeInteger(min)) throw new Error(`the amount is too small: send at least ${toUnits(min as number, from.decimals)}`)
         throw e
       })
-    if (quote.inputMint !== src || quote.outputMint !== dst || BigInt(quote.srcAmountIn) > base) throw new Error('the quote is not for the tokens and amount asked: ask again')
-    // Off the output, the service takes the slippage before the router fee and rounds each down: at most 1 base unit under this.
-    const least = (BigInt(quote.destAmountOut) * BigInt(10_000 - q.slippageBps)) / 10_000n - 1n
-    if (quote.slippageBps !== q.slippageBps || BigInt(quote.minAmountOut) < least) throw new Error(`the quote allows more slippage than the ${q.slippageBps} basis points asked: ask again`)
+    const why = quoteRefusals(quote, asked)
+    if (why.length) throw new Error(`the quote is not what was asked, so ask again: ${why.join('; ')}`)
     return {
       quote,
       answer: (out = quote.destAmountOut) => ({
@@ -258,7 +257,7 @@ export function carbiumTools(options: CarbiumToolsOptions = {}): CarbiumTools {
             ...answer(),
             route: quote.routePlan.map((leg) => ({ venue: leg.swapInfo.label, percent: leg.percent })),
             routerFee: quote.platformFee ? { bps: quote.platformFee.feeBps, mint: quote.platformFee.mint } : null,
-            slippageBps: quote.slippageBps,
+            slippageBps: q.slippageBps,
             note,
           }
         }),

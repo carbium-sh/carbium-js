@@ -138,8 +138,8 @@ export async function POST(request: Request): Promise<Response> {
 
 ## What the model sees
 
-Token names and other text from the chain can carry instructions. Control, zero-width and text direction characters are
-stripped, long text is cut, and every answer carries a note that this text is data. Keys are removed from every answer and error.
+Token names and other text from the chain can carry instructions. Characters that do not show are stripped, long text is
+cut, and every answer carries a note that this text is data. Keys are removed from every answer and error.
 
 ## Options
 

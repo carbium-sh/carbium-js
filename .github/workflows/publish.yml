@@ -70,6 +70,12 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/try" --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP"/pack/*.tgz
           test "$("$RUNNER_TEMP/try/node_modules/.bin/carbium" --version)" = "$VER"
+      - if: steps.pkg.outputs.name == 'ai-sdk'
+        # The tarball being published, with @carbium/sdk from npm as npm users get it: fails while npm's SDK is too old for it.
+        run: |
+          mkdir "$RUNNER_TEMP/try" && cd "$RUNNER_TEMP/try"
+          npm install --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP"/pack/*.tgz ai zod
+          node --input-type=module -e "import { carbiumTools } from '@carbium/ai-sdk'; if (Object.keys(carbiumTools()).length !== 5) process.exit(1)"
       - if: steps.pkg.outputs.name == 'mcp'
         # The image as it will be pushed (the tarball being published; @carbium/sdk from npm), proven before npm.
         run: |
