@@ -65,9 +65,10 @@ if [ "$1" = --vsix ]; then
   text+='|ovsx(at|ap|tp|p)[_-][A-Za-z0-9-]{36,}'
   text+='|(^|[^A-Za-z0-9._-])/home/[A-Za-z0-9._-]+'
   names=$(unzip -Z1 "$2") || stop "cannot list $2"
+  # first, and the end of it: the lines below print names
+  [ -z "$(printf '%s\n' "$names" | hits)" ] || { refuse "a path name carries a key or an internal address"; finish; }
   while IFS= read -r name; do refuse "path that does not belong: $name"; done < <(printf '%s\n' "$names" | grep -a -i -E -e "$paths" || true)
   while IFS= read -r name; do refuse "packed twice: $name"; done < <(printf '%s\n' "$names" | sort | uniq -d)
-  [ -z "$(printf '%s\n' "$names" | hits)" ] || refuse "a path name carries a key or an internal address"
   [ "$bad" -eq 0 ] || finish
   unpacked=$(mktemp -d) || stop "cannot make a temporary folder"
   unzip -q "$2" -d "$unpacked" </dev/null || stop "cannot unpack $2"
@@ -86,11 +87,12 @@ objects=$(git rev-list --objects "$@") || stop "cannot list the objects to check
 # Path names, commit by commit: a file whose content is already known under another name is still listed.
 for commit in $commits; do
   names=$(git ls-tree -r -t -z --name-only "$commit" | tr '\0' '\n')
-  while IFS= read -r name; do
-    [ -n "$name" ] && refuse "internal path: $name"
-  done < <(printf '%s\n' "$names" | grep -a -i -E -e "$paths" || true)
   if [ -n "$(printf '%s\n' "$names" | hits)" ]; then
     refuse "commit ${commit:0:12}: a path name carries a key or an internal address"
+  else
+    while IFS= read -r name; do
+      [ -n "$name" ] && refuse "internal path: $name"
+    done < <(printf '%s\n' "$names" | grep -a -i -E -e "$paths" || true)
   fi
   if [ -n "$(git show -s --format='%an %ae %cn %ce%n%B' "$commit" | hits)" ]; then
     refuse "commit ${commit:0:12}: its message or author line carries a key or an internal address"

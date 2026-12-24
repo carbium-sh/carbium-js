@@ -43,11 +43,16 @@ declare -A packed=(
   ["RSA private key block"]="-----BEGIN"" RSA PRIVATE KEY-----"
   ["GitHub classic token"]="ghp""_$x"
   ["GitHub app token"]="ghs""_$x"
+  ["GitHub OAuth token"]="gho""_$x"
+  ["GitHub user token"]="ghu""_$x"
+  ["GitHub refresh token"]="ghr""_$x"
   ["GitHub fine-grained token"]="github""_pat_$x"
   ["npm token"]="npm""_${x:0:36}"
   ["Open VSX token"]="ovsxat""_$x"
   ["Open VSX token, older form"]="ovsxat""_123e4567-e89b-12d3-a456-426614174000"
   ["Open VSX trusted publishing token"]="ovsxtp""_$x"
+  ["Open VSX app token"]="ovsxap""_$x"
+  ["Open VSX p token"]="ovsxp""_$x"
   ["home folder path"]="file:///home""/someone/work/bundle.js"
 )
 clean="GET https://services.$c.sh and https://$c.sh/home/start with api-key=<key> from 8.8.8.8"
@@ -69,6 +74,11 @@ for f in CLAUDE.md CLAUDE.local.md NEXT.md .claude/a wiki/a packages/x/wiki/a; d
   repo; mkdir -p "repo/$(dirname "$f")"; echo a >"repo/$f"; commit; in_repo 1 "path $f" "internal path: $f" "" HEAD
 done
 repo; echo a >"repo/${shared["service key"]}"; commit; in_repo 1 "a key in a path name" "a path name carries" "" HEAD
+repo; mkdir -p repo/wiki; echo a >"repo/wiki/${shared["service key"]}"; commit
+in_repo 1 "a key in the name of an internal path" "a path name carries" "${shared["service key"]}" HEAD
+echo 'zzsecret[0-9]+' >extra; printf '%s' '(' >broken
+repo; echo zzsecret1 >repo/a.txt; commit; LEAK_CHECK_EXTRA=$work/extra in_repo 1 "a pattern of the maintainer's own file" "a.txt: line 1" "zzsecret1" HEAD
+LEAK_CHECK_EXTRA=$work/broken in_repo 2 "a pattern that does not compile" "does not compile" "" HEAD
 repo; commit "${shared["service key"]}"; in_repo 1 "a key in a commit message" "message or author line" "${shared["service key"]}" HEAD
 repo; git -C repo tag -am "${shared["service key"]}" t1; in_repo 1 "a key in a tag message" "tag t1" "${shared["service key"]}" t1
 
@@ -88,12 +98,23 @@ for name in "${!shared[@]}" "${!packed[@]}"; do
   vsix; printf 'one\nvar a="%s";\n' "$v" >vsix/extension/dist/extension.js; pack
   expect 1 "$name" "extension/dist/extension.js: line 2" "$v" --vsix a.vsix
 done
-for f in .env .env.local dist/extension.js.map dist/addon.node src/a.ts test/a.js node_modules/ws/index.js \
+for f in .env .env.local dist/extension.js.map dist/addon.node src/a.ts SRC/a.ts test/a.js node_modules/ws/index.js \
   CLAUDE.md .claude/a NEXT.md wiki/a; do
   vsix; mkdir -p "$(dirname "vsix/extension/$f")"; echo a >"vsix/extension/$f"; pack
   expect 1 "path $f" "path that does not belong: extension/$f" "" --vsix a.vsix
 done
 vsix; echo a >"vsix/extension/${shared["service key"]}"; pack; expect 1 "a key in a path name" "a path name carries" "${shared["service key"]}" --vsix a.vsix
+vsix; mkdir -p vsix/extension/src; echo a >"vsix/extension/src/${shared["service key"]}.js"; pack
+expect 1 "a key in the name of a path that does not belong" "a path name carries" "${shared["service key"]}" --vsix a.vsix
+for f in extension.vsixmanifest extension/README.md; do
+  vsix; echo "${shared["service key"]}" >>"vsix/$f"; pack; expect 1 "a key in $f" "$f: line" "${shared["service key"]}" --vsix a.vsix
+done
+vsix; pack; python3 -c 'import zipfile; i = zipfile.ZipInfo("extension/link"); i.create_system = 3; i.external_attr = 0o120777 << 16; zipfile.ZipFile("a.vsix", "a").writestr(i, "/etc/hostname")'
+expect 1 "a link" "not a readable plain file: extension/link" "" --vsix a.vsix
+vsix; pack; python3 -c 'import zipfile
+zipfile.ZipFile("a.vsix", "a").writestr("extension/a.txt", "whole")
+b = open("a.vsix", "rb").read(); assert b"whole" in b; open("a.vsix", "wb").write(b.replace(b"whole", b"broke"))'
+expect 2 "a damaged file" "cannot unpack" "" --vsix a.vsix
 vsix; pack; (cd vsix && python3 -W ignore -c 'import zipfile; zipfile.ZipFile("../a.vsix", "a").write("extension/README.md")')
 expect 1 "a file packed twice" "packed twice: extension/README.md" "" --vsix a.vsix
 echo a >a.vsix; expect 2 "not a zip" "cannot list" "" --vsix a.vsix
