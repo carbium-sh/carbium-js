@@ -65,3 +65,28 @@ test('a refused subscribe costs nothing and names its next step', async () => {
   assert.deepEqual(refusals[0]!.actions, ['plans'])
   assert.equal(view.credits, Math.ceil((view.bytes / 1048576) * 20))
 })
+
+test('a message between lost connections starts their count again', async () => {
+  door.subscribes('drop')
+  const { view, refusals } = open()
+  await until('two losses', () => door.sockets.length === 2)
+  door.subscribes(undefined)
+  await until('a connection that holds', () => door.sockets.length === 3)
+  door.sockets[2]!.push('{"slot":1}')
+  await until('the message', () => view.messages === 1)
+  door.subscribes('drop')
+  door.sockets[2]!.drop()
+  await until('the end', () => view.ended !== undefined, 60_000)
+  assert.equal(door.sockets.length, 7)
+  assert.equal(refusals.length, 1)
+})
+
+test('signatureSubscribe ends by itself with its one answer', async () => {
+  const { view, refusals } = open('signatureSubscribe', ['5'])
+  await until('the subscribe', () => door.sockets.length === 1)
+  door.sockets[0]!.push('{"value":{"err":null}}')
+  await until('the close', () => door.sockets[0]!.closed)
+  assert.equal(view.ended, 'done: this one ends by itself')
+  assert.equal(view.messages, 1)
+  assert.deepEqual(refusals, [])
+})

@@ -35,7 +35,8 @@ export async function streamDoor(script: Step[] = [], secret?: { key: string; ce
 export type StreamDoor = Awaited<ReturnType<typeof streamDoor>>
 
 export const refuse = (code: number, details: string) => (call: Call): void => void call.emit('error', { code, details })
-export const slot = (n: number): object => ({ filters: ['s'], slot: { slot: String(n), status: 0 } })
+/** As the service sends it: a field that is 0, like the status of a processed slot, is left off the wire. */
+export const slot = (n: number): object => ({ filters: ['s'], slot: { slot: String(n) } })
 export const account = (bytes: number): object => ({ filters: ['mine'], account: { slot: '1', account: { pubkey: Buffer.alloc(32, 1), lamports: '18446744073709551615', data: Buffer.alloc(bytes, 7) } } })
 
 /** A throwaway certificate for one host name, made on the spot so that no key file stands in the repo. */

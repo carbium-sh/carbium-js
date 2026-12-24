@@ -82,6 +82,25 @@ describe('Carbon Stream', { concurrency: true, timeout: 120_000 }, () => {
     assert.equal(v.ended, undefined)
   })
 
+  test('losses before a steady connection no longer count', async (t) => {
+    const drop = both((call) => void call.write(slot(150)), later(50, refuse(status.UNAVAILABLE, 'going away')))
+    const steady: Step = (call, request) => { const timer = setInterval(() => call.write({ ping: {} }), 1000); later(10_500, (c) => (clearInterval(timer), refuse(status.UNAVAILABLE, 'going away')(c)))(call, request) }
+    const { target, seen } = await door(t, drop, drop, drop, drop, steady, (call) => void call.write(slot(151)))
+    const { v, when } = view(t, target)
+    await when('the update after the fifth loss', () => v.messages === 5 || v.ended !== undefined)
+    assert.equal(v.ended, undefined)
+    assert.equal(seen.length, 6)
+  })
+
+  test('a service that goes away for good after an update is not told as a closed port', async (t) => {
+    const made = await door(t, both((call) => void call.write(slot(150)), later(50, () => made.close())))
+    const w = view(t, made.target)
+    await ended(w)
+    assert.equal(w.v.messages, 1)
+    assert.match(w.v.ended!, /^Carbon Stream: /)
+    assert.equal(w.refusals.length, 1)
+  })
+
   test('each final refusal ends the view with one line and its next step, asked once', async (t) => {
     for (const [code, said, text, actions] of [
       [status.PERMISSION_DENIED, 'streaming is not included in this tier; upgrade the plan', /^Carbon Stream is not in the Free plan\. It starts with DEV\.$/, ['plans']],
@@ -270,7 +289,10 @@ describe('Carbon Stream', { concurrency: true, timeout: 120_000 }, () => {
     assert.ok(!log.includes('PLANTED'), 'the key is in the log')
   })
 
-  test('bytes read as people write them: base58 for keys and signatures, base64 for data, 64-bit numbers exact', () => {
+  test('bytes read as people write them: base58 for keys and signatures, base64 for data of any length, 64-bit numbers exact', () => {
+    const raw = Buffer.alloc(32, 1), base64 = raw.toString('base64')
+    assert.deepEqual(readable({ pubkey: raw, data: raw, err: { err: raw }, instructions: [{ accounts: raw, data: Buffer.alloc(64) }], accountKeys: [raw], addressTableLookups: [{ accountKey: raw, writableIndexes: raw, readonlyIndexes: raw }] }),
+      { pubkey: '4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi', data: base64, err: { err: base64 }, instructions: [{ accounts: base64, data: Buffer.alloc(64).toString('base64') }], accountKeys: ['4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi'], addressTableLookups: [{ accountKey: '4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi', writableIndexes: base64, readonlyIndexes: base64 }] })
     assert.deepEqual(readable({ k: new Uint8Array(32), d: Uint8Array.from([1, 2, 3]), n: '18446744073709551615', gone: null, list: [{ s: Buffer.alloc(64, 255) }] }),
       { k: '1'.repeat(32), d: 'AQID', n: '18446744073709551615', list: [{ s: '67rpwLCuS5DGA8KGZXKsVQ7dnPb9goRLoKfgGbLfQg9WoLUgNY77E2jT11fem3coV9nAkguBACzrU1iyZM4B8roQ' }] })
     assert.equal(streamRefusal(new Error('a\nb')).text, 'Carbon Stream: a b')

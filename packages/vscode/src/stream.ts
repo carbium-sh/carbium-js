@@ -19,7 +19,7 @@ const plain = (e: ServiceError): ServiceError => Object.assign(e, { message: e.d
 
 /** The two calls the SDK's stream makes, over one connection. onFrame gets the size of each frame as received, onReplayInfo each answer about the replay. */
 function connect(apiKey: string, onFrame: (bytes: number) => void, onReplayInfo: () => void, target = 'services.carbium.sh:9443', channel: ChannelCredentials = credentials.createSsl()): { stream: CarbiumStream; close: () => void } {
-  const definition = fromJSON(geyser as Parameters<typeof fromJSON>[0], { longs: String })
+  const definition = fromJSON(geyser as Parameters<typeof fromJSON>[0], { longs: String, defaults: true }) // a 0 or false is not on the wire: without defaults it would be missing here
   const subscribe = (definition['geyser.Geyser'] as unknown as Record<Method, { responseDeserialize: (b: Buffer) => object }>).Subscribe
   const decode = subscribe.responseDeserialize
   subscribe.responseDeserialize = (b) => (onFrame(b.length), decode(b))
@@ -62,11 +62,13 @@ function base58(bytes: Uint8Array): string {
   const zeros = bytes.findIndex((b) => b !== 0)
   return '1'.repeat(zeros < 0 ? bytes.length : zeros) + out
 }
+/** The fields that hold data or account indexes, whatever their length. */
+const RAW: ReadonlySet<string> = new Set(['data', 'accounts', 'err', 'writableIndexes', 'readonlyIndexes'])
 /** An update as JSON to read: addresses, hashes and signatures in base58, other bytes in base64. 64-bit numbers are strings already. */
-export function readable(value: unknown): unknown {
-  if (value instanceof Uint8Array) return value.length === 32 || value.length === 64 ? base58(value) : Buffer.from(value).toString('base64')
-  if (Array.isArray(value)) return value.map(readable)
-  if (typeof value === 'object' && value !== null) return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, readable(v)]))
+export function readable(value: unknown, field = ''): unknown {
+  if (value instanceof Uint8Array) return !RAW.has(field) && (value.length === 32 || value.length === 64) ? base58(value) : Buffer.from(value).toString('base64')
+  if (Array.isArray(value)) return value.map((v) => readable(v, field))
+  if (typeof value === 'object' && value !== null) return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, readable(v, k)]))
   return value
 }
 
@@ -90,8 +92,8 @@ export class StreamView extends View {
   /** Starts the service charges: those that delivered an update, and a replay that met a gap. */
   #starts = 0
   #replayInfos = 0
-  /** The call now open: when it was made, whether it asked for a replay, and whether its start is counted. */
-  #call = { since: 0, replays: false, counted: false }
+  /** The call now open: when it was made, whether it asked for a replay, and whether its start and its loss are counted. */
+  #call = { since: 0, replays: false, counted: false, lost: false }
   /** Runs only while a call is open. */
   #silence: ReturnType<typeof setTimeout> | undefined
   #goOn: () => void = () => undefined
@@ -115,7 +117,7 @@ export class StreamView extends View {
           this.#silence = undefined
           if (s.type === 'stopped') return // done carries the reason
           if (s.type === 'connected') { // the call is made, not answered yet: a frame is what opens the view
-            this.#call = { since: performance.now(), replays: s.fromSlot !== undefined, counted: false }
+            this.#call = { since: performance.now(), replays: s.fromSlot !== undefined, counted: false, lost: false }
             this.#silence = setTimeout(() => this.end({ text: this.bytes ? 'Carbon Stream sent nothing for a while, not even a ping. Check your connection, then run it again.' : UNREACHABLE, actions: [] }), silentMs)
             return
           }
@@ -124,7 +126,10 @@ export class StreamView extends View {
             if (filters.fromSlot !== undefined && !this.messages) return this.end({ text: `Carbon Stream cannot replay from slot ${filters.fromSlot}: it is no longer kept, or the service could not say. Name a later slot, or leave fromSlot out to start live.`, actions: [] })
           }
           this.state = 'reconnecting'
-          if (s.error && ++this.lost >= MAX_LOST) return refuse(s.error)
+          if (s.error && !this.#call.lost) { // a gap can be told twice, as a wait and as a re-seed
+            this.#call.lost = true
+            if (++this.lost >= MAX_LOST) return refuse(s.error)
+          }
           this.changed()
         },
       })
