@@ -8,20 +8,24 @@ import { chromium, type Locator, type Page } from 'playwright-core'
 
 const VSIX = fileURLToPath(new URL('../../carbium.vsix', import.meta.url))
 const WAIT = 60_000
-/** Without the variables of an editor this may be started from: with them its command line installs into that real editor. */
-const ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(VSCODE|ELECTRON|XDG)_/.test(k)))
+/** Without the variables of an editor this may be started from: with them its command line installs into that real editor. And with no proxy: the doors are local. */
+const ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(VSCODE|ELECTRON|XDG)_|^(grpc|https?)_proxy$/i.test(k)))
 
-/** A fresh profile with the .vsix installed by the editor's own command line, its two public hosts pointed at the local door. */
-export async function install(version: string, port: number): Promise<{ exe: string; root: string }> {
+/** A fresh profile with the .vsix installed by the editor's own command line, its public hosts pointed at the local doors. */
+export async function install(version: string, port: number, streamPort: number): Promise<{ exe: string; root: string }> {
   const exe = await downloadAndUnzipVSCode({ version, cachePath: fileURLToPath(new URL('../../.vscode-test', import.meta.url)) })
   const root = mkdtempSync(join(tmpdir(), 'carbium-e2e-'))
   for (const d of ['user/User', 'extensions', 'work']) mkdirSync(join(root, d), { recursive: true })
   writeFileSync(join(root, 'user/User/settings.json'), JSON.stringify({ 'workbench.startupEditor': 'none', 'window.dialogStyle': 'custom', 'window.restoreWindows': 'none', 'telemetry.telemetryLevel': 'off', 'update.mode': 'none', 'extensions.autoUpdate': false, 'extensions.autoCheckUpdates': false, 'security.workspace.trust.startupPrompt': 'never', 'security.workspace.trust.banner': 'never', 'editor.minimap.enabled': false, 'editor.accessibilitySupport': 'off', 'window.confirmBeforeClose': 'never', 'chat.commandCenter.enabled': false, 'workbench.secondarySideBar.defaultVisibility': 'hidden' }))
   execFileSync(resolveCliPathFromVSCodeExecutablePath(exe), ['--install-extension', VSIX, '--user-data-dir', join(root, 'user'), '--extensions-dir', join(root, 'extensions')], { stdio: 'pipe', env: { ...ENV, HOME: root } })
   const dist = join(root, 'extensions', readdirSync(join(root, 'extensions')).find((d) => d.startsWith('carbium.carbium-'))!, 'dist')
-  for (const file of ['extension.cjs', 'mcp.mjs']) {
+  for (const file of readdirSync(dist).filter((f) => /\.[cm]js$/.test(f))) {
     const code = readFileSync(join(dist, file), 'utf8')
-    writeFileSync(join(dist, file), code.replace(/https:\/\/(services\.)?carbium\.sh(?=[`'"/])/g, `http://127.0.0.1:${port}`))
+    const local = code.replace(/(https:\/\/)?services\.carbium\.sh:9443/g, `localhost:${streamPort}`).replace(/(http|ws)s:\/\/(services\.)?carbium\.sh(?=[`'"/])/g, `$1://127.0.0.1:${port}`)
+    // a test that dials the real service would spend, and could pass for the wrong reason
+    if (local === code && /^(extension|stream|mcp)\./.test(file)) throw new Error(`no address to point at the local door in ${file}`)
+    if (/services\.carbium\.sh:|:\/\/services\.carbium\.sh/.test(local)) throw new Error(`${file} still names the real service`)
+    writeFileSync(join(dist, file), local)
   }
   return { exe, root }
 }
@@ -129,12 +133,12 @@ export class Editor {
   }
 }
 
-export async function until<T>(what: string, look: () => T | undefined | Promise<T | undefined>): Promise<T> {
-  const end = Date.now() + WAIT
+export async function until<T>(what: string, look: () => T | undefined | Promise<T | undefined>, ms = WAIT): Promise<T> {
+  const end = Date.now() + ms
   for (;;) {
     const v = await look()
     if (v) return v
-    if (Date.now() > end) throw new Error(`waited ${WAIT / 1000} s for ${what}`)
+    if (Date.now() > end) throw new Error(`waited ${ms / 1000} s for ${what}`)
     await new Promise((r) => setTimeout(r, 150))
   }
 }
