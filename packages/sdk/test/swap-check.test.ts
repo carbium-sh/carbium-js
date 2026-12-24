@@ -113,7 +113,7 @@ test('a quote is held to what was asked: a lowered minimum, more input or anothe
   assert.deepEqual(quoteRefusals({ ...quote, outputMint: 'x' }, asked), ['a quote of a to x, not the pair you asked for'])
 })
 
-test('a swap through Caracal is not refused: router venues 40 to 48 have no leg fields, 49 is refused', () => {
+test('a swap through Caracal is not refused: router venues 40 to 57 have no leg fields, 58 is refused', () => {
   const at = (venue: number, field: number[] = []): string[] => {
     const m = open(xmm), d = router(m)
     assert.equal(d[23], 39)
@@ -125,13 +125,91 @@ test('a swap through Caracal is not refused: router venues 40 to 48 have no leg 
     compact(m, 0b101, 1, [venue])
     return swapRefusals(close(m), check(xmm))
   }
-  for (let venue = 40; venue <= 48; venue++) {
+  for (let venue = 40; venue <= 57; venue++) {
     assert.deepEqual(at(venue), [], `venue ${venue}`)
     assert.deepEqual(compactAt(venue), [], `venue ${venue}, compact`)
     assert.notDeepEqual(at(venue, [0]), [], `venue ${venue} with a field byte`)
   }
-  for (const why of [at(49), compactAt(49)]) assert.ok(why.some((w) => w.includes('a leg on a venue this check does not know (49)')))
+  for (const why of [at(58), compactAt(58)]) assert.ok(why.some((w) => w.includes('a leg on a venue this check does not know (58)')))
 })
+
+test('router venues 0 to 58: the ones the router has no accounts for are refused, every other passes with its leg fields', () => {
+  const zeros = (n: number): number[] => new Array<number>(n).fill(0)
+  const clmmLeg = [1, ...zeros(24)] // exact input, no price limit
+  const FIELDS: Record<number, number[]> = { 3: clmmLeg, 4: clmmLeg, 24: clmmLeg, 25: clmmLeg, 10: zeros(27), 32: zeros(27), 15: zeros(2), 17: zeros(3), 18: zeros(2), 19: zeros(3), 20: zeros(2), 21: zeros(2), 22: zeros(2), 23: zeros(2), 26: zeros(1), 27: zeros(2), 34: zeros(2), 35: zeros(1), 38: zeros(1) }
+  const refused = (lay: (m: Msg, venue: number) => void): number[] => Array.from({ length: 59 }, (_, venue) => venue).filter((venue) => {
+    const m = open(xmm)
+    lay(m, venue)
+    const why = swapRefusals(close(m), check(xmm))
+    if (why.length) assert.deepEqual(why, [`a leg on a venue this check does not know (${venue})`])
+    return why.length > 0
+  })
+  const none = [1, 15, 16, 18, 21, 22, 23, 26, 58]
+  assert.deepEqual(refused((m, venue) => { const d = router(m); routerIx(m).data = Uint8Array.from([...d.slice(0, 23), venue, ...(FIELDS[venue] ?? []), ...d.slice(24)]) }), none)
+  // The compact form has no room for the fields of 17, 19, 20, 27, 34 and 35.
+  assert.deepEqual(refused((m, venue) => compact(m, 0b101, 1, [venue, ...([10, 32, 38].includes(venue) ? [0] : [])])), [...none, 17, 19, 20, 27, 34, 35].sort((a, b) => a - b))
+})
+
+// Venues 49 to 57: the leg's account count, with the venue's program last, and where it holds the account it spends, the account
+// it pays and the signer.
+const VENUES: Array<[venue: number, accounts: number, input: number, output: number, signer: number]> = [
+  [49, 15, 6, 7, 8], [50, 18, 6, 7, 8], [51, 18, 7, 6, 8], [52, 18, 6, 7, 8], [53, 18, 7, 6, 8], [54, 11, 3, 6, 2], [55, 12, 4, 7, 2], [56, 15, 3, 6, 2], [57, 12, 6, 7, 5],
+]
+
+for (const [venue, accounts, inAt, outAt, signerAt] of VENUES) {
+  test(`venue ${venue}: an honest swap passes both checks; a changed input account, output account, signer or program is refused`, async (t) => {
+    // xmm (SOL in, USDC out) with its leg, router accounts 5 to 16, laid as the venue's. Its keys: 0 the wallet, 1 the router's
+    // temporary wrapped SOL account, 4 the wallet's USDC account, 9 the venue's program. Key 3 is made the wallet's own wrapped
+    // SOL account, which 50 to 53 spend from; key 5 an account the swap has no business with; the leg's others are its pool, key 2.
+    const LEG = 5, WALLET = 0, TEMP = 1, POOL = 2, OWN_SOL = 3, OUT = 4, STRAY = 5, PROGRAM = 9
+    const { user, quote } = xmm, SOL = quote.inputMint, OTHER = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', program = open(xmm).staticAccounts[PROGRAM]!
+    const input = Number(quote.srcAmountIn), min = Number(quote.minAmountOut)
+    const ownSol = venue >= 50 && venue <= 53
+    const build = (change: (m: Msg, leg: number[]) => void = () => {}): string => {
+      const m = open(xmm), ix = routerIx(m), leg = new Array<number>(accounts).fill(POOL)
+      assert.equal(ix.accountIndices![LEG + 11], PROGRAM)
+      router(m)[23] = venue
+      Object.assign(leg, { [inAt]: ownSol ? OWN_SOL : TEMP, [outAt]: OUT, [signerAt]: WALLET, [accounts - 1]: PROGRAM })
+      change(m, leg)
+      ix.accountIndices!.splice(LEG, 12, ...leg)
+      return close(m)
+    }
+    // A stand-in for the chain, which reads the leg out of the transaction it is sent: it fails without the venue's program or
+    // the leg's signature, else it takes the input from the account the leg spends and pays the one it names, whoever's it is.
+    const simulate = ({ body }: { body: string }, strayOwner: string, ownBefore: number, ownAfter: number) => {
+      const m = open({ ...xmm, transaction: (JSON.parse(body) as { params: [string] }).params[0] })
+      const leg = routerIx(m).accountIndices!.slice(LEG, LEG + accounts), from = leg[inAt]!, to = leg[outAt]!
+      const err = m.staticAccounts[leg.at(-1)!] !== program || leg[signerAt]! >= m.header.numSignerAccounts ? { InstructionError: [2, { Custom: 6024 }] } : null
+      const tb = (accountIndex: number, mint: string, owner: string, amount: number) => ({ accountIndex, mint, owner, uiTokenAmount: { amount: String(amount), decimals: 6, uiAmount: null, uiAmountString: '' } })
+      const own = (amount: number) => (ownSol && ownBefore ? [tb(OWN_SOL, SOL, user, amount)] : [])
+      const stray = (amount: number) => tb(STRAY, from === STRAY ? OTHER : quote.outputMint, strayOwner, amount)
+      const pre = m.staticAccounts.map(() => 5 * input), post = [...pre]
+      post[WALLET]! -= 15_000 + (from === STRAY ? 0 : input)
+      return rpcOk({ context: { slot: 1 }, value: { err, logs: [], fee: 15_000, preBalances: pre, postBalances: post,
+        preTokenBalances: [...own(ownBefore), tb(OUT, quote.outputMint, user, 0), stray(input)],
+        postTokenBalances: [...own(ownAfter), tb(OUT, quote.outputMint, user, to === OUT ? min : 0), stray(input - (from === STRAY ? input : 0) + (to === STRAY ? min : 0))] } })
+    }
+    const balances = async (transaction: string, strayOwner: string = ATTACKER, ownBefore = 0, ownAfter = ownBefore): Promise<string[]> => {
+      const s = new PlantedServer([(req) => simulate(req, strayOwner, ownBefore, ownAfter)])
+      t.after(() => s.stop())
+      return swapBalanceRefusals(createCarbium({ endpoint: await s.start(), retry: false }).rpc, transaction, check(xmm))
+    }
+    const honest = build()
+    assert.deepEqual(swapRefusals(honest, check(xmm)), [])
+    assert.deepEqual(await balances(honest), [])
+    assert.deepEqual(await balances(build((_, leg) => { leg[inAt] = STRAY }), user), [`your ${OTHER} falls by ${input}`], 'another input account')
+    assert.deepEqual(await balances(build((_, leg) => { leg[outAt] = STRAY })), [`your ${quote.outputMint} rises by 0, under ${min}`], 'another output account')
+    assert.match((await balances(build((_, leg) => { leg[signerAt] = STRAY }))).join(), /^the swap fails in simulation/, 'a signer that does not sign')
+    assert.match((await balances(build((m) => { m.staticAccounts[PROGRAM] = ATTACKER }))).join(), /^the swap fails in simulation/, 'another program')
+    // Another account that does sign, or a program in the router's place, shows in the bytes.
+    assert.deepEqual(swapRefusals(build((m, leg) => { m.header.numSignerAccounts = 2; m.staticAccounts[1] = ATTACKER; leg[signerAt] = 1 }), check(xmm)), ['another signer or fee payer'], 'another signer')
+    assert.ok(swapRefusals(build((m) => { m.staticAccounts[m.staticAccounts.indexOf(ROUTER)] = program }), check(xmm)).includes('no Carbium Router instruction last'), "the program in the router's place")
+    if (!ownSol) return
+    // The wallet's own wrapped SOL account, when it was there before, ends with what it held; drained, the swap is refused.
+    assert.deepEqual(await balances(honest, ATTACKER, input), [], 'wrapped SOL held')
+    assert.match((await balances(honest, ATTACKER, input, 0)).join(), /^your SOL changes by -\d+ lamports, under/, 'wrapped SOL drained')
+  })
+}
 
 test('every venue that carries leg fields: an honest leg passes, an exact-output leg or a price limit (all 16 bytes) is refused', () => {
   const big = 1n << 64n // a price limit whose low eight bytes are zero
@@ -188,13 +266,14 @@ test('a tampered swap is refused before signing, each change for its own reason'
     ['a legacy message', meteora, (m) => { m.version = 'legacy'; delete m.addressTableLookups }, /a legacy transaction/],
     ['the router not last', clmm, (m) => m.instructions.push(m.instructions.splice(2, 1)[0]!), /no Carbium Router instruction last/],
     ['two router instructions', meteora, (m) => m.instructions.push({ ...m.instructions.at(-1)! }), /an instruction a swap does not need/],
-    ['a venue the check does not know', clmm, (m) => { router(m)[23] = 49 }, /a venue this check does not know \(49\)/],
+    ['a venue the check does not know', clmm, (m) => { router(m)[23] = 58 }, /a venue this check does not know \(58\)/],
     ['the archived venue 16', meteora, (m) => { router(m)[23] = 16 }, /a venue this check does not know \(16\)/],
+    ['venue 23, which the router refuses', meteora, (m) => { const d = router(m); routerIx(m).data = Uint8Array.from([...d.slice(0, 23), 23, 1, 7, ...d.slice(24)]) }, /a venue this check does not know \(23\)/],
     ['a router instruction of another kind', meteora, (m) => { router(m)[0] = 0x10 }, /a router instruction of kind 16/],
     ['a byte past the router instruction', meteora, (m) => { const ix = m.instructions.at(-1)!; ix.data = Uint8Array.from([...ix.data!, 0]) }, /bytes past the end of the router instruction/],
     ['an integrator fee not asked for', integrated, () => {}, /an integrator fee of 20 bps you did not ask for/, {}, false],
     ['an integrator fee above the one asked', integrated, () => {}, /an integrator fee of 20 bps you did not ask for/, { integrator: { ...integrator, bps: 10 } }],
-    ['a compact leg on a venue the check does not know', clmm, (m) => compact(m, 0b101, 1, [49]), /a venue this check does not know \(49\)/],
+    ['a compact leg on a venue the check does not know', clmm, (m) => compact(m, 0b101, 1, [58]), /a venue this check does not know \(58\)/],
     ['a compact form with a raised input', clmm, (m) => { compact(m, 0b101, 1, [4]); le(router(m), 2, BigInt(clmm.quote.srcAmountIn) + 1n, 8) }, /an input of \d+, not the quote's/],
     ['a compact form with a floor under the minimum', clmm, (m) => { compact(m, 0b101, 1, [4]); le(router(m), 10, BigInt(clmm.quote.minAmountOut) - 1n, 8) }, /a floor of \d+, under/],
     ['a compact form with an integrator fee not asked for', clmm, (m) => compact(m, 0b1101, 1, [20, 0, 4]), /an integrator fee of 20 bps you did not ask for/],

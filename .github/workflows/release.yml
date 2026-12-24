@@ -50,8 +50,9 @@ jobs:
           retention-days: 3
 
   sign-macos:
+    # an Intel Mac signs both files; the arm64 machines can be out of stock for hours (24 Dec 2026)
     needs: build
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 10
     permissions: {}
     steps:
@@ -85,7 +86,7 @@ jobs:
           - { asset: carbium-linux-arm64, runner: ubuntu-24.04-arm }
           - { asset: carbium-linux-arm64-musl, runner: ubuntu-24.04-arm, alpine: true }
           - { asset: carbium-darwin-x64, runner: macos-15-intel }
-          - { asset: carbium-darwin-arm64, runner: macos-latest }
+          - { asset: carbium-darwin-arm64, runner: macos-15 }
           - { asset: carbium-windows-x64.exe, runner: windows-latest }
           - { asset: carbium-windows-arm64.exe, runner: windows-11-arm }
     runs-on: ${{ matrix.runner }}

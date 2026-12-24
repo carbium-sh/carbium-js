@@ -93,17 +93,22 @@ export class Editor {
   async texts(): Promise<string[]> {
     return this.page.locator('.editor-instance .view-lines').evaluateAll((all) => all.map((lines) => [...lines.children].sort((a, b) => parseFloat((a as HTMLElement).style.top) - parseFloat((b as HTMLElement).style.top)).map((l) => l.textContent).join('\n').replace(/\u00a0/g, ' ')))
   }
-  toast(text: string | RegExp): Locator {
-    return this.page.locator('.notifications-toasts .notification-list-item', { hasText: text }).first()
+  /** A notification in the list behind the bell, which keeps it until it is cleared. A toast fades, and the editor never shows a fourth one within 800 ms. */
+  async notice(text: string | RegExp): Promise<Locator> {
+    const notice = this.page.locator('.notifications-center .notification-list-item', { hasText: text }).first()
+    return until(`a notification with ${text}`, async () => {
+      if (await notice.isVisible()) return notice
+      // opened again if it closed: a dialog that just went gives the focus back to the editor, which closes the list
+      if (!(await this.page.locator('.notifications-center').isVisible())) await this.page.locator('[id="status.notifications"] a').click()
+    })
   }
   /** Waits for a notification, returns its buttons, and dismisses it. */
   async told(text: RegExp, press?: string): Promise<string[]> {
-    const toast = this.toast(text)
-    await toast.waitFor()
-    const buttons = (await toast.locator('.monaco-button').allTextContents()).map((s) => s.trim()).filter(Boolean)
-    if (press) await toast.locator('.monaco-button', { hasText: press }).click()
-    else await this.page.evaluate(() => undefined).then(() => this.command('Notifications: Clear All Notifications'))
-    await toast.waitFor({ state: 'hidden' })
+    const notice = await this.notice(text)
+    const buttons = (await notice.locator('.monaco-button').allTextContents()).map((s) => s.trim()).filter(Boolean)
+    if (press) await notice.locator('.monaco-button', { hasText: press }).click()
+    else await this.page.locator('.notifications-center .codicon-notifications-clear-all').click()
+    await notice.waitFor({ state: 'hidden' })
     return buttons
   }
   row(text: string): Locator {

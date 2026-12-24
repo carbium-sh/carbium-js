@@ -23,14 +23,12 @@ const FILE = `[
   { "method": "[Update the request file](command:workbench.action.closeAllEditors)" }
 ]
 `
-/** The files under a folder that hold the planted key text. */
-const holding = (dir: string): string[] => {
-  try {
-    return execFileSync('grep', ['-rIl', '-a', SENTINEL, dir], { encoding: 'utf8' }).trim().split('\n')
-  } catch (e) {
-    if ((e as { status?: number }).status === 1) return []
-    throw e
-  }
+/** The files under a folder that hold the planted key text. A file the editor removes during the search spoils it: search again. */
+const holding = (dir: string, tries = 5): string[] => {
+  const { status, stdout, stderr } = spawnSync('grep', ['-rIl', '-a', SENTINEL, dir], { encoding: 'utf8' })
+  if (status === 0 || status === 1) return stdout.split('\n').filter(Boolean)
+  if (tries > 1 && /No such file or directory/.test(stderr)) return holding(dir, tries - 1)
+  throw new Error(`the search did not finish: ${stderr}`)
 }
 
 for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
@@ -157,9 +155,8 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
   })
   step('a link written in a file is shown as text, never as a command to click', async () => {
     await ed.run(6)
-    const toast = ed.toast('Update the request file')
-    await toast.waitFor()
-    assert.equal(await toast.locator('.notification-list-item-message a').count(), 0)
+    const notice = await ed.notice('Update the request file')
+    assert.equal(await notice.locator('.notification-list-item-message a').count(), 0)
     await ed.told(/is not a method Carbium serves/)
   })
   step('an answer too large for an editor says so', async () => {
@@ -284,7 +281,7 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     const trust = ed.page.getByText('You are in Restricted Mode')
     await trust.waitFor()
     if (await ed.tab('Workspace Trust').isVisible()) await ed.tab('Workspace Trust').click({ button: 'middle' })
-    else await ed.page.keyboard.press('Escape')
+    else await ed.page.locator('.monaco-modal-editor-block .codicon-close').first().click() // Escape is lost while the focus is still in the editor below
     await trust.waitFor({ state: 'hidden' })
     door.limit(true)
     await ed.run(0)
