@@ -1,0 +1,15 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": [
+      "node",
+      "vscode"
+    ],
+    "isolatedDeclarations": false
+  },
+  "include": [
+    "./*.ts",
+    "./helpers/*.ts",
+    "./e2e/*.ts"
+  ]
+}

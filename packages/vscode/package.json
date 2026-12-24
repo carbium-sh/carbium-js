@@ -1,0 +1,205 @@
+{
+  "name": "carbium",
+  "displayName": "Carbium",
+  "publisher": "carbium",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Run Solana RPC, quote and price requests from a file with no key to start. With a free key: DAS, live subscriptions and account inspection.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/carbium-sh/carbium-js.git",
+    "directory": "packages/vscode"
+  },
+  "homepage": "https://carbium.sh/sdk/vscode",
+  "bugs": "https://github.com/carbium-sh/carbium-js/issues",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#0F1217",
+    "theme": "dark"
+  },
+  "categories": [
+    "Other",
+    "AI"
+  ],
+  "keywords": [
+    "solana",
+    "solana-rpc",
+    "rpc",
+    "das",
+    "websocket",
+    "quote-api",
+    "router",
+    "prices",
+    "webhooks",
+    "yellowstone",
+    "grpc",
+    "mcp",
+    "carbium"
+  ],
+  "engines": {
+    "vscode": "^1.101.0"
+  },
+  "main": "./dist/extension.cjs",
+  "files": [
+    "dist",
+    "media",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "extensionKind": [
+    "workspace",
+    "ui"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Requests run without your keys until you trust the folder."
+    },
+    "virtualWorkspaces": true
+  },
+  "activationEvents": [
+    "onLanguage:jsonc"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "carbium.newRequestFile",
+        "title": "New Request File",
+        "category": "Carbium",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "carbium.runRequest",
+        "title": "Run Current Request",
+        "category": "Carbium"
+      },
+      {
+        "command": "carbium.inspect",
+        "title": "Inspect Address or Signature",
+        "category": "Carbium",
+        "icon": "$(search)"
+      },
+      {
+        "command": "carbium.searchDocs",
+        "title": "Search Docs",
+        "category": "Carbium",
+        "icon": "$(book)"
+      },
+      {
+        "command": "carbium.newStreamClient",
+        "title": "New Carbon Stream Client",
+        "category": "Carbium"
+      },
+      {
+        "command": "carbium.setKeys",
+        "title": "Set or Remove Keys",
+        "category": "Carbium",
+        "icon": "$(key)"
+      },
+      {
+        "command": "carbium.stopLiveView",
+        "title": "Stop Live View",
+        "category": "Carbium"
+      },
+      {
+        "command": "carbium.refresh",
+        "title": "Refresh Panel",
+        "category": "Carbium",
+        "icon": "$(refresh)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "carbium",
+          "title": "Carbium",
+          "icon": "media/carbium.svg"
+        }
+      ]
+    },
+    "views": {
+      "carbium": [
+        {
+          "id": "carbium.panel",
+          "name": "Carbium",
+          "icon": "media/carbium.svg"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "carbium.newRequestFile",
+          "when": "view == carbium.panel",
+          "group": "navigation@1"
+        },
+        {
+          "command": "carbium.setKeys",
+          "when": "view == carbium.panel",
+          "group": "navigation@2"
+        },
+        {
+          "command": "carbium.refresh",
+          "when": "view == carbium.panel",
+          "group": "navigation@3"
+        }
+      ]
+    },
+    "jsonValidation": [
+      {
+        "fileMatch": "*.carbium.jsonc",
+        "url": "./dist/requests.schema.json"
+      }
+    ],
+    "configuration": {
+      "title": "Carbium",
+      "properties": {
+        "carbium.mcp.enabled": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ],
+          "default": "auto",
+          "scope": "application",
+          "description": "Offer the Carbium MCP server to this editor's AI chat: docs search, RPC reads, quotes and your account, read only.",
+          "enumDescriptions": [
+            "On, except in an editor with its own MCP extension API, where a Carbium plugin may already bring the server.",
+            "On in every editor. In one with its own MCP extension API the server runs without your keys.",
+            "Off."
+          ]
+        }
+      }
+    },
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "carbium",
+        "label": "Carbium"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsdown && node src/build.ts",
+    "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json",
+    "test": "pnpm build && node --test 'test/*.test.ts'",
+    "test:e2e": "[ -f carbium.vsix ] || pnpm package; xvfb-run -a node --test --test-force-exit --test-concurrency=1 'test/e2e/*.test.ts'",
+    "package": "pnpm build && vsce package --no-dependencies -o carbium.vsix"
+  },
+  "devDependencies": {
+    "@carbium/mcp": "workspace:*",
+    "@carbium/sdk": "workspace:*",
+    "@types/node": "22.20.5",
+    "@types/vscode": "1.101.0",
+    "@types/ws": "8.18.2",
+    "@vscode/test-electron": "4.0.0",
+    "@vscode/vsce": "4.1.1",
+    "jsonc-parser": "3.3.1",
+    "playwright-core": "1.66.1",
+    "tsdown": "0.23.7",
+    "typescript": "7.0.2",
+    "ws": "8.23.4"
+  }
+}

@@ -1,0 +1,102 @@
+import { quoteRefusals, type Quote, type QuoteParams } from '@carbium/sdk'
+import { field, pretty } from './exact.ts'
+import { LIVE_MAX_MESSAGES, redactor, type LiveView } from './service.ts'
+
+/** The tokens named in readable text; any other mint shows base units. */
+const TOKENS: Record<string, [symbol: string, decimals: number]> = {
+  So11111111111111111111111111111111111111112: ['SOL', 9],
+  EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: ['USDC', 6],
+  Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB: ['USDT', 6],
+}
+
+/** Base units as a decimal, in text alone so no digit is lost. */
+export function decimal(units: string, decimals: number): string {
+  const digits = units.padStart(decimals + 1, '0')
+  const fraction = digits.slice(digits.length - decimals).replace(/0+$/, '')
+  return digits.slice(0, digits.length - decimals) + (decimals && fraction ? `.${fraction}` : '')
+}
+
+const symbol = (mint: string): string => TOKENS[mint]?.[0] ?? mint
+function amount(units: string | undefined, mint: string): string {
+  if (!units || !/^\d+$/.test(units)) return 'not given'
+  const token = TOKENS[mint]
+  return token ? `${decimal(units, token[1])} ${token[0]}` : `${units} base units of ${mint}`
+}
+
+const percent = (bps: string | undefined): string => `${(Number(bps) / 100).toFixed(2)}%`
+
+/** A line only when the quote is not what the request asked, or the two cannot be compared (params in an unusual form). */
+function notAsked(q: unknown, params: unknown): string[] {
+  try {
+    const why = quoteRefusals(q as Quote, { ...(params as QuoteParams), amount_in: field(params, 'amount_in')! })
+    return why.length ? [`Do not use this quote: the service answered ${why.join('; ')}`] : []
+  } catch {
+    return ['This quote was not compared with your request: write the amount and the slippage as whole numbers']
+  }
+}
+
+function quoteLines(q: unknown, params: unknown): string[] {
+  const from = field(q, 'inputMint') ?? ''
+  const to = field(q, 'outputMint') ?? ''
+  const hops: string[][] = []
+  for (const leg of (q as { routePlan?: unknown[] }).routePlan ?? []) (hops[Number(field(leg, 'hop'))] ??= []).push(`${field(leg, 'swapInfo', 'label')} ${field(leg, 'percent')}%`)
+  const legs = hops.filter(Boolean)
+  const inUsd = Number(field(q, 'srcAmountUsd') ?? NaN)
+  const outUsd = Number(field(q, 'dstAmountUsd') ?? NaN)
+  const impact = ((inUsd - outUsd) / inUsd) * 100
+  return [
+    ...notAsked(q, params),
+    `Quote         ${amount(field(q, 'srcAmountIn'), from)} to ${symbol(to)}`,
+    `Amount out    ${amount(field(q, 'destAmountOut'), to)}`,
+    `Minimum out   ${amount(field(q, 'minAmountOut'), to)}, at ${percent(field(q, 'slippageBps'))} slippage`,
+    `Route         ${legs.map((l, i) => (legs.length > 1 ? `hop ${i + 1}: ` : '') + l.join(', ')).join('; ') || 'not given'}`,
+    `Price impact  ${Number.isFinite(impact) ? `${Math.abs(impact).toFixed(2)}% ${impact < 0 ? 'above' : 'below'} market value, fees included` : field(q, 'usdUnavailable') ? 'no market price for this pair right now' : 'add "usd": true to the params to see it'}`,
+    ...(field(q, 'platformFee', 'amount') ? [`Router fee    ${amount(field(q, 'platformFee', 'amount'), field(q, 'platformFee', 'mint') ?? '')}, ${percent(field(q, 'platformFee', 'feeBps'))}`] : []),
+  ]
+}
+
+function priceLines(p: unknown): string[] {
+  const rows = (p as { rows?: unknown[] }).rows ?? []
+  return rows.slice(0, 64).map((row) => `${symbol(field(row, 0) ?? '')}  ${field(row, 1) ?? 'no price now'}${field(row, 1) ? ' USD' : ''}`)
+}
+
+/** What an answer says, as a few lines of readable text above the JSON. */
+export function summary(method: string, result: unknown, params: unknown): string[] {
+  if (method === 'quote') return quoteLines(result, params)
+  if (method === 'prices') return priceLines(result)
+  if (method === 'swap') return ['One unsigned transaction for your own wallet. Check it, sign it and send it yourself.']
+  if (method === 'health') return [`Quotes ${field(result, 'ok') === 'true' ? 'are ready' : 'are not ready'}, ${field(result, 'priced')} tokens priced, ${(result as { families?: unknown[] }).families?.length ?? 0} markets`]
+  return []
+}
+
+const comment = (lines: string[]): string => lines.map((l) => `// ${l.replace(/\s*[\r\n]+\s*/g, ' ')}\n`).join('')
+
+/** An answer document: readable lines, then the JSON with its numbers as sent. */
+export const answer = (lines: string[], result: unknown): string => redactor.text(`${comment(lines)}${pretty(result)}\n`)
+
+export function liveText(view: LiveView): string {
+  const n = (v: number): string => v.toLocaleString('en-US')
+  return answer([
+    `${view.method}: ${view.ended ?? (view.state === 'open' ? 'live' : view.state)}`,
+    `${n(view.messages)} messages, ${n(view.bytes)} bytes received, about ${n(view.credits)} credits`,
+    view.ended === undefined ? `Stops by itself at ${n(LIVE_MAX_MESSAGES)} messages or 5 MiB, or when you close this tab. Newest first.` : `The newest ${view.latest.length} are kept below, newest first.`,
+  ], view.latest)
+}
+
+/** The lines above an inspected account or transaction. */
+export function inspected(value: string, result: unknown): string[] {
+  if (value.length >= 64) {
+    if (result === null) return [`${value} is not in the recent history this service keeps.`]
+    const meta = (result as { meta?: { err?: unknown } | null }).meta
+    return [`Transaction ${value}`, `Slot ${field(result, 'slot')}, ${meta ? `${meta.err === null ? 'succeeded' : 'failed'}, fee ${decimal(field(meta, 'fee') ?? '0', 9)} SOL` : 'status and fee not given'}`]
+  }
+  if (field(result, 'value', 'lamports') === undefined) return [`No account at ${value}: it was never funded, or it is closed.`]
+  const info = ['value', 'data', 'parsed', 'info'] as const
+  const mint = field(result, ...info, 'mint')
+  return [
+    `Account ${value}`,
+    `${decimal(field(result, 'value', 'lamports')!, 9)} SOL, owned by ${field(result, 'value', 'owner')}`,
+    ...(mint ? [`Token account: ${field(result, ...info, 'tokenAmount', 'uiAmountString')} of ${symbol(mint)}, held by ${field(result, ...info, 'owner')}`] : []),
+    ...(field(result, 'value', 'data', 'parsed', 'type') === 'mint' ? [`Token mint: supply ${decimal(field(result, ...info, 'supply') ?? '0', Number(field(result, ...info, 'decimals')))}, ${field(result, ...info, 'decimals')} decimals`] : []),
+  ]
+}

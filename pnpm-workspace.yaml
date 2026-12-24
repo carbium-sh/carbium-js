@@ -1,2 +1,4 @@
 packages:
   - packages/*
+allowBuilds:
+  "@vscode/vsce-sign": false # only checks signatures; packing needs no binary

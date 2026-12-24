@@ -1,0 +1,237 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { after, before, beforeEach, test } from 'node:test'
+import { DAS_METHODS, RPC_METHODS } from '@carbium/mcp'
+import { CarbiumError, SUBSCRIPTIONS } from '@carbium/sdk'
+import { exactNumber, parseExact, pretty } from '../src/exact.ts'
+import { checkKey } from '../src/keys.ts'
+import { answer, decimal, inspected, summary } from '../src/render.ts'
+import { parseRequests, SAMPLE } from '../src/requests.ts'
+import { requestSchema, type OpenRpc } from '../src/schema.ts'
+import { call, costQuestion, explain, notOffered, redactor } from '../src/service.ts'
+import { ACCOUNT, ACCOUNT_INFO, fake, FULL_ACCOUNT, LIMITED_IP, NO_MODULE, QUOTE, SERVICE, SOL, UNKNOWN, USDC, type Fake } from './helpers/fake.ts'
+
+let door: Fake
+const real = globalThis.fetch
+before(async () => {
+  door = await fake()
+  globalThis.fetch = (input, init) => real(String(input).replace(/^https:\/\/(services\.)?carbium\.sh/, `http://127.0.0.1:${door.port}`), init)
+})
+beforeEach(() => void (door.calls.length = 0))
+after(() => {
+  globalThis.fetch = real
+  door.close()
+})
+const refused = (method: string, params?: unknown, key?: string): Promise<CarbiumError> => call(method, params, key).then(() => assert.fail('answered'), (e: CarbiumError) => e)
+
+const schema = requestSchema(JSON.parse(readFileSync(new URL('../src/openrpc.json', import.meta.url), 'utf8')) as OpenRpc) as {
+  definitions: Record<string, unknown>
+  items: { properties: { method: { enum: string[] } }; defaultSnippets: Array<{ label: string; body: { params?: unknown[] } }>; allOf: Array<{ if: { properties: { method: { const: string } } }; then: { properties: { params: { type: string } } } }> }
+}
+
+test('the schema offers every served read, quote, swap, prices, health and nine subscriptions, and nothing that sends', () => {
+  const names = schema.items.properties.method.enum
+  assert.deepEqual([...names].sort(), [...RPC_METHODS, ...DAS_METHODS, 'quote', 'swap', 'prices', 'health', ...SUBSCRIPTIONS].sort())
+  assert.equal(names.length, 77)
+  assert.equal(SUBSCRIPTIONS.length, 9)
+  assert.deepEqual(names.filter((n) => /unsubscribe$/i.test(n) || n === 'sendTransaction'), [])
+  assert.equal(schema.items.allOf.length, names.length)
+})
+
+test('every reference in the schema has its definition', () => {
+  const refs = [...JSON.stringify(schema).matchAll(/"#\/definitions\/([^"]+)"/g)].map((m) => m[1]!)
+  assert.ok(refs.length > 20)
+  assert.deepEqual(refs.filter((r) => !schema.definitions[r]), [])
+})
+
+test('the inserted getTransaction, getBlock and blockSubscribe take version 1 transactions', () => {
+  for (const name of ['getTransaction', 'getBlock', 'blockSubscribe']) {
+    const params = schema.items.defaultSnippets.find((s) => s.label === name)!.body.params!
+    assert.equal((params.at(-1) as Record<string, unknown>)['maxSupportedTransactionVersion'], 1, name)
+  }
+})
+
+test('the sample holds the five first requests, each one offered', () => {
+  const { requests, errorAt } = parseRequests(SAMPLE)
+  assert.equal(errorAt, undefined)
+  assert.deepEqual(requests.map((r) => r.method), ['getSlot', 'quote', 'prices', 'health', 'slotSubscribe'])
+  assert.ok(requests.every((r) => notOffered(r.method) === undefined))
+  assert.match(SAMPLE, /free key comes from https:\/\/carbium\.sh/)
+})
+
+test('a file that does not parse runs nothing', () => {
+  const { requests, errorAt } = parseRequests('[{"method":"getSlot"},\n{"method": getHealth}]')
+  assert.deepEqual(requests, [])
+  assert.ok(errorAt! > 20)
+})
+
+test('sending and unknown methods are refused before anything goes out', () => {
+  assert.match(notOffered('sendTransaction')!, /does not send/)
+  assert.match(notOffered('slotUnsubscribe')!, /not a method/)
+  assert.match(notOffered('toString')!, /not a method/)
+})
+
+test('a u64 past 2^53 is shown as the service wrote it', async () => {
+  const text = answer([], await call('getAccountInfo', [SOL], SERVICE))
+  assert.match(text, /"rentEpoch": 18446744073709551615,/)
+  assert.match(answer([], await call('prices', { mints: [SOL] }, undefined)), /1\.000000,/)
+  assert.deepEqual(JSON.parse(pretty(parseExact(ACCOUNT_INFO))), JSON.parse(ACCOUNT_INFO))
+})
+
+test('the params sent are the params in the file, costly calls and big integers included', async () => {
+  const file = `[
+    { "method": "getTransactionsForAddress", "params": ["${SOL}", { "limit": 1000, "transactionDetails": "full" }] },
+    { "method": "getBlock", "params": [400000000] },
+    { "method": "getTokenAccountsByOwner", "params": ["${SOL}", { "programId": "${USDC}" }] }, // a comment
+    { "method": "quote", "params": { "src_mint": "${SOL}", "dst_mint": "${USDC}", "amount_in": 18446744073709551615, "slippage_bps": 50, }, },
+    { "method": "getSlot" }
+  ]`
+  const { requests } = parseRequests(file)
+  for (const r of requests) await call(r.method, r.params, SERVICE)
+  const sent = door.calls.map((c) => JSON.parse(c.body) as { method: string; params?: unknown })
+  assert.deepEqual(sent.map((s) => [s.method, s.params]), [
+    ['getTransactionsForAddress', [SOL, { limit: 1000, transactionDetails: 'full' }]],
+    ['getBlock', [400000000]],
+    ['getTokenAccountsByOwner', [SOL, { programId: USDC }]],
+    ['quote', { src_mint: SOL, dst_mint: USDC, amount_in: 18446744073709551615, slippage_bps: 50 }],
+    ['getSlot', undefined],
+  ])
+  assert.match(door.calls[3]!.body, /"amount_in":18446744073709551615,/)
+})
+
+test('a costly request asks first, a cheap one does not', () => {
+  const ask = (method: string, params: unknown): boolean => costQuestion(method, params) !== undefined
+  for (const [method, params] of [
+    ['getTokenAccountsByOwner', [SOL, { programId: USDC }]], ['getTokenAccountsByDelegate', [SOL, { programId: USDC }]],
+    ['getBlock', [1]], ['getBlock', [1, { transactionDetails: 'full' }]],
+    ['getBlock', [1, { transactionDetails: null }]], ['getProgramAccounts', [SOL]], ['getProgramAccounts', [SOL, { filters: [] }]],
+    ['getTransactionsForAddress', [SOL, { limit: 10, transactionDetails: 'full' }]], ['getTransactionsForAddress', [SOL, { limit: 100, filters: { tokenAccounts: 'balanceChanged' } }]], ['getTransactionsForAddress', [SOL, { limit: 100, sortOrder: 'asc', filters: { slot: { gte: 1 } } }]],
+    ['blockSubscribe', ['all']], ['logsSubscribe', ['all']], ['logsSubscribe', ['allWithVotes']], ['programSubscribe', [SOL]], ['programSubscribe', [SOL, { filters: [] }]],
+  ] as const) assert.ok(ask(method, params), `${method} ${JSON.stringify(params)}`)
+  for (const [method, params] of [
+    ['getTokenAccountsByOwner', [SOL, { mint: USDC }]], ['getBlock', [1, { transactionDetails: 'signatures' }]], ['getTransactionsForAddress', [SOL]], ['getTransactionsForAddress', [SOL, { limit: 1000, sortOrder: 'desc' }]], ['getProgramAccounts', [SOL, { filters: [{ dataSize: 165 }] }]],
+    ['logsSubscribe', [{ mentions: [SOL] }]], ['programSubscribe', [SOL, { filters: [{ dataSize: 165 }] }]], ['slotSubscribe', []], ['getSlot', undefined], ['quote', {}],
+  ] as const) assert.ok(!ask(method, params), `${method} ${JSON.stringify(params)}`)
+})
+
+test('each refusal is one plain line with its next step', async () => {
+  const noKey = explain(await refused('getAsset', { id: SOL }), 'getAsset')
+  assert.deepEqual(noKey, { text: 'getAsset needs a service key. A free one comes from carbium.sh.', actions: ['keys', 'free-key'] })
+  const module = explain(await refused('quote', {}, NO_MODULE), 'quote')
+  assert.match(module.text, /needs the free Quote module/)
+  assert.deepEqual(module.actions, ['modules'])
+  assert.deepEqual(door.calls.filter((c) => c.method === 'quote').map((c) => c.key), [NO_MODULE], 'no second, keyless try')
+  door.limit(true)
+  const limited = explain(await refused('getSlot'), 'getSlot')
+  door.limit(false)
+  assert.match(limited.text, /30 calls a minute with no key are used up\. Wait 40 s/)
+  assert.deepEqual(explain(await refused('getSlot', undefined, UNKNOWN), 'getSlot').actions, ['keys'])
+  assert.match(explain(new CarbiumError({ kind: 'credits', httpStatus: 402, message: 'x' }), 'getSlot').text, /credits of this account are used up/)
+  assert.match(explain(new CarbiumError({ kind: 'rate_limit', httpStatus: 429, reason: 'RATE_LIMITED', retryAfterMs: 1500, message: 'x' }), 'getSlot').text, /rate limit of your plan is reached\. Wait 2 s/)
+  assert.match(explain(new CarbiumError({ kind: 'auth', httpStatus: 401, code: -32001, message: 'api key is not enabled for quote' }), 'quote').text, /no quote scope/)
+  assert.doesNotMatch([noKey, module, limited].map((r) => r.text).join(), /\n/)
+})
+
+const ASKED = { src_mint: SOL, dst_mint: USDC, amount_in: '1000000000', slippage_bps: 50 }
+test('a quote reads as amount out, minimum out, route and price impact above the JSON', () => {
+  assert.deepEqual(summary('quote', parseExact(QUOTE), ASKED), [
+    'Quote         1 SOL to USDC',
+    'Amount out    59.592354 USDC',
+    'Minimum out   59.294392 USDC, at 0.50% slippage',
+    'Route         pancakeswap-v3 64%, pancakeswap-v3 27%, r-clmm 9%',
+    'Price impact  0.05% below market value, fees included',
+    'Router fee    0.0005 SOL, 0.05%',
+  ])
+  const bare = JSON.parse(QUOTE) as Record<string, unknown>
+  delete bare['srcAmountUsd']
+  assert.match(summary('quote', { ...bare, outputMint: 'Unknown1' }, { ...ASKED, dst_mint: 'Unknown1' }).join('\n'), /59592354 base units of Unknown1[^]*add "usd": true/)
+})
+
+test('a quote that is not what the file asked says so first', () => {
+  const first = (quote: object, asked: object = ASKED): string => summary('quote', { ...(parseExact(QUOTE) as object), ...quote }, asked)[0]!
+  assert.equal(first({ minAmountOut: '1' }), 'Do not use this quote: the service answered a minimum of 1, under the 50 bps of slippage you asked')
+  assert.match(first({ outputMint: SOL }), /^Do not use this quote: .*not the pair you asked for/)
+  assert.match(first({ srcAmountIn: '1000000001' }), /^Do not use this quote: .*over the 1000000000 you asked/)
+  assert.match(first({}, { ...ASKED, amount_in: 1000000000 }), /^Quote /)
+  assert.match(first({}, { ...ASKED, amount_in: exactNumber('18446744073709551615') }), /^Quote /, 'a number past 2^53')
+  assert.match(first({}, { ...ASKED, slippage_bps: exactNumber('50.0') }), /^This quote was not compared with your request/)
+})
+
+test('base units become decimals with no digit lost', () => {
+  assert.equal(decimal('18446744073709551615', 9), '18446744073.709551615')
+  assert.equal(decimal('5', 6), '0.000005')
+  assert.equal(decimal('1000', 0), '1000')
+})
+
+test('an inspected address says what it is, also when nothing is there', () => {
+  assert.match(inspected(SOL, parseExact(ACCOUNT_INFO)).join('\n'), /0\.00114144 SOL, owned by 1{32}/)
+  assert.match(inspected(SOL, { context: {}, value: null })[0]!, /No account at/)
+  assert.match(inspected('5'.repeat(88), null)[0]!, /not in the recent history/)
+  assert.match(inspected('5'.repeat(88), { slot: 5, meta: { err: { InstructionError: [0, 'x'] }, fee: 5000 } })[1]!, /Slot 5, failed, fee 0\.000005 SOL/)
+})
+
+test('text from the chain cannot leave the comment lines, and a stored key is never shown', () => {
+  redactor.add(SERVICE)
+  const text = answer(['Token a\n{"x":1}'], { memo: SERVICE })
+  assert.equal(text.split('\n')[0], '// Token a {"x":1}')
+  assert.ok(!text.includes(SERVICE))
+})
+
+test('a key is checked before it is kept', async () => {
+  assert.deepEqual(await checkKey('service', SERVICE), { store: true, text: 'Service key saved.', actions: [] })
+  const noModule = await checkKey('service', NO_MODULE)
+  assert.equal(noModule.store, true)
+  assert.match(noModule.text, /saved\. Quoting needs the free Quote module/)
+  assert.equal((await checkKey('service', UNKNOWN)).store, false)
+  assert.equal((await checkKey('account', ACCOUNT)).store, true)
+  const full = await checkKey('account', FULL_ACCOUNT)
+  assert.equal(full.store, false)
+  assert.match(full.text, /can change your account/)
+})
+
+test('a 429 that is not the plan\'s rate says what the service said', () => {
+  for (const [reason, message] of [['CREDITS_PENDING', 'credits for this account are still loading on this node'], ['LOAD_SHED', 'overloaded'], ['CHOT_INDEX_UNAVAILABLE', 'scan index temporarily unavailable']] as const) {
+    const said = explain(new CarbiumError({ kind: 'rate_limit', httpStatus: 429, reason, retryAfterMs: 1000, message }), 'getSlot')
+    assert.ok(said.text.includes(message) && said.text.includes('Wait 1 s'), said.text)
+    assert.doesNotMatch(said.text, /your plan/)
+    assert.deepEqual(said.actions, [])
+  }
+  for (const reason of ['FREE_SUBNET_LIMITED', 'FREE_TIER_BUSY']) assert.deepEqual(explain(new CarbiumError({ kind: 'rate_limit', httpStatus: 429, reason, message: 'x' }), 'getSlot').actions, ['plans'])
+})
+
+test('a subscribe refused for no credits leads to billing', () => {
+  assert.deepEqual(explain(new CarbiumError({ kind: 'node', code: -32002, reason: 'CREDITS_EXHAUSTED', message: 'credits exhausted' }), 'slotSubscribe').actions, ['plans'])
+})
+
+test('a missing scope is read from the reason, and leads to the page of the service keys', () => {
+  const said = explain(new CarbiumError({ kind: 'auth', httpStatus: 401, code: -32001, reason: 'SCOPE_DAS_MISSING', message: 'reworded' }), 'getAsset')
+  assert.match(said.text, /no das scope/)
+  assert.deepEqual(said.actions, ['service-keys', 'keys'])
+})
+
+test('a service that cannot be reached is named', async () => {
+  const down = globalThis.fetch
+  globalThis.fetch = () => Promise.reject(new TypeError('fetch failed'))
+  try {
+    const e = explain(new CarbiumError({ kind: 'transport', message: 'fetch failed' }), 'getSlot')
+    assert.equal(e.text, 'services.carbium.sh could not be reached. Check your connection or proxy and run it again.')
+    assert.equal((await checkKey('account', ACCOUNT)).text, 'Not saved. carbium.sh could not be reached. Check your connection or proxy and run it again.')
+    assert.match(explain(new TypeError('fetch failed'), 'Search Docs').text, /^carbium\.sh could not be reached/)
+  } finally {
+    globalThis.fetch = down
+  }
+})
+
+test('a real key refused for its address list says so, and is not called a bad copy', async () => {
+  const said = await checkKey('service', LIMITED_IP)
+  assert.equal(said.store, false)
+  assert.match(said.text, /^Not saved: client ip address is not on this api key's allowlist/)
+  assert.deepEqual(said.actions, ['service-keys'])
+  const unknown = await checkKey('service', UNKNOWN)
+  assert.match(unknown.text, /Copy the full key/)
+  assert.deepEqual(unknown.actions, ['keys', 'service-keys'])
+})
+
+test('a transaction with no meta is not called failed', () => {
+  assert.match(inspected('5'.repeat(88), { slot: 5, meta: null })[1]!, /^Slot 5, status and fee not given$/)
+})
