@@ -1,6 +1,6 @@
 {
   "name": "@carbium/sdk",
-  "version": "0.2.6",
+  "version": "0.2.8",
   "description": "TypeScript client for Carbium's Solana services: RPC, DAS, WebSocket, Yellowstone gRPC (Carbon Stream), quotes and unsigned transactions, webhooks, the account API, DCA and the token API",
   "license": "MIT",
   "type": "module",

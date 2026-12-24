@@ -25,8 +25,8 @@ export interface SwapCheck {
   /** The most priority fee to pay, in lamports. Default 420,000: the service's highest price at the most compute. */
   maxPriorityLamports?: number | bigint
   /**
-   * The most lamports the wallet may spend beyond a SOL input, the network fee and the rent of the accounts the swap opens
-   * (a venue's own charges). Default 10,000,000 (0.01 SOL). A SOL output gets no allowance: it must reach your minimum.
+   * The most lamports the wallet may spend beyond a SOL input, the network fee and the rent of the accounts the swap opens,
+   * up to 1,000,000 each (a venue's own charges). Default 10,000,000 (0.01 SOL). A SOL output gets no allowance: it must reach your minimum.
    */
   maxLamportsSpent?: number | bigint
   /**
@@ -73,6 +73,10 @@ const ROUTER = fromBase58('cqXpiki8fwAWY72xtzqPLmstzf3MZ4kjJBhRatZrWMs')
 const ATA = fromBase58('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
 const BUDGET = fromBase58('ComputeBudget111111111111111111111111111111')
 const SYSTEM = fromBase58('11111111111111111111111111111111')
+// The most lamports set aside as rent per opened account: the rent of 260 bytes at mainnet's 2,575 a byte, plus the 128 bytes
+// charged on each. The token accounts a swap opens are 165 to 191 bytes, the most Token-2022 adds by itself; pump.fun's volume
+// account is 137.
+const MAX_RENT = 1_000_000n
 
 /** Your wallet's key: 1 behind the fee payer you named, else 0. */
 const userAt = (check: SwapCheck): number => (check.feePayer !== undefined && check.feePayer !== check.user ? 1 : 0)
@@ -306,8 +310,10 @@ export function swapRefusals(transaction: string, check: SwapCheck): string[] {
  * falls, or your SOL (the network fee and the rent of the accounts the swap opens set aside) falls by more than a SOL input
  * plus maxLamportsSpent, or a token account create opens an account that is no token account (the account program takes any
  * program as the token program and has your wallet pay the rent of whatever size it names). It catches an output paid to an
- * account that is not yours, which the bytes cannot show. Simulate on an RPC other than the one that built the swap: the same
- * party could lie in both.
+ * account that is not yours, which the bytes cannot show. One limit: the balances do not name an opened account's rent, so
+ * what it holds beyond its wrapped SOL counts as rent up to 1,000,000 lamports (0.001 SOL), whoever owns it, and as spent
+ * above that. SOL sent to a stranger's new account is therefore seen only over that amount per account. Simulate on an RPC
+ * other than the one that built the swap: the same party could lie in both.
  */
 export async function swapBalanceRefusals(rpc: Pick<RpcApi, 'simulateTransaction'>, transaction: string, check: SwapCheck): Promise<string[]> {
   const u = userAt(check)
@@ -325,10 +331,12 @@ export async function swapBalanceRefusals(rpc: Pick<RpcApi, 'simulateTransaction
   if (!pre || !post || !v.preTokenBalances || !v.postTokenBalances || v.fee == null) return ['a simulation with no balances: simulate on an RPC that returns them']
   // Your net change per mint; native SOL and wrapped SOL together under SOL's mint. Account u is you (1 behind a fee payer);
   // your SOL gets back the network fee (behind a fee payer, what your repayment adds to its advance, which swapRefusals holds
-  // to that fee) and the rent of each account the swap opens, so what is left is what the swap itself moved.
+  // to that fee) and the rent of each account the swap opens: what it holds beyond its wrapped SOL, at most MAX_RENT.
+  const wrapped = new Map(v.postTokenBalances.filter((b) => b.mint === SOL).map((b) => [b.accountIndex, BigInt(b.uiTokenAmount.amount)]))
   let sol = BigInt(post[u]!) - BigInt(pre[u]!) + BigInt(v.fee)
   post.forEach((lamports, i) => {
-    if (i > u && pre[i] === 0 && lamports > 0) sol += BigInt(lamports)
+    const rent = BigInt(lamports) - (wrapped.get(i) ?? 0n)
+    if (i > u && pre[i] === 0) sol += rent < MAX_RENT ? rent : MAX_RENT
   })
   const change = new Map<string, bigint>([[SOL, sol]])
   for (const [sign, list] of [[-1n, v.preTokenBalances], [1n, v.postTokenBalances]] as const) {

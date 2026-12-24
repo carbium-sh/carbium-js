@@ -52,10 +52,16 @@ export interface ReconnectingStream {
 
 const PING_EVERY_MS = 10_000
 
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+/** Runs `end` on an abort, one that already happened too: an aborted signal fires no event for a new listener. */
+function onAbort(signal: AbortSignal, end: () => void): void {
+  if (signal.aborted) end()
+  else signal.addEventListener('abort', end, { once: true })
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     const t = setTimeout(resolve, ms)
-    signal?.addEventListener('abort', () => (clearTimeout(t), resolve()), { once: true })
+    onAbort(signal, () => (clearTimeout(t), resolve()))
   })
 }
 
@@ -135,7 +141,7 @@ export class CarbiumStream {
     const canResume = base.commitment === undefined || base.commitment === 0
     const random = options.random ?? Math.random
     const ac = new AbortController()
-    options.signal?.addEventListener('abort', () => ac.abort(), { once: true })
+    if (options.signal) onAbort(options.signal, () => ac.abort())
     const signal = ac.signal
     let current: ClientDuplexStream | undefined
     let lastSlot: string | undefined = base.fromSlot
@@ -144,7 +150,9 @@ export class CarbiumStream {
       let request: SubscribeRequest = base
       let backoffMs = 2000
       let attempt = 0
+      let gaps = 0 // in a row, on streams that ran for less than 30 s
       while (!signal.aborted) {
+        const openedAt = performance.now()
         let error: unknown
         let gotData = false
         let handlerError = undefined as { error: unknown } | undefined
@@ -163,10 +171,7 @@ export class CarbiumStream {
             pongPending = true
             stream.write({ ...base, fromSlot: undefined, ping: { id: ++pingId } } as SubscribeRequest, (e?: Error | null) => e && stream.destroy(e))
           }, PING_EVERY_MS)
-          const onAbort = (): void => {
-            stream.destroy()
-          }
-          signal.addEventListener('abort', onAbort, { once: true })
+          const end = (): void => void stream.destroy()
           await new Promise<void>((resolve) => {
             stream.on('data', (update: SubscribeUpdate) => {
               if (handlerError) return
@@ -192,8 +197,9 @@ export class CarbiumStream {
             })
             stream.on('end', () => resolve())
             stream.on('close', () => resolve())
+            onAbort(signal, end)
           })
-          signal.removeEventListener('abort', onAbort)
+          signal.removeEventListener('abort', end)
           clearInterval(pinger)
         } catch (e) {
           error = e
@@ -217,16 +223,23 @@ export class CarbiumStream {
           attempt = 0
         }
         attempt++
+        if (performance.now() - openedAt >= 30_000) gaps = 0
+        const wait = (): Promise<void> => {
+          const delayMs = Math.max(info.retryAfterMs, backoffMs) + Math.floor(random() * 1000)
+          backoffMs = Math.min(30_000, backoffMs * 2)
+          handlers.onStatus?.({ type: 'retry', error: err, delayMs, attempt })
+          return sleep(delayMs, signal)
+        }
         if (info.action === 'reseed') {
+          // One gap subscribes again at once. The next in a row waits as a retry does, then the state is read: right before going live.
+          if (++gaps > 1) await wait()
+          if (signal.aborted) break
           handlers.onStatus?.({ type: 'reseed', error: err, lastSlot })
           await handlers.onReseed?.({ lastSlot })
           request = { ...base, fromSlot: undefined } as SubscribeRequest
           continue
         }
-        const delay = Math.max(info.retryAfterMs, backoffMs) + Math.floor(random() * 1000)
-        backoffMs = Math.min(30_000, backoffMs * 2)
-        handlers.onStatus?.({ type: 'retry', error: err, delayMs: delay, attempt })
-        await sleep(delay, signal)
+        await wait()
         if (signal.aborted) break
         request = { ...base, fromSlot: undefined } as SubscribeRequest
         // A stream that ended may have a gap (skill.md): resume from the last slot while the replay still holds it, else

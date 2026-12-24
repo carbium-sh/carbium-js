@@ -41,7 +41,7 @@ export interface Seen { method: string; key: string | undefined; body: string }
 /** A stand-in for services.carbium.sh and carbium.sh on one local port. It records what it was sent. */
 export async function fake() {
   const calls: Seen[] = []
-  const sockets: Array<{ key: string | undefined; sub: string; params: unknown; closed: boolean; code?: number; sent: number; push: (result: string) => void }> = []
+  const sockets: Array<{ key: string | undefined; sub: string; params: unknown; closed: boolean; code?: number; sent: number; push: (result: string) => void; drop: () => void }> = []
   const paths: string[] = []
   const answers: Record<string, string> = { ...RESULTS }
   let limited = false
@@ -80,7 +80,7 @@ export async function fake() {
   wss.on('connection', (ws: WebSocket, req) => {
     ws.on('message', (data) => {
       const { id, method, params } = JSON.parse(String(data)) as { id: number; method: string; params: unknown }
-      const entry = { sent: 0, key: req.headers['x-api-key'] as string | undefined, sub: method, params, closed: false, push: (result: string): void => ws.send(`{"jsonrpc":"2.0","method":"${method.replace('Subscribe', 'Notification')}","params":{"subscription":${id},"result":${result}}}`, (e) => e || (entry.sent += result.length)) }
+      const entry = { sent: 0, key: req.headers['x-api-key'] as string | undefined, sub: method, params, closed: false, push: (result: string): void => ws.send(`{"jsonrpc":"2.0","method":"${method.replace('Subscribe', 'Notification')}","params":{"subscription":${id},"result":${result}}}`, (e) => e || (entry.sent += result.length)), drop: (): void => ws.terminate() }
       sockets.push(entry)
       ws.on('close', (code) => Object.assign(entry, { closed: true, code }))
       if (onSubscribe && onSubscribe !== 'drop') return ws.send(`{"jsonrpc":"2.0","id":${id},"error":${onSubscribe}}`)
