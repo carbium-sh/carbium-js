@@ -216,14 +216,15 @@ live.close()
 ```
 
 `subscribeWithReconnect` puts the whole filter set in the first message (a filter change needs a new stream), pings
-every 10 s, retries with the published waits, re-seeds through `onReseed` on `OUT_OF_RANGE`, and resumes from the last
-slot when the retained floor allows (a resume can replay one slot you already saw: dedupe on `(slot, signature)`); when
-it cannot resume (confirmed or finalized commitment, no slot seen yet, a floor past the last slot or one that cannot be
-read, or no floor at all: nothing retained to replay), it re-seeds through `onReseed` before it goes live. A throw in
-`onUpdate` stops the stream: `done` rejects with a `CarbiumError` carrying the thrown error as its `cause`. Fields the
-service refuses (`tokenAccounts`, cuckoo filters, `includeUpdateParent`, `blockFooter`) are caught before any call. The
-seven unary calls (`getSlot`, `getBlockHeight`, `getLatestBlockhash`, `isBlockhashValid`, `getVersion`, `ping`,
-`subscribeReplayInfo`) are on the same object. `onUpdate` must not block: a reader that takes no frame for 10 s is cut.
+every 10 s, retries with the published waits, re-seeds through `onReseed` on `OUT_OF_RANGE` (after a wait when it comes
+again within 30 s), and resumes from the last slot when the retained floor allows (a resume can replay one slot you
+already saw: dedupe on `(slot, signature)`); when it cannot resume (confirmed or finalized commitment, no slot seen yet,
+a floor past the last slot or one that cannot be read, or no floor at all: nothing retained to replay), it re-seeds
+through `onReseed` before it goes live. A throw in `onUpdate` stops the stream: `done` rejects with a `CarbiumError`
+carrying the thrown error as its `cause`. Fields the service refuses (`tokenAccounts`, cuckoo filters,
+`includeUpdateParent`, `blockFooter`) are caught before any call. The seven unary calls (`getSlot`, `getBlockHeight`,
+`getLatestBlockhash`, `isBlockhashValid`, `getVersion`, `ping`, `subscribeReplayInfo`) are on the same object.
+`onUpdate` must not block: a reader that takes no frame for 10 s is cut.
 
 ## Webhooks
 

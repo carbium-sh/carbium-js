@@ -133,6 +133,63 @@ test('OUT_OF_RANGE re-seeds: onReseed runs with the last slot, then the stream s
   await rs.done
 })
 
+test('a gap answered again and again waits as a retry does after the first, with and without an update between; the state is read again after each wait (it subscribed thousands of times a second)', async () => {
+  for (const updates of [0, 1]) {
+    const gap = (s: FakeDuplex): void => {
+      if (updates) s.emit('data', { slot: { slot: '500' } })
+      s.emit('error', napiError('Operation was attempted past the valid range', 'gap: re-seed required'))
+    }
+    const client = fakeClient(new Array<typeof gap>(100_000).fill(gap))
+    const events: string[] = []
+    const rs = new CarbiumStream(client).subscribeWithReconnect({ slots: { s: {} } }, { onUpdate: () => undefined, onReseed: () => void events.push('read'), onStatus: (e) => void events.push(e.type === 'retry' ? `wait ${e.delayMs}` : e.type) }, { random: () => 0 })
+    await new Promise((r) => setTimeout(r, 4000))
+    rs.close()
+    await rs.done
+    assert.ok(client.requests.length <= (updates ? 4 : 3), `${client.requests.length} subscribes in 4 s, ${updates} updates each`)
+    assert.deepEqual(events.slice(0, 9), ['connected', 'reseed', 'read', 'connected', 'wait 2000', 'reseed', 'read', 'connected', updates ? 'wait 2000' : 'wait 4000'])
+  }
+})
+
+test('a retry between two gaps does not make the second one the first, and a close from its retry status ends the stream there', async () => {
+  const gap = (s: FakeDuplex): void => void s.emit('error', napiError('Operation was attempted past the valid range', 'gap: re-seed required'))
+  const client = fakeClient([gap, (s) => void s.emit('error', napiError('The service is currently unavailable', 'server shutting down, reconnect')), gap])
+  const events: string[] = []
+  let closedAt = 0
+  const onStatus = (e: StreamStatusEvent): void => {
+    events.push(e.type === 'retry' ? `wait ${e.delayMs}` : e.type)
+    if (e.type === 'retry' && events.length > 6) (closedAt = performance.now()), rs.close()
+  }
+  const rs = new CarbiumStream(client).subscribeWithReconnect({ slots: { s: {} } }, { onUpdate: () => undefined, onReseed: () => void events.push('read'), onStatus }, { random: () => 0 })
+  await rs.done
+  assert.deepEqual(events, ['connected', 'reseed', 'read', 'connected', 'wait 2000', 'reseed', 'read', 'connected', 'wait 4000', 'stopped'])
+  assert.ok(performance.now() - closedAt < 500, `done came ${Math.round(performance.now() - closedAt)} ms after the close`)
+})
+
+test('an abort before the start, or from the connected or the retry status, ends the stream at once (it was missed)', { timeout: 8000 }, async (t) => {
+  for (const [at, subscribes] of [['start', 0], ['connected', 1], ['retry', 1]] as const) {
+    const ac = new AbortController()
+    if (at === 'start') ac.abort()
+    const client = fakeClient([(s) => void (at === 'retry' && s.emit('end'))])
+    const t0 = performance.now()
+    const rs = new CarbiumStream(client).subscribeWithReconnect({ slots: { s: {} } }, { onUpdate: () => undefined, onStatus: (e) => void (e.type === at && ac.abort()) }, { signal: ac.signal, random: () => 0 })
+    t.after(() => rs.close())
+    await rs.done
+    assert.ok(performance.now() - t0 < 500, at)
+    assert.equal(client.requests.length, subscribes, at)
+  }
+})
+
+test('a gap after a stream that ran for 30 s subscribes again at once, however many came before', async (t) => {
+  let now = 0
+  t.mock.method(performance, 'now', () => (now += 31_000))
+  const gap = (s: FakeDuplex): void => void s.emit('error', napiError('Operation was attempted past the valid range', 'gap: re-seed required'))
+  const client = fakeClient([gap, gap, gap, () => undefined])
+  const rs = new CarbiumStream(client).subscribeWithReconnect({ slots: { s: {} } }, { onUpdate: () => undefined }, { random: () => 0 })
+  t.after(() => rs.close())
+  await new Promise((r) => setTimeout(r, 200))
+  assert.equal(client.requests.length, 4)
+})
+
 test('a retry waits at least the published 2 s, then resumes from the last slot when the floor allows; below the floor it re-seeds', async () => {
   const client = fakeClient([
     (s) => {
