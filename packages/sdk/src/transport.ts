@@ -261,7 +261,7 @@ export class JsonRpcTransport {
         const call = calls[i]
         if (!call || !asked.has(i)) continue // a resend answers only the calls it holds
         if (!el.error) {
-          out[i] = { ok: true, result: el.result }
+          if ('result' in el) out[i] = { ok: true, result: el.result } // neither: malformed, the call keeps the error it has
           continue
         }
         const { error, plan } = rpcError(call.method, a.status, el.error, a.headers)

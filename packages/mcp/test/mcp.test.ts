@@ -325,6 +325,7 @@ test('a quote carries maxAccounts and an integrator fee as given; out of range, 
     if (Object.keys(bad).length === 1 && !('maxAccounts' in bad)) assert.match(text(no), /integrator_fee_bps and integrator_fee_account go together/)
   }
   assert.equal(door.seen.length, 1, 'a refused quote sent nothing')
+  for (const edge of [{ maxAccounts: 1 }, { maxAccounts: 64 }, { ...fee, integrator_fee_bps: 0 }, { ...fee, integrator_fee_bps: 5000 }]) assert.equal((await quote(edge)).isError, undefined, JSON.stringify(edge))
 })
 
 test('a 501 whose served list runs over 32 entries keeps the first 32 and says how many were left out (the whole list came back)', async (t) => {
@@ -496,7 +497,7 @@ function site(files: Record<string, string>): { fetch: typeof globalThis.fetch; 
   const fetch = (async (url: string) => { asked.push(url); return files[url] === undefined ? new Response('', { status: 503 }) : new Response(files[url]) }) as unknown as typeof globalThis.fetch
   return { fetch, asked }
 }
-interface Found { sections: Array<{ source: string; trail: string; text: string; truncated?: true }>; fetchedAt: string }
+interface Found { sections: Array<{ source: string; trail: string; text: string; truncated?: true }>; fetchedAt: string; unread?: string[] }
 const searchDocs = async (client: Client, query: string, limit = 1): Promise<Found> => {
   const r = await client.callTool({ name: 'carbium_docs_search', arguments: { query, limit } })
   assert.equal(r.isError, undefined, text(r))
@@ -516,6 +517,16 @@ test('carbium_docs_search returns a section of up to 4,000 characters whole, and
   assert.ok(parts.length >= 2 && parts.every((p) => p.text.length <= 4000 && p.trail === 'Docs > Long'))
   assert.deepEqual(parts.flatMap((p) => p.text.split('\n')).sort(), long.split('\n').sort())
   assert.match((await searchDocs(client, 'omegaterm')).sections[0]?.text ?? '', /omegaterm ends it$/)
+})
+
+test('a guide line longer than 4,000 characters comes back in parts, nothing lost', async (t) => {
+  const line = 'deltaterm ' + Array.from({ length: 1800 }, (_, i) => String(i % 10).repeat(4)).join(' ')
+  const { fetch } = site({ 'http://127.0.0.1:9/a.md': `## Long\n${line}\n` })
+  const { client, close } = await connect({ docsUrls: ['http://127.0.0.1:9/a.md'], fetch })
+  t.after(close)
+  const parts = (await searchDocs(client, 'deltaterm Long', 6)).sections.map((s) => s.text)
+  assert.ok(parts.length === 3 && parts.every((p) => p.length <= 4000), parts.map((p) => p.length).join())
+  assert.equal(parts.sort((a, b) => line.indexOf(a) - line.indexOf(b)).join('').length, line.length)
 })
 
 test('carbium_docs_search reads the whole guide: the index, its seven area files, llms.txt and the DCA guide, which --carbium-sh-only leaves out', async () => {
@@ -545,14 +556,19 @@ test('carbium_docs_search answers from the files it could read, asks again for a
   assert.equal(none.isError, true)
   assert.match(text(none), /a\.md answered 503/)
   files[a] = '# A\nalphaterm'
-  assert.equal((await searchDocs(client, 'alphaterm')).sections.length, 1, 'with nothing held, the next search reads again at once')
+  files[b] = ''
+  const partial = await searchDocs(client, 'alphaterm')
+  assert.equal(partial.sections.length, 1, 'with nothing held, the next search reads again at once')
+  assert.deepEqual(partial.unread, [b], 'the answer names the file it could not read, an empty one too')
   files[b] = '# B\nbetaterm'
   now += 59_000
   asked.length = 0
   assert.equal((await searchDocs(client, 'betaterm')).sections.length, 0)
   assert.deepEqual(asked, [])
   now += 1000
-  assert.equal((await searchDocs(client, 'betaterm')).sections.length, 1)
+  const whole = await searchDocs(client, 'betaterm')
+  assert.equal(whole.sections.length, 1)
+  assert.equal(whole.unread, undefined)
   assert.deepEqual(asked, [b])
   delete files[a]
   delete files[b]

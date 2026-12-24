@@ -11,6 +11,8 @@ export interface DocsSearchResult {
   sections: Array<DocSection & { score: number; truncated?: true }>
   fetchedAt: string
   indexed: number
+  /** The guide files that could not be read, only when there are any: a miss may be in one of them. */
+  unread?: string[]
 }
 
 export const DEFAULT_DOCS_URLS: readonly string[] = [
@@ -74,7 +76,9 @@ export class DocsIndex {
     const read = await Promise.allSettled(urls.map(async (url) => {
       const res = await this.#fetch(url, { signal: AbortSignal.timeout(10_000), headers: { accept: 'text/markdown, text/plain' } })
       if (!res.ok) throw new Error(`${url} answered ${res.status}`)
-      this.#files.set(url, { sections: split(await res.text(), new URL(url).pathname.replace(/^\//, '')), at: Date.now() })
+      const sections = split(await res.text(), new URL(url).pathname.replace(/^\//, ''))
+      if (!sections.length) throw new Error(`${url} answered no text`)
+      this.#files.set(url, { sections, at: Date.now() })
     }))
     const failed = read.find((r) => r.status === 'rejected')
     if (failed) this.#retryAt = Date.now() + RETRY_MS
@@ -95,6 +99,7 @@ export class DocsIndex {
     const phrase = query.toLowerCase().trim()
     const exact = /^[A-Za-z][A-Za-z0-9_]{3,}$/.test(query.trim()) ? query.trim() : undefined
     const files = [...this.#files.values()]
+    const unread = this.#urls.filter((url) => !this.#files.has(url))
     const sections = this.#urls.flatMap((url) => this.#files.get(url)?.sections ?? [])
     const scored = sections
       .map((s) => {
@@ -115,8 +120,9 @@ export class DocsIndex {
       .slice(0, Math.max(1, Math.min(6, limit)))
     return {
       sections: scored.map(({ s, score }) => ({ ...s, score })),
-      fetchedAt: new Date(Math.min(...files.map((f) => f.at))).toISOString(),
+      fetchedAt: new Date(Math.min(Date.now(), ...files.map((f) => f.at))).toISOString(),
       indexed: sections.length,
+      ...(unread.length ? { unread } : {}),
     }
   }
 }

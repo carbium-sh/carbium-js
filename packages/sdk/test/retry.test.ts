@@ -274,10 +274,23 @@ test('a resend answer that names a call it did not hold changes nothing for that
   assert.deepEqual(outcome(result), ['getSlot', 'page'])
 })
 
-test('an abort during the wait before a resend returns the answers in hand and sends nothing more', async () => {
-  const s = new PlantedServer([answer(pages)])
+test('an abort during the wait before a resend returns the answers in hand at once and sends nothing more', async () => {
+  const s = new PlantedServer([answer(pages, { 'retry-after': '5' })]), at = Date.now()
   const { result, error } = await run(s, (c) => c.transport.batch([{ method: 'getSlot' }, page], { signal: AbortSignal.timeout(300) }))
   assert.equal(error, undefined)
   assert.deepEqual(outcome(result), ['getSlot', -32011])
   assert.equal(s.seen.length, 1)
+  assert.ok(Date.now() - at < 2000, `the abort at 300 ms was seen after ${Date.now() - at} ms`)
+})
+
+test('each round holds only the calls still failing, and an answer with neither result nor error leaves a call its own error', async () => {
+  const down = (...ids: number[]) => answer((c) => (ids.includes(c.id) ? DAS_TIMEOUT : undefined))
+  const assets = [1, 2, 3].map((id) => ({ method: 'getAsset' as const, params: { id: `${id}` } }))
+  const s = new PlantedServer([down(2, 3), down(3), down()])
+  const { result } = await run(s, (c) => c.batch(assets))
+  assert.deepEqual(outcome(result), ['getAsset', 'getAsset', 'getAsset'])
+  assert.deepEqual([0, 1, 2].map((i) => elements(s, i).map((c) => c.id)), [[1, 2, 3], [2, 3], [3]])
+  const blank = new PlantedServer([down(2, 3), { status: 200, body: [{ jsonrpc: '2.0', id: 2 }, { jsonrpc: '2.0', id: 3, result: null }] }])
+  const held = await run(blank, (c) => c.batch(assets))
+  assert.deepEqual(outcome(held.result), ['getAsset', -32011, null])
 })
