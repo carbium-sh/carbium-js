@@ -93,7 +93,7 @@ test('each real swap the service builds passes, version 0 and 1, its integrator 
   for (const f of swaps) assert.deepEqual(swapRefusals(f.transaction, check(f)), [], f.name)
 })
 
-test('a swap through Caracal, Apex, Saber, MetaDAO or send.fun is not refused: venues 40 to 48 have no leg fields, 49 is refused', () => {
+test('a swap through Caracal is not refused: router venues 40 to 48 have no leg fields, 49 is refused', () => {
   const at = (venue: number, field: number[] = []): string[] => {
     const m = open(xmm), d = router(m)
     assert.equal(d[23], 39)
