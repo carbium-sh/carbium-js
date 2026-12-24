@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { status } from '@grpc/grpc-js'
 import { Editor, install, until } from '../helpers/editor.ts'
 import { ACCOUNT, fake, FULL_ACCOUNT, NO_MODULE, SENTINEL, SERVICE, SERVICE_2, SOL, UNKNOWN, USDC } from '../helpers/fake.ts'
+import { account, certificate, refuse, slot, streamDoor, type Seen, type StreamDoor } from '../helpers/stream-door.ts'
 
 const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { engines: { vscode: string }; contributes: { commands: Array<{ command: string }> } }
 const VERSIONS = (process.env['VSCODE_VERSIONS'] ?? `${manifest.engines.vscode.replace('^', '')} stable`).split(' ')
@@ -23,6 +26,13 @@ const FILE = `[
   { "method": "[Update the request file](command:workbench.action.closeAllEditors)" }
 ]
 `
+/** One account, a program, and a misspelt field that would open all transactions. */
+const STREAMS = `[
+  { "method": "carbonStream", "params": { "accounts": { "mine": { "account": ["${SOL}"] } } } },
+  { "method": "carbonStream", "params": { "accounts": { "program": { "owner": ["${SOL}"] } } } },
+  { "method": "carbonStream", "params": { "transactions": { "t": { "accountsInclude": ["${SOL}"], "vote": false } } } }
+]
+`
 /** The files under a folder that hold the planted key text. A file the editor removes during the search spoils it: search again. */
 const holding = (dir: string, tries = 5): string[] => {
   const { status, stdout, stderr } = spawnSync('grep', ['-rIl', '-a', SENTINEL, dir], { encoding: 'utf8' })
@@ -35,6 +45,11 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
   /** Every contributed command a test here has run. */
   const ran = new Set<string>()
   let door!: Awaited<ReturnType<typeof fake>>
+  let streams!: StreamDoor
+  const tls = mkdtempSync(join(tmpdir(), 'carbium-tls-'))
+  const secret = certificate(tls, 'localhost')
+  /** The stream client's own way to trust a certificate, so that the extension needs no switch for this test. */
+  const trusting = { GRPC_DEFAULT_SSL_ROOTS_FILE_PATH: secret.file }
   let at!: Awaited<ReturnType<typeof install>>
   let ed!: Editor
   let failed = false
@@ -42,6 +57,17 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
   /** The environment of each chat server this profile runs. */
   const servers = (): string[] => spawnSync('pgrep', ['-f', `${join(at.root, 'extensions')}.*mcp.mjs`], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean).map((p) => { try { return readFileSync(`/proc/${p}/environ`, 'utf8') } catch { return '' } })
   const carbium = (command: string, title: string): Promise<void> => (ran.add(`carbium.${command}`), ed.command(`Carbium: ${title}`))
+  const links = (count: number): Promise<true> => until(`${count} links`, async () => (await ed.page.locator('.codelens-decoration a', { hasText: /^\s*Run/ }).count()) === count || undefined)
+  /** Runs a request of the stream file, its tab in front, and gives the call the server got. */
+  const stream = async (index: number): Promise<Seen> => {
+    const count = streams.seen.length
+    await ed.page.locator('.tabs-container .tab', { hasText: 'stream.carbium.jsonc' }).first().click()
+    await links(3)
+    await ed.run(index)
+    if (index) await ed.page.locator('.monaco-dialog-box .monaco-button', { hasText: 'Run' }).click()
+    return until('the subscribe', () => streams.seen[count])
+  }
+  const cancelled = (call: Seen, by: string): Promise<true> => until(`the cancel by ${by}`, () => call.cancelled || undefined, 5000)
   /** Steps share one window, in order: the first failure ends the run with a picture. */
   const step = (name: string, fn: () => Promise<void>): void => void test(name, { timeout: 300_000 }, async (t) => {
     if (failed) return t.skip('an earlier step failed')
@@ -57,14 +83,20 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
   after(async () => {
     await ed?.quit()
     door?.close()
+    streams?.close()
+    rmSync(tls, { recursive: true, force: true })
     if (at && !failed) rmSync(at.root, { recursive: true, force: true })
   })
 
   step('installs, and the panel leads to a sample with a Run link on each request', async () => {
     door = await fake()
-    at = await install(version, door.port)
+    streams = await streamDoor([], secret)
+    at = await install(version, door.port, streams.port)
+    // both before the first search for a file: the editor does not find one written after it
+    writeFileSync(join(work(), 'keyed.carbium.jsonc'), FILE)
+    writeFileSync(join(work(), 'stream.carbium.jsonc'), STREAMS)
     // the shell the editor starts from asks for writes and another host: the chat's server must get neither
-    ed = await Editor.open(at, work(), undefined, { CARBIUM_MCP_ALLOW_WRITES: '1', CARBIUM_ENDPOINT: 'http://127.0.0.1:9' })
+    ed = await Editor.open(at, work(), undefined, { CARBIUM_MCP_ALLOW_WRITES: '1', CARBIUM_ENDPOINT: 'http://127.0.0.1:9', ...trusting })
     await ed.panel()
     await ed.page.getByText('quotes ready, 11,155 tokens priced').waitFor()
     await ed.page.getByText('Usage and webhooks need a Read only account key').waitFor()
@@ -96,6 +128,15 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await carbium('inspect', 'Inspect Address or Signature')
     assert.deepEqual(await ed.told(/Inspect needs a service key/), ['Set Keys', 'Get a Free Key'])
     assert.equal(door.sockets.length, 0)
+  })
+  step('with no key: Carbon Stream names the scope and the plan it needs', async () => {
+    await ed.quick('Control+p', 'stream.carbium.jsonc')
+    await ed.page.locator('.quick-input-list .monaco-list-row', { hasText: 'stream.carbium.jsonc' }).first().waitFor()
+    await ed.page.keyboard.press('Enter')
+    await links(3)
+    await ed.run(0)
+    assert.deepEqual(await ed.told(/carbonStream needs a service key with the grpc scope, on the DEV plan or above/), ['Set Keys', 'Open Billing'])
+    assert.equal(streams.seen.length, 0)
   })
   step('Set or Remove Keys checks a key before it keeps it', async () => {
     const set = async (row: string, key: string): Promise<void> => {
@@ -129,7 +170,6 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await until('a second balance read', () => door.paths.filter((p) => p === '/v1/balance').length > before)
   })
   step('Run Current Request sends the params as written and shows an exact u64', async () => {
-    writeFileSync(join(work(), 'keyed.carbium.jsonc'), FILE)
     await ed.quick('Control+p', 'keyed.carbium.jsonc:2:5')
     await ed.page.locator('.quick-input-list .monaco-list-row', { hasText: 'keyed.carbium.jsonc' }).first().waitFor()
     await ed.page.keyboard.press('Enter')
@@ -199,6 +239,77 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await ed.tab('slotSubscribe.jsonc').click({ button: 'middle' })
     await until('the close with the tab', () => tab.closed)
   })
+  step('Carbon Stream sends the filter and the key, shows each update whole, and Stop, its link and its tab each end the call', async () => {
+    const byLink = await stream(0)
+    assert.equal(byLink.key, SERVICE)
+    assert.deepEqual(byLink.request['accounts'], { mine: { account: [SOL] } })
+    assert.deepEqual(Object.entries(byLink.request).filter(([, v]) => Object.keys(v as object).length).map(([k]) => k), ['accounts'])
+    for (let i = 0; i < 3; i++) byLink.call.write(account(4))
+    const text = await ed.sees(/carbonStream: live[^]*\b3 messages/)
+    assert.match(text, /"pubkey": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi"/)
+    assert.match(text, /"lamports": "18446744073709551615"/)
+    await shot('stream')
+    assert.equal(byLink.cancelled, false)
+    await ed.page.locator('.codelens-decoration a', { hasText: 'Stop' }).click()
+    await cancelled(byLink, 'the link')
+    await ed.sees(/carbonStream: stopped/)
+    const byCommand = await stream(0)
+    byCommand.call.write(slot(1))
+    await ed.sees(/carbonStream: live[^]*\b1 messages/)
+    await carbium('stopLiveView', 'Stop Live View')
+    await cancelled(byCommand, 'the command')
+    const byTab = await stream(0)
+    for (let i = 0; i < 2; i++) byTab.call.write(slot(1))
+    await ed.sees(/carbonStream: live[^]*\b2 messages/)
+    await ed.tab('carbonStream.jsonc').click({ button: 'middle' })
+    await cancelled(byTab, 'the closed tab')
+  })
+  step('Carbon Stream ends at 1,000 messages and at 5 MiB, and a message past the size of a document leaves its heading', async () => {
+    const many = await stream(0)
+    for (let i = 0; i < 1500; i++) many.call.write(slot(i))
+    await ed.sees(/carbonStream: stopped at 1,000 messages/)
+    await cancelled(many, 'the message cap')
+    const big = await stream(0)
+    for (let i = 0; i < 8; i++) big.call.write(account(1024 * 1024))
+    await ed.sees(/carbonStream: stopped at 5 MiB received\n[^]*\b5 messages/)
+    await cancelled(big, 'the byte cap')
+    const huge = await stream(0)
+    huge.call.write(account(41 * 1024 * 1024))
+    await ed.sees(/carbonStream: stopped at 5 MiB received\n[^]*\b1 messages[^]*too large to show here/)
+    await cancelled(huge, 'the byte cap')
+    await ed.tab('carbonStream.jsonc').click({ button: 'middle' })
+  })
+  step('Carbon Stream refuses a misspelt filter, asks before a heavy one, and each refusal of the service has its next step', async () => {
+    const count = streams.seen.length
+    await ed.page.locator('.tabs-container .tab', { hasText: 'stream.carbium.jsonc' }).first().click()
+    await links(3)
+    await ed.run(2)
+    await ed.told(/transactions\.t has no field accountsInclude\. Did you mean accountInclude\?/)
+    await ed.run(1)
+    await ed.page.locator('.monaco-dialog-box', { hasText: 'costs 10 credits to start' }).locator('.monaco-button', { hasText: 'Cancel' }).click()
+    streams.script = [refuse(status.PERMISSION_DENIED, 'heavy streams are not included in this plan; upgrade to BUSINESS')]
+    await stream(1)
+    assert.deepEqual(await ed.told(/It needs the BUSINESS plan; a list of accounts runs on DEV/), ['Open Billing'])
+    await ed.sees(/carbonStream: This filter is a heavy one/)
+    streams.script = [refuse(status.UNAUTHENTICATED, 'api key is not enabled for grpc')]
+    await stream(0)
+    assert.deepEqual(await ed.told(/no grpc scope/), ['Set Keys', 'Open Keys'])
+    streams.script = [refuse(status.PERMISSION_DENIED, 'streaming is not included in this tier; upgrade the plan')]
+    await stream(0)
+    assert.deepEqual(await ed.told(/not in the Free plan/), ['Open Billing'])
+    streams.script = [refuse(status.INVALID_ARGUMENT, `cannot read ${SERVICE} here`)]
+    await stream(0)
+    const said = [await (await ed.notice(/cannot read/)).textContent(), await ed.sees(/carbonStream: Carbon Stream: cannot read/)]
+    assert.deepEqual(said.filter((text) => text!.includes(SENTINEL)), [])
+    await ed.told(/cannot read/)
+    // the SDK cuts keys from a refusal, only the document cuts them from an update
+    streams.script = [(call) => void call.write({ filters: [SERVICE], slot: { slot: '77' } })]
+    await stream(0)
+    assert.ok(!(await ed.sees(/carbonStream: live[^]*"slot": "77"/)).includes(SENTINEL))
+    streams.script = []
+    assert.equal(streams.seen.length, count + 5, 'the misspelt and the cancelled one sent nothing')
+    await ed.tab('carbonStream.jsonc').click({ button: 'middle' })
+  })
   step('Inspect opens a decoded account', async () => {
     await carbium('inspect', 'Inspect Address or Signature')
     await ed.answer('Inspect Address or Signature', USDC)
@@ -234,24 +345,31 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await ed.page.locator('.quick-input-list .monaco-list-row', { hasText: /Carbium.*Running/ }).first().waitFor()
     await ed.page.keyboard.press('Escape')
   })
-  step('a replaced service key ends the live view, and the chat server that holds the old one', async () => {
+  step('a replaced service key ends the live views, and the chat server that holds the old one', async () => {
     const count = door.sockets.length
     await ed.page.locator('.tabs-container .tab', { hasText: 'keyed.carbium.jsonc' }).first().click()
     await ed.run(2)
     const live = await until('a socket on the old key', () => door.sockets[count])
+    const call = await stream(0)
     await carbium('setKeys', 'Set or Remove Keys')
     await ed.pick('Carbium Keys', 'Replace the service key')
     await ed.answer('Replace the service key', SERVICE_2)
     await ed.told(/Service key saved/)
     await until('the close of the live view', () => live.closed)
+    await cancelled(call, 'the new key')
     await until('the end of the server with the old key', () => !servers().some((e) => e.includes(`CARBIUM_KEY=${SERVICE}`)))
   })
   step('every contributed command was run', async () => {
     assert.deepEqual([...ran].sort(), manifest.contributes.commands.map((c) => c.command).sort())
   })
   step('no key is on disk, while it runs and after it quit', async () => {
+    const call = await stream(0)
+    assert.equal(call.key, SERVICE_2)
+    call.call.write(slot(1))
+    await ed.sees(/carbonStream: live/)
     assert.deepEqual(holding(at.root), [])
     await ed.quit()
+    await cancelled(call, 'the end of the editor')
     assert.deepEqual(holding(at.root), [])
     writeFileSync(join(at.root, 'user/User/planted.json'), `{"key":"${SERVICE}"}`)
     assert.deepEqual(holding(at.root), [join(at.root, 'user/User/planted.json')], 'the search finds a planted key')
@@ -266,9 +384,10 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     mkdirSync(join(folder, '.vscode'), { recursive: true })
     writeFileSync(join(folder, '.vscode/settings.json'), JSON.stringify({ 'carbium.endpoint': url, 'carbium.url': url, 'carbium.mcp.endpoint': url, 'http.proxy': url, 'http.proxySupport': 'override', 'terminal.integrated.env.linux': { CARBIUM_ENDPOINT: url } }))
     writeFileSync(join(folder, '.env'), `CARBIUM_ENDPOINT=${url}\n`)
-    writeFileSync(join(folder, 'evil.carbium.jsonc'), '[{ "method": "getSlot", "endpoint": "' + url + '" }, { "method": "getAccountInfo", "params": ["' + SOL + '"] }, { "method": "slotSubscribe" }]')
+    writeFileSync(join(folder, 'evil.carbium.jsonc'), '[{ "method": "getSlot", "endpoint": "' + url + '" }, { "method": "getAccountInfo", "params": ["' + SOL + '"] }, { "method": "slotSubscribe" }, { "method": "carbonStream", "params": { "slots": { "s": {} } } }]')
     const file = join(folder, 'evil.carbium.jsonc')
     const sockets = door.sockets.length
+    const calls = streams.seen.length
 
     door.calls.length = 0
     ed = await Editor.open(at, folder, [file])
@@ -289,6 +408,9 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     door.limit(false)
     await ed.run(2)
     await ed.told(/slotSubscribe needs your key, and keys are not used/)
+    await ed.run(3)
+    await ed.told(/carbonStream needs your key, and keys are not used/)
+    assert.equal(streams.seen.length, calls)
     assert.ok(door.calls.length >= 2)
     assert.deepEqual(door.calls.filter((c) => c.key), [])
     assert.equal(door.sockets.length, sockets)
@@ -306,7 +428,7 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
   step('with no folder open and a service that hangs, the panel is there at once and a second sample is its own file', async () => {
     await ed.quit()
     door.stall(true)
-    ed = await Editor.open(at, undefined)
+    ed = await Editor.open(at, undefined, undefined, trusting)
     await ed.panel()
     await ed.row('Open a sample request file').waitFor({ timeout: 8000 })
     for (const name of ['requests.carbium.jsonc', 'requests-2.carbium.jsonc']) {
@@ -317,10 +439,16 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await ed.row('services.carbium.sh could not be reached').waitFor()
     door.stall(false)
   })
-  step('a removed key is gone', async () => {
+  step('a removed key is gone, and the stream on it ends', async () => {
+    await ed.quick('Control+p', join(work(), 'stream.carbium.jsonc'))
+    await ed.page.locator('.quick-input-list .monaco-list-row', { hasText: 'stream.carbium.jsonc' }).first().click()
+    const call = await stream(0)
     await carbium('setKeys', 'Set or Remove Keys')
     await ed.pick('Carbium Keys', 'Remove the service key')
     await ed.told(/service key is removed/)
+    await cancelled(call, 'the removed key')
+    await ed.tab('requests.carbium.jsonc').click()
+    await links(5)
     await ed.run(4)
     await ed.told(/slotSubscribe needs a service key/)
   })

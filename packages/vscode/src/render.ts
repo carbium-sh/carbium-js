@@ -1,6 +1,7 @@
 import { quoteRefusals, type Quote, type QuoteParams } from '@carbium/sdk'
 import { field, pretty } from './exact.ts'
-import { LIVE_MAX_MESSAGES, redactor, type LiveView } from './service.ts'
+import { LIVE_MAX_MESSAGES, redactor } from './service.ts'
+import type { View } from './view.ts'
 
 /** The tokens named in readable text; any other mint shows base units. */
 const TOKENS: Record<string, [symbol: string, decimals: number]> = {
@@ -74,7 +75,7 @@ const comment = (lines: string[]): string => lines.map((l) => `// ${l.replace(/\
 /** An answer document: readable lines, then the JSON with its numbers as sent. */
 export const answer = (lines: string[], result: unknown): string => redactor.text(`${comment(lines)}${pretty(result)}\n`)
 
-export function liveText(view: LiveView): string {
+export function liveText(view: View): string {
   const n = (v: number): string => v.toLocaleString('en-US')
   return answer([
     `${view.method}: ${view.ended ?? (view.state === 'open' ? 'live' : view.state)}`,

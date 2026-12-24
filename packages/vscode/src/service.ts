@@ -3,7 +3,10 @@ import { CarbiumError, createCarbium, isCarbiumError, SUBSCRIPTIONS, type Client
 import WebSocket from 'ws'
 import { routerHint } from '../../mcp/src/refusal.ts'
 import { field, parseExact } from './exact.ts'
+import { costly } from './filters.ts'
 import { OFFERED } from './schema.ts'
+import { MAX_LOST, View } from './view.ts'
+export { LIVE_MAX_BYTES, LIVE_MAX_MESSAGES } from './view.ts'
 
 /** Every string shown goes through this one: it also knows the exact stored keys. */
 export const redactor = new Redactor()
@@ -12,7 +15,7 @@ export type Action = 'keys' | 'free-key' | 'service-keys' | 'modules' | 'account
 /** One plain line, and what the reader can do next. */
 export interface Refusal { text: string; actions: Action[] }
 
-export const isLive = (method: string): method is SubscriptionName => (SUBSCRIPTIONS as readonly string[]).includes(method)
+export const isLive = (method: string): method is SubscriptionName | 'carbonStream' => method === 'carbonStream' || (SUBSCRIPTIONS as readonly string[]).includes(method)
 
 /** Why a method in the file cannot run, or undefined. */
 export function notOffered(method: string): string | undefined {
@@ -42,6 +45,8 @@ export function costQuestion(method: string, params: unknown): string | undefine
       return Array.isArray(config['filters']) && config['filters'].length ? undefined : 'programSubscribe with no filters sends every account change of the program: 10 credits to start, then 20 for each MiB received.'
     case 'logsSubscribe':
       return typeof p[0] === 'string' ? `logsSubscribe "${p[0]}" sends the logs of every transaction: 10 credits to start, then 20 for each MiB received.` : undefined
+    case 'carbonStream':
+      return costly(params) ? 'This Carbon Stream filter costs 10 credits to start, then 20 for each MiB received. Whole programs, all transactions, blocks and entries need the BUSINESS plan.' : undefined
     default:
       return undefined
   }
@@ -60,6 +65,7 @@ export async function call(method: string, params: unknown, apiKey: string | und
 }
 
 export function needsKey(what: string): Refusal {
+  if (what === 'carbonStream') return { text: 'carbonStream needs a service key with the grpc scope, on the DEV plan or above.', actions: ['keys', 'plans'] }
   return { text: `${what} needs a service key. A free one comes from carbium.sh.`, actions: ['keys', 'free-key'] }
 }
 
@@ -94,36 +100,20 @@ export function explain(e: unknown, method: string): Refusal {
   return say(`${method}: ${e.message}${hint ? `. ${hint}` : ''}`)
 }
 
-export const LIVE_MAX_MESSAGES = 1000
-export const LIVE_MAX_BYTES = 5 * 1024 * 1024
-const KEPT = 100
-/** Connections lost in a row, with no message between, before a view gives up. */
-const MAX_LOST = 5
 const TEN_CREDITS: ReadonlySet<string> = new Set(['programSubscribe', 'blockSubscribe'])
 
 /** One subscription on its own socket. It ends at a cap, on stop() and on a final refusal, and then the socket is closed. */
-export class LiveView {
+export class LiveView extends View {
   readonly method: SubscriptionName
-  messages = 0
-  bytes = 0
-  state = 'connecting'
-  /** Set once it has ended: why, in one line. */
-  ended: string | undefined
-  /** The newest messages, newest first, numbers as sent. */
-  readonly latest: unknown[] = []
   readonly #startCredits: number
   /** Subscribes the service accepted: each one is charged, after a reconnect too. */
   #starts = 0
-  #lost = 0
   #ws: WebSocket | undefined
   readonly #socket
-  readonly #changed: () => void
-  readonly #onRefusal: (refusal: Refusal) => void
 
   constructor(method: SubscriptionName, params: unknown, apiKey: string, changed: () => void, onRefusal: (refusal: Refusal) => void) {
+    super(changed, onRefusal)
     this.method = method
-    this.#changed = changed
-    this.#onRefusal = onRefusal
     this.#startCredits = method === 'priceSubscribe' ? 0 : TEN_CREDITS.has(method) || (method === 'logsSubscribe' && typeof (params as unknown[] | undefined)?.[0] === 'string') ? 10 : 1
     const opened = (ws: WebSocket): void => void (this.#ws = ws)
     const frame = (data: string): void => this.#frame(data)
@@ -134,7 +124,7 @@ export class LiveView {
         this.on('message', (data) => frame(String(data)))
       }
     }
-    const fail = (e: CarbiumError): void => this.#refuse(e)
+    const fail = (e: CarbiumError): void => this.end(explain(e, method))
     this.#socket = createCarbium({ apiKey }).socket({
       WebSocket: Tap as unknown as WebSocketConstructor,
       carrier: 'header',
@@ -143,8 +133,8 @@ export class LiveView {
       onState: (state) => {
         if (this.ended !== undefined) return
         this.state = state === 'backoff' ? 'reconnecting' : state
-        this.#changed()
-        if (state === 'backoff' && ++this.#lost >= MAX_LOST) this.#end({ text: `${method}: the connection was lost ${MAX_LOST} times in a row. Check your connection, then run it again.`, actions: [] })
+        this.changed()
+        if (state === 'backoff' && ++this.lost >= MAX_LOST) this.end({ text: `${method}: the connection was lost ${MAX_LOST} times in a row. Check your connection, then run it again.`, actions: [] })
       },
     })
     this.#socket.subscribe(method, (params ?? []) as never, () => undefined).ready.catch(fail)
@@ -154,23 +144,12 @@ export class LiveView {
     return this.#starts * this.#startCredits + Math.ceil((this.bytes / 1048576) * 20)
   }
 
-  stop(why = 'stopped'): void {
-    if (this.ended !== undefined) return
-    this.ended = why
+  protected hangUp(): void {
     this.#socket.close()
     // What the service has queued would still arrive, and be charged, until it reads our close: stop reading, then hang up.
     const ws = this.#ws
     ws?.pause()
     setTimeout(() => ws?.terminate(), 100)
-    this.#changed()
-  }
-
-  #refuse(e: CarbiumError): void {
-    if (this.ended === undefined) this.#end(explain(e, this.method))
-  }
-  #end(refusal: Refusal): void {
-    this.stop(refusal.text)
-    this.#onRefusal(refusal)
   }
 
   #frame(data: string): void {
@@ -179,14 +158,11 @@ export class LiveView {
     const message = parseExact(data) as { method?: string; params?: { result?: unknown }; result?: unknown }
     if (typeof message.result === 'number') this.#starts++
     if (message.method) {
-      this.#lost = 0
-      this.messages++
-      this.latest.unshift(message.params?.result)
-      this.latest.length = Math.min(this.latest.length, KEPT)
+      this.lost = 0
+      this.keep(message.params?.result)
     }
-    if (this.messages >= LIVE_MAX_MESSAGES) this.stop(`stopped at ${LIVE_MAX_MESSAGES.toLocaleString('en-US')} messages`)
-    else if (this.bytes >= LIVE_MAX_BYTES) this.stop('stopped at 5 MiB received')
-    else if (message.method && this.method === 'signatureSubscribe') this.stop('done: this one ends by itself')
-    this.#changed()
+    this.checkCaps()
+    if (message.method && this.method === 'signatureSubscribe') this.stop('done: this one ends by itself')
+    this.changed()
   }
 }
