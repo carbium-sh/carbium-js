@@ -52,6 +52,8 @@ export type BuildAnswer = {
   output: OutputAmount
   inputUsd: number | null
   outputUsd: number | null
+  /** What swapBalanceRefusals of @carbium/sdk takes, for the simulation before signing. In base units; the model does not get it. */
+  check: { user: string; quote: { srcAmountIn: string; minAmountOut: string; inputMint: string; outputMint: string } }
   lastValidBlockHeight: number
   priorityFeeLamports: string
   rentLamports: string | null
@@ -59,8 +61,8 @@ export type BuildAnswer = {
 }
 export type WalletAnswer = {
   sol: { amount: string; usd: number | null } | null
-  /** At most 20, by USD value among this page's tokens. approximate: a balance too large for JSON to carry exactly. */
-  tokens: Array<{ mint: string; symbol: string | null; amount: string; usd: number | null; approximate?: true }>
+  /** At most 20, by USD value among this page's tokens. amount is null when it is not known; approximate: too large for JSON to carry exactly. */
+  tokens: Array<{ mint: string; symbol: string | null; amount: string | null; usd: number | null; approximate?: true }>
   /** At most 20. */
   nfts: Array<{ id: string; name: string | null }>
   /** Tokens and NFTs on this page. */
@@ -134,8 +136,8 @@ function mintOf(token: string): string {
   return mint
 }
 
-/** A mint the registry has seen but not resolved carries decimals 0 with no symbol and no name: that 0 is not a value. */
-const resolved = (t: Token): boolean => t.decimals !== 0 || t.symbol !== '' || t.name !== ''
+/** The registry stores 0 for decimals it does not know, on named rows too. It reads a true 0 together with the supply. */
+const resolved = (t: Partial<Token>): boolean => t.decimals !== undefined && (t.decimals !== 0 || t.supply != null)
 
 function hint(e: unknown): string | undefined {
   if (!isCarbiumError(e)) return undefined
@@ -177,15 +179,16 @@ export function carbiumTools(options: CarbiumToolsOptions = {}): CarbiumTools {
     }
   }
 
-  async function known(mint: string, signal: AbortSignal | undefined): Promise<Known> {
+  /** Undefined when nobody can say: the registry does not know the decimals and there is no key to read them from the chain with. */
+  async function known(mint: string, signal: AbortSignal | undefined): Promise<Known | undefined> {
     const major = MAJORS.find((m) => m.mint === mint)
     if (major) return major
     const { carbium, tokens } = clients()
     const token = await tokens.lookup(mint, { ...(signal ? { signal } : {}) })
     if (token && resolved(token)) return { mint, symbol: token.symbol || null, decimals: token.decimals }
-    if (!apiKey) throw new Error(`the decimals of ${mint} are not known yet, so an amount of it cannot be set. With a key they are read from the chain: ${NEEDS_KEY}`)
+    if (!apiKey) return undefined
     const supply = await carbium.call('getTokenSupply', [mint], { ...(signal ? { signal } : {}) })
-    return { mint, symbol: null, decimals: supply.value.decimals }
+    return { mint, symbol: token?.symbol || null, decimals: supply.value.decimals }
   }
 
   /** Quotes, and gives the amounts and values that getQuote and buildTransaction share. */
@@ -194,12 +197,13 @@ export function carbiumTools(options: CarbiumToolsOptions = {}): CarbiumTools {
     const [src, dst] = [mintOf(q.inputToken), mintOf(q.outputToken)]
     const [from, to] = await Promise.all([
       known(src, signal),
-      // the service prices a coin whose decimals nobody knows yet; only the unit size of the answer is open then
+      // the quote does not need the output's decimals: without them its amounts stay in base units
       known(dst, signal).catch((e: unknown) => {
         if (signal?.aborted) throw e
-        return undefined
+        return 'unread' as const
       }),
     ])
+    if (!from) throw new Error(`the decimals of ${src} are not known yet, so an amount of it cannot be set. With a key they are read from the chain: ${NEEDS_KEY}`)
     const base = toBase(q.amount, from.decimals)
     const quote = await carbium.quote
       .quote({ src_mint: src, dst_mint: dst, amount_in: base.toString(), slippage_bps: q.slippageBps, usd: true, ...(wallet ? { user_pubkey: wallet } : {}) }, { ...(signal ? { signal } : {}) })
@@ -209,17 +213,20 @@ export function carbiumTools(options: CarbiumToolsOptions = {}): CarbiumTools {
         throw e
       })
     if (quote.inputMint !== src || quote.outputMint !== dst || BigInt(quote.srcAmountIn) > base) throw new Error('the quote is not for the tokens and amount asked: ask again')
+    // Off the output, the service takes the slippage before the router fee and rounds each down: at most 1 base unit under this.
+    const least = (BigInt(quote.destAmountOut) * BigInt(10_000 - q.slippageBps)) / 10_000n - 1n
+    if (quote.slippageBps !== q.slippageBps || BigInt(quote.minAmountOut) < least) throw new Error(`the quote allows more slippage than the ${q.slippageBps} basis points asked: ask again`)
     return {
       quote,
-      answer: (minAmountOut: string) => ({
+      answer: (out = quote.destAmountOut) => ({
         input: { mint: src, symbol: from.symbol, amount: toUnits(quote.srcAmountIn, from.decimals) },
-        output: (to
-          ? { mint: dst, symbol: to.symbol, amount: toUnits(quote.destAmountOut, to.decimals), minAmount: toUnits(minAmountOut, to.decimals) }
-          : { mint: dst, symbol: null, decimals: null, amountBaseUnits: quote.destAmountOut, minAmountBaseUnits: minAmountOut }) as OutputAmount,
+        output: (typeof to === 'object'
+          ? { mint: dst, symbol: to.symbol, amount: toUnits(out, to.decimals), minAmount: toUnits(quote.minAmountOut, to.decimals) }
+          : { mint: dst, symbol: null, decimals: null, amountBaseUnits: out, minAmountBaseUnits: quote.minAmountOut }) as OutputAmount,
         inputUsd: quote.srcAmountUsd ?? null,
-        outputUsd: quote.dstAmountUsd ?? null,
+        outputUsd: quote.dstAmountUsd == null ? null : quote.dstAmountUsd * (Number(out) / Number(quote.destAmountOut)),
       }),
-      note: `${BigInt(quote.srcAmountIn) < base ? 'The router takes only part of the amount asked: input.amount is what it takes. ' : ''}${to ? '' : 'The decimals of the output token are not known yet: its amounts are base units, so give the user outputUsd and never a token count. '}${NOTE}`,
+      note: `${BigInt(quote.srcAmountIn) < base ? 'The router takes only part of the amount asked: input.amount is what it takes. ' : ''}${typeof to === 'object' ? '' : `The decimals of the output token ${to === 'unread' ? 'could not be read just now' : 'are not known yet'}: its amounts are base units, so give the user outputUsd and never a token count. `}${NOTE}`,
     }
   }
 
@@ -248,7 +255,7 @@ export function carbiumTools(options: CarbiumToolsOptions = {}): CarbiumTools {
         run(abortSignal, async () => {
           const { quote, answer, note } = await quoted(q, abortSignal)
           return {
-            ...answer(quote.minAmountOut),
+            ...answer(),
             route: quote.routePlan.map((leg) => ({ venue: leg.swapInfo.label, percent: leg.percent })),
             routerFee: quote.platformFee ? { bps: quote.platformFee.feeBps, mint: quote.platformFee.mint } : null,
             slippageBps: quote.slippageBps,
@@ -273,7 +280,7 @@ export function carbiumTools(options: CarbiumToolsOptions = {}): CarbiumTools {
               mint: t.mint,
               symbol: t.symbol || null,
               name: t.name || null,
-              decimals: t.decimals !== undefined && resolved(t as Token) ? t.decimals : null,
+              decimals: resolved(t) ? (t.decimals ?? null) : null,
               priceUsd: usd?.get(t.mint) ?? null,
               dailyVolumeUsd: t.daily_volume_usd ?? null,
             })),
@@ -294,14 +301,15 @@ export function carbiumTools(options: CarbiumToolsOptions = {}): CarbiumTools {
           return {
             transaction: built.transaction,
             wallet: q.wallet,
-            ...answer(built.minAmountOut),
+            ...answer(built.routeRerouted?.reroutedOut),
+            check: { user: q.wallet, quote: { srcAmountIn: quote.srcAmountIn, minAmountOut: quote.minAmountOut, inputMint: quote.inputMint, outputMint: quote.outputMint } },
             lastValidBlockHeight: built.lastValidBlockHeight,
             priorityFeeLamports: built.priorityFeeLamports,
             rentLamports: built.rentLamports,
-            note,
+            note: `${built.routeRerouted ? 'The route changed after the quote: output.amount is what the new route gives. ' : ''}${note}`,
           }
         }),
-      toModelOutput: ({ output: { transaction: _, ...rest } }) => ({ type: 'json', value: { ...rest, status: "unsigned transaction ready for the app's wallet; nothing is signed or sent" } }),
+      toModelOutput: ({ output: { transaction: _, check: __, ...rest } }) => ({ type: 'json', value: { ...rest, status: "unsigned transaction ready for the app's wallet; nothing is signed or sent" } }),
     }),
 
     getWallet: tool({
@@ -320,9 +328,11 @@ export function carbiumTools(options: CarbiumToolsOptions = {}): CarbiumTools {
           }
           const name = (a: (typeof assets.items)[number], field: 'name' | 'symbol'): string | null => (a.content as { metadata?: { name?: string; symbol?: string } } | undefined)?.metadata?.[field] || null
           const tokens = fungible.map((a) => {
-            const { balance = 0, decimals = 0 } = (a.token_info ?? {}) as { balance?: number; decimals?: number }
+            const row = { mint: a.id, symbol: name(a, 'symbol') }
+            const { balance, decimals } = (a.token_info ?? {}) as { balance?: number; decimals?: number }
+            if (typeof balance !== 'number' || typeof decimals !== 'number') return { ...row, amount: null, usd: null }
             const amount = toUnits(balance, decimals)
-            return { mint: a.id, symbol: name(a, 'symbol'), amount, usd: value(a.id, amount), ...(Number.isSafeInteger(balance) ? {} : { approximate: true as const }) }
+            return { ...row, amount, usd: value(a.id, amount), ...(Number.isSafeInteger(balance) ? {} : { approximate: true as const }) }
           })
           const sol = assets.nativeBalance && toUnits(assets.nativeBalance.lamports, 9)
           return {

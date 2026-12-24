@@ -22,14 +22,15 @@ export interface Run {
 }
 
 /** A scripted model calls one tool, then answers. */
-export async function run(major: 6 | 7, tools: CarbiumTools, toolName: string, input: object, abortSignal?: AbortSignal): Promise<Run> {
+export async function run(major: 6 | 7, tools: CarbiumTools, toolName: string, input: object, { abortSignal, approval }: { abortSignal?: AbortSignal; approval?: boolean } = {}): Promise<Run> {
   const signal = abortSignal ? { abortSignal } : {}
+  const held = approval ? { ...tools, buildTransaction: { ...tools.buildTransaction, needsApproval: true } } : tools
   const script = [call(toolName, input), done]
   const model = major === 7 ? new MockLanguageModelV4({ doGenerate: script }) : new MockLanguageModelV3({ doGenerate: script })
   const result =
     major === 7
-      ? await ai7.generateText({ model: model as MockLanguageModelV4, tools, prompt: 'go', stopWhen: ai7.isStepCount(5), ...signal })
-      : await ai6.generateText({ model: model as MockLanguageModelV3, tools: tools as unknown as ai6.ToolSet, prompt: 'go', stopWhen: ai6.stepCountIs(5), ...signal })
+      ? await ai7.generateText({ model: model as MockLanguageModelV4, tools, prompt: 'go', stopWhen: ai7.isStepCount(5), ...signal, ...(approval ? { toolApproval: { buildTransaction: 'user-approval' as const } } : {}) })
+      : await ai6.generateText({ model: model as MockLanguageModelV3, tools: held as unknown as ai6.ToolSet, prompt: 'go', stopWhen: ai6.stepCountIs(5), ...signal })
   const parts = result.steps.flatMap((s) => s.content as Array<{ type: string; output?: unknown; error?: unknown }>)
   const error = parts.find((p) => p.type === 'tool-error')?.error
   return {
@@ -40,9 +41,9 @@ export async function run(major: 6 | 7, tools: CarbiumTools, toolName: string, i
   }
 }
 
-/** A scripted model that never stops calling: how many times it is asked before the loop ends. */
-export async function runaway(tools: CarbiumTools): Promise<number> {
+/** A scripted model that never stops calling: how many times it is asked before the loop ends, and how many calls failed. */
+export async function runaway(tools: CarbiumTools): Promise<{ calls: number; errors: number }> {
   const model = new MockLanguageModelV4({ doGenerate: async () => call('readSolana', { method: 'getSlot' }) })
-  await ai7.generateText({ model, tools, prompt: 'go', stopWhen: ai7.isStepCount(5) })
-  return model.doGenerateCalls.length
+  const { steps } = await ai7.generateText({ model, tools, prompt: 'go', stopWhen: ai7.isStepCount(5) })
+  return { calls: model.doGenerateCalls.length, errors: steps.flatMap((s) => s.content).filter((p) => p.type === 'tool-error').length }
 }

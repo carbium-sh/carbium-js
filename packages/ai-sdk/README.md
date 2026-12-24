@@ -21,7 +21,7 @@ console.log(text)
 ```
 
 The model calls `getQuote` and answers from the live router. Use any model the AI SDK supports; only the model provider
-needs its own key. This runs on ai 7. On ai 6, import `stepCountIs` in place of `isStepCount`; the rest is the same.
+needs its own key. This runs on ai 7. On ai 6, import `stepCountIs` in place of `isStepCount`.
 
 ## Tools
 
@@ -35,8 +35,8 @@ needs its own key. This runs on ai 7. On ai 6, import `stepCountIs` in place of 
 | | `getBalance`, `getAccountInfo`, `getTokenSupply`, `getTokenLargestAccounts`, `getSignaturesForAddress`, `getTransaction` | needed |
 
 Amounts go in and out in the token's own units, such as `"1.5"`. A token is a mint address, or `SOL`, `USDC` or `USDT`.
-New coins are quoted too. When a coin's decimals are not known yet, the answer gives base units and the USD value and
-says so.
+New coins are quoted too. When you buy one whose decimals are not known yet, the answer gives base units and the USD
+value and says so. Selling one needs a key, so its decimals can be read from the chain.
 
 To use fewer tools, pick them: `const { getQuote, getToken } = carbiumTools()`.
 
@@ -53,9 +53,7 @@ Or pass `carbiumTools({ apiKey })`. Never put the key in a browser: anyone who o
 
 ## Build a transaction
 
-No tool holds a private key, signs or sends. `buildTransaction` checks the transaction against its quote and the wallet
-you named, and throws when they differ. Your app takes the base64 transaction from the tool result and hands it to the
-user's wallet:
+No tool holds a private key, signs or sends. Your app takes the base64 transaction from the tool result:
 
 ```ts
 import { generateText, isStepCount } from 'ai'
@@ -75,14 +73,28 @@ for (const result of steps.flatMap((step) => step.toolResults)) {
 }
 ```
 
-Show the user both amounts and their USD values before they sign. Do not pair this tool with a wallet that signs on its
-own.
+`buildTransaction` checks the bytes against the quote and the wallet you named: the signer, the router program, the input
+amount, the least output at your slippage, and the fees. It throws when one differs. The bytes do not show which accounts
+are paid or which tokens they hold. Simulate for that before you sign, on an RPC other than Carbium's
+(`npm install @carbium/sdk`):
+
+```ts
+import { createCarbium, swapBalanceRefusals } from '@carbium/sdk'
+import type { BuildAnswer } from '@carbium/ai-sdk'
+
+const { rpc } = createCarbium({ endpoint: 'https://your-own-rpc.example' })
+
+export const reasonsNotToSign = ({ transaction, check }: BuildAnswer): Promise<string[]> => swapBalanceRefusals(rpc, transaction, check)
+```
+
+Sign only when it returns an empty list. Before that, show the user both mint addresses, both amounts, the least they get
+and the USD values: anyone can copy a symbol. Do not pair this tool with a wallet that signs on its own.
 
 ## In a chat
 
 Pass the tools to `convertToModelMessages` as well as to `streamText`. When you pass the tools, the model gets a summary
 of a built transaction. Without them, the whole transaction goes back into the prompt on every later turn.
-`toolApproval` asks the user before anything is built.
+Ask the user before anything is built. On ai 7 that is `toolApproval`:
 
 ```ts
 import { convertToModelMessages, createUIMessageStreamResponse, isStepCount, streamText, toUIMessageStream, type UIMessage } from 'ai'
@@ -103,10 +115,31 @@ export async function POST(request: Request): Promise<Response> {
 }
 ```
 
+ai 6 ignores `toolApproval`. There it is `needsApproval` on the tool:
+
+```ts
+import { convertToModelMessages, stepCountIs, streamText, type UIMessage } from 'ai'
+import { carbiumTools } from '@carbium/ai-sdk'
+
+const all = carbiumTools()
+const tools = { ...all, buildTransaction: { ...all.buildTransaction, needsApproval: true } }
+
+export async function POST(request: Request): Promise<Response> {
+  const { messages }: { messages: UIMessage[] } = await request.json()
+  const result = streamText({
+    model: 'anthropic/claude-sonnet-5.6',
+    tools,
+    stopWhen: stepCountIs(5),
+    messages: await convertToModelMessages(messages, { tools }),
+  })
+  return result.toUIMessageStreamResponse()
+}
+```
+
 ## What the model sees
 
-Token names and other text from the chain can carry instructions. Hidden characters are stripped, long text is cut, and
-every answer carries a note that this text is data. Keys are removed from every answer and error.
+Token names and other text from the chain can carry instructions. Control, zero-width and text direction characters are
+stripped, long text is cut, and every answer carries a note that this text is data. Keys are removed from every answer and error.
 
 ## Options
 

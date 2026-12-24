@@ -23,7 +23,7 @@ export const quoteOf = (p: any, over: object = {}): object => ({
   ...over,
 })
 
-export const registered = (mint: string, over: object = {}): object => ({ mint, symbol: 'COIN', name: 'A coin', decimals: 5, daily_volume_usd: 1000, ...over })
+export const registered = (mint: string, over: object = {}): object => ({ mint, symbol: 'COIN', name: 'A coin', decimals: 5, supply: '1', daily_volume_usd: 1000, ...over })
 
 /** One planted server for both hosts: JSON-RPC by method on POST, the token API on GET. */
 export async function door(t: { after(fn: () => Promise<void>): void }, rpc: Record<string, (params: any) => unknown> = {}, token: (path: string) => object | null | Reply = () => null): Promise<Door> {
