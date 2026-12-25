@@ -9,7 +9,7 @@ npm install --no-audit --no-fund --loglevel=error /pkg/*.tgz
 export PATH="$PWD/node_modules/.bin:$PATH"
 echo "--- tarball contents"
 tar -tzf /pkg/carbium-mcp-0.1.12.tgz | sort | tee files.txt | head -20
-if grep -vE '^package/(dist/|server\.json$|README\.md$|LICENSE$|package\.json$)' files.txt; then echo "unexpected file in the tarball"; exit 1; fi
+if grep -vE '^package/(dist/|server\.json$|README\.md$|LICENSE$|THIRD-PARTY\.txt$|package\.json$)' files.txt; then echo "unexpected file in the tarball"; exit 1; fi
 test "$(carbium-mcp --version)" = "0.1.12"
 echo "--- stdio: initialize, tools/list, keyless token lookup (live), with a planted key in the environment"
 cat > drive.mjs <<'JS'
