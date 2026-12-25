@@ -414,3 +414,111 @@ test('T8: the reads put on the wire what the service needs', async (t) => {
     if (limit) assert.equal(r.output.result.length, limit)
   }
 })
+
+const NO_MODULE = rpcErr(403, -32050, 'module not enabled for this account', { reason: 'MODULE_NOT_ENABLED', retryable: false })
+const NO_SCOPE = rpcErr(401, -32001, 'api key is not enabled for quote', { reason: 'SCOPE_QUOTE_MISSING', retryable: false })
+const FREE_MODULE = /^For the app's developer: the Carbium key has no Quote module, so this was asked without the key, at the public 30 calls a minute per IP address\. For limits of your own, add the free Quote module to the key's account at https:\/\/carbium\.sh\/modules\. /
+/** A service that refuses the key on quote, swap and prices, builds a quote only for the side that asked for it, and lists a wallet only with the key. */
+const refusing = (t: Parameters<typeof door>[0], refusal: (method: string) => unknown): Promise<Door> => {
+  const side = (key: string | undefined): string => (key ? 'with-the-key' : 'with-none')
+  return door(
+    t,
+    {
+      quote: (_, key) => (key && refusal('quote')) || { ...built.quote, quoteId: side(key) },
+      swap: (p, key) => (key && refusal('swap')) || (p.quote_id === side(key) ? built.swap : rpcErr(400, -32602, 'unknown quote_id')),
+      prices: (p, key) => (key && refusal('prices')) || { solUsd: 60, rows: p.mints.map((m: string) => [m, m === SOL ? 60 : 1, 1, USDC]) },
+      getAssetsByOwner: (_, key) => (key ? ASSETS : rpcErr(401, -32001, 'no key', { reason: 'KEY_REQUIRED' })),
+    },
+    () => ({ items: [registered(COIN)] }),
+  )
+}
+/** The calls of quote, swap and prices in order, each with the side it went out on. */
+const sides = (d: Door): string[] =>
+  d.server.seen.filter((r) => r.method === 'POST').map((r) => `${(JSON.parse(r.body) as { method: string }).method} ${r.headers['x-api-key'] === KEY ? 'key' : 'none'}`).filter((c) => /^(quote|swap|prices) /.test(c))
+
+for (const [what, refusal, says] of [
+  ['whose account has no Quote module', NO_MODULE, FREE_MODULE],
+  ['with no quote scope', NO_SCOPE, /^For the app's developer: the Carbium key has no quote scope, so this was asked without the key, .* For limits of your own, add the quote scope to the key at https:\/\/carbium\.sh\. /],
+] as const) {
+  test(`T10: a key ${what} answers as no key does, and every answer says what to add (all four tools were refused)`, async (t) => {
+    const d = await refusing(t, () => refusal)
+    const [keyed, keyless] = [toolsAt(d, KEY), toolsAt(d)]
+    for (const [name, input] of [['getQuote', sell('SOL', '0.01')], ['getToken', { query: 'coin' }], ['buildTransaction', { ...sell('SOL', '0.01'), wallet: WALLET }]] as const) {
+      const [a, b] = [await run(7, keyed, name, input), await run(7, keyless, name, input)]
+      assert.equal(a.error, undefined, name)
+      assert.match(a.output.note, says)
+      assert.deepEqual({ ...a.output, note: a.output.note.replace(says, '') }, b.output)
+      assert.ok(!a.all.includes(KEY.slice(7)), 'the key is in no text')
+    }
+    const wallet = await run(7, keyed, 'getWallet', { wallet: WALLET })
+    for (const [name, input] of [['getToken', { query: 'coin' }], ['getWallet', { wallet: WALLET }]] as const) {
+      const first = await refusing(t, () => refusal)
+      assert.match((await run(7, toolsAt(first, KEY), name, input)).output.note, says)
+      assert.deepEqual(sides(first), ['prices key', 'prices none'], name)
+    }
+    assert.deepEqual([wallet.output.sol, wallet.output.tokens.map((x: { usd: number }) => x.usd)], [{ amount: '1.5', usd: 90 }, [9, 2.5]])
+    assert.match(wallet.output.note, says)
+    assert.deepEqual(sides(d).filter((c) => c.endsWith('key')), ['quote key'], 'the key is tried once, then left out')
+    assert.ok(!d.server.seen.filter((r) => r.headers['x-api-key'] === undefined).some((r) => JSON.stringify([r.url, r.body, r.headers]).includes(KEY)), 'the key is in no other part of a call')
+  })
+}
+
+test('T10: a quote and its transaction are asked for on one side: refused at the build, both are asked again without the key', async (t) => {
+  const d = await refusing(t, (method) => (method === 'swap' ? NO_MODULE : undefined))
+  const r = await run(7, toolsAt(d, KEY), 'buildTransaction', { ...sell('SOL', '0.01'), wallet: WALLET })
+  assert.equal(r.error, undefined)
+  assert.equal(r.output.transaction, built.swap.transaction)
+  assert.deepEqual(sides(d), ['quote key', 'swap key', 'quote none', 'swap none'])
+})
+
+test('T10: five minutes later the key is tried again, so a module added meanwhile counts without a restart', async (t) => {
+  let added = false
+  const d = await refusing(t, () => (added ? undefined : NO_MODULE))
+  const tools = toolsAt(d, KEY)
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const ask = async (): Promise<string> => (await run(7, tools, 'getQuote', sell('SOL', '0.01'))).output.note
+  assert.match(await ask(), FREE_MODULE)
+  t.mock.timers.tick(300_000) // still refused: five more minutes without the key
+  assert.match(await ask(), FREE_MODULE)
+  added = true
+  t.mock.timers.tick(299_000)
+  assert.match(await ask(), FREE_MODULE)
+  t.mock.timers.tick(1_000)
+  assert.doesNotMatch(await ask(), /developer/)
+  assert.deepEqual(sides(d), ['quote key', 'quote none', 'quote key', 'quote none', 'quote none', 'quote key'])
+})
+
+test('T10: a key that gets quotes is used for prices too', async (t) => {
+  const d = await refusing(t, () => undefined)
+  for (const [name, input] of [['getToken', { query: 'coin' }], ['getWallet', { wallet: WALLET }]] as const) assert.doesNotMatch((await run(7, toolsAt(d, KEY), name, input)).output.note, /developer/)
+  assert.deepEqual(sides(d), ['prices key', 'prices key'])
+})
+
+test('T10: a key that gets no quotes still reads the chain: a new coin can be sold and a balance read', async (t) => {
+  const withKey = (answer: object) => (_: unknown, key: string | undefined) => (key === KEY ? answer : rpcErr(401, -32001, 'no key', { reason: 'KEY_REQUIRED' }))
+  const d = await door(t, { quote: (p, key) => (key ? NO_MODULE : quoteOf(p)), getTokenSupply: withKey({ context: { slot: 1 }, value: { amount: '1', decimals: 5 } }), getBalance: withKey({ context: { slot: 1 }, value: 7 }) })
+  const tools = toolsAt(d, KEY)
+  for (let i = 0; i < 2; i++) assert.equal((await run(7, tools, 'getQuote', sell(COIN, '1.5'))).output.input.amount, '1.5')
+  assert.equal((await run(7, tools, 'readSolana', { method: 'getBalance', address: WALLET })).output.result.value, 7)
+})
+
+test('T10: a key refused for any other reason is never left out: the call fails and says why', async (t) => {
+  for (const [status, code, message, reason] of [
+    [401, -32001, 'unknown api key', 'UNKNOWN_KEY'],
+    [401, -32001, 'api key revoked', 'KEY_REVOKED'],
+    [401, -32001, 'api key is not enabled for rpc', 'SCOPE_RPC_MISSING'],
+    [403, -32001, 'client ip address is not on this api key\'s allowlist', 'IP_NOT_ALLOWED'],
+    [402, -32002, 'credits exhausted', 'CREDITS_EXHAUSTED'],
+  ] as const) {
+    const d = await refusing(t, () => rpcErr(status, code, message, { reason, retryable: false }))
+    assert.ok((await run(7, toolsAt(d, KEY), 'getQuote', sell('SOL', '1'))).error?.startsWith(message), reason)
+    assert.deepEqual(sides(d), ['quote key'])
+  }
+})
+
+test('T10: at the public limit a key with no Quote module is told to add the module, not to set a key', async (t) => {
+  const d = await door(t, { quote: (_, key) => (key ? NO_MODULE : rpcErr(429, -32029, 'slow down', { reason: 'PUBLIC_LIMITED' }, { 'retry-after': '45' })) })
+  const { error } = await run(7, toolsAt(d, KEY), 'getQuote', sell('SOL', '1'))
+  assert.match(error ?? '', /slow down.*Next: rate limited: wait 45000 ms before calling again, or add the free Quote module to the key's account at https:\/\/carbium\.sh\/modules/)
+  assert.doesNotMatch(error ?? '', /set CARBIUM_KEY/)
+})
