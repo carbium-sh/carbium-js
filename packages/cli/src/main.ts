@@ -2,6 +2,7 @@ import { parseArgs, type ParseArgsConfig } from 'node:util'
 import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { createCarbium, CarbiumAccount, CarbiumDca, CarbiumTokens, isCarbiumError, redactSecrets, type Carbium, type SessionOptions, type AccountApiKey } from '@carbium/sdk'
+import { quotePlane, type QuotePlane } from '../../mcp/src/quotes.ts'
 import { routerHint } from '../../mcp/src/refusal.ts'
 import { Store, type Profile } from './config.ts'
 import { updateCheck } from './update.ts'
@@ -94,6 +95,8 @@ export interface Ctx {
   streamUrl(): string
   dashboard(): string
   carbium(): Carbium
+  /** quote, swap, prices and health: with the key or, when the key gets no quotes, without it, and a note on stderr says so. */
+  quotes: QuotePlane
   account(): CarbiumAccount
   dca(): CarbiumDca
   tokens(): CarbiumTokens
@@ -338,6 +341,8 @@ export async function main(argv: string[], ioIn: Partial<Io> = {}): Promise<numb
     return io.env['CARBIUM_KEY'] || (name ? profile.serviceKeys?.[name]?.value : undefined)
   }
 
+  const client = (apiKey: string): Carbium => createCarbium({ apiKey, endpoint: ctx.endpoint(), ...fetchOpt })
+  let plane: QuotePlane | undefined
   const ctx: Ctx = {
     io,
     flags,
@@ -382,7 +387,18 @@ export async function main(argv: string[], ioIn: Partial<Io> = {}): Promise<numb
     streamUrl: () => flags.streamUrl ?? profile.streamUrl ?? `https://${new URL(ctx.endpoint()).hostname}:9443`,
     dashboard: () => flags.dashboard ?? profile.dashboard ?? 'https://carbium.sh',
     // with no key the call still goes out: the services answer their public methods and refuse the rest (KEY_REQUIRED)
-    carbium: () => createCarbium({ apiKey: heldServiceKey() ?? '', endpoint: ctx.endpoint(), ...fetchOpt }),
+    carbium: () => client(heldServiceKey() ?? ''),
+    quotes: {
+      get without() {
+        return plane?.without
+      },
+      ask: async (call) => {
+        plane ??= quotePlane(ctx.carbium(), heldServiceKey() ? client('') : undefined)
+        const answer = await plane.ask(call)
+        if (plane.without) ctx.err(`note: the key has no ${plane.without.lacks}, so this was asked without it, at 30 calls a minute per IP address\n  what to do: ${hintFor(plane.without.refusal.message)}`)
+        return answer
+      },
+    },
     account: () => new CarbiumAccount({ apiKey: ctx.accountKey(), baseUrl: ctx.dashboard(), ...fetchOpt }),
     dca: () => new CarbiumDca({ baseUrl: flags.dcaUrl ?? profile.dcaUrl ?? 'https://dex.carbium.io/api/dca', ...fetchOpt }),
     tokens: () => new CarbiumTokens({ baseUrl: flags.tokensUrl ?? profile.tokensUrl ?? 'https://tokens.carbium.io', ...fetchOpt }),
@@ -420,7 +436,7 @@ function report(e: unknown, ctx: Ctx): number {
     else {
       const lines = [`carbium: ${e.kind} error${e.reason ? ` ${e.reason}` : e.code !== null ? ` ${e.code}` : ''}: ${e.message}`, `  retryable: ${e.retryable ? 'yes' : 'no'}${e.retryAfterMs ? `, after ${e.retryAfterMs} ms` : ''}${e.httpStatus ? `  http: ${e.httpStatus}` : ''}${e.requestId ? `  request id: ${e.requestId}` : ''}`]
       const min = e.kind === 'request' ? (e.data as { min_amount_in?: unknown } | null | undefined)?.min_amount_in : undefined
-      const hint = (typeof min === 'string' && /^\d+$/.test(min)) || (Number.isSafeInteger(min) && (min as number) >= 0) ? `send at least ${min} base units of the source mint, or clearly more` : refused ? `the service refused the account key or session (revoked, expired or unknown): ${ACCOUNT_HINT}` : (routerHint(e) ?? HINTS.find(([re]) => re.test(e.message))?.[1])
+      const hint = (typeof min === 'string' && /^\d+$/.test(min)) || (Number.isSafeInteger(min) && (min as number) >= 0) ? `send at least ${min} base units of the source mint, or clearly more` : refused ? `the service refused the account key or session (revoked, expired or unknown): ${ACCOUNT_HINT}` : (routerHint(e) ?? (ctx.quotes.without && e.reason === 'PUBLIC_LIMITED' ? `wait the time shown, or ${hintFor(ctx.quotes.without.refusal.message)}` : hintFor(e.message)))
       if (hint) lines.push(`  what to do: ${hint}`)
       ctx.io.stderr(ctx.redact(lines.join('\n')) + '\n')
     }
@@ -456,6 +472,7 @@ const HINTS: ReadonlyArray<[RegExp, string]> = [
   [/rate limit/i, 'wait the time shown, then try again with fewer calls'],
   [/this account was deleted|signup refused|registration cap/i, 'the sign-up was refused by the service; see the message'],
 ]
+const hintFor = (message: string): string | undefined => HINTS.find(([re]) => re.test(message))?.[1]
 
 async function prompt(io: Io, question: string, hidden: boolean, noInput: boolean): Promise<string> {
   if (noInput) throw new CliError(EXIT.confirm, `${question}: input needed; prompts are off (--no-input)`)

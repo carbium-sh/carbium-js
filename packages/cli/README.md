@@ -63,7 +63,8 @@ carbium login --email you@example.com
 carbium login --key          # pasted at a hidden prompt, or piped: carbium login --key < key.txt
 carbium login --wallet <pubkey>
 
-# then, with your service key: every method, at your plan's limits
+# then, with your service key: every method, at your plan's limits (quotes and prices need the free Quote module for that:
+# carbium modules enable quote --plan free, or https://carbium.sh/modules; until then they are asked without the key)
 carbium rpc getBalance <pubkey> '{"commitment":"confirmed"}' --json
 carbium das getAssetsByOwner ownerAddress=<pubkey> limit=10
 carbium quote So11111111111111111111111111111111111111112 EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v 100000000
@@ -98,7 +99,7 @@ to empty it.
 | sign-in | `login --key` / `--email` / `--wallet` (`--full`, `--accept-terms`), `logout`, `whoami` | |
 | rpc | `rpc <method> [params...]` for 54 served methods (`rpc list`), `--params-json`, `--confirm-cost` | service; none for `getHealth`, `getVersion`, `getSlot`, `getBlockHeight`, `getEpochInfo`, `getLatestBlockhash`, `isBlockhashValid`, `getGenesisHash` |
 | das | `das <method> key=value...` for the 10 DAS methods (`das list`) | service |
-| quote plane | `quote <src> <dst> <amount>` (`--dex`, `--tx-version`, `--user-pubkey <wallet>`, `--xmm 0\|1`, `--usd`), `swap build <quote_id> <pubkey> [--fee-payer pubkey] [--out file]`, `prices <mint...>`, `health` | none (30 calls a minute per IP address in all), or service (quote scope) |
+| quote plane | `quote <src> <dst> <amount>` (`--dex`, `--tx-version`, `--user-pubkey <wallet>`, `--xmm 0\|1`, `--usd`), `swap build <quote_id> <pubkey> [--fee-payer pubkey] [--out file]`, `prices <mint...>`, `health` | none (30 calls a minute per IP address in all), or service (Quote module and quote scope; a key without them is left out, and a note on stderr says so) |
 | tails | `ws tail account\|program\|logs\|signature\|slot\|root\|slotsUpdates\|block [arg] --count`, `ws tail price [mint...]`, `stream tail --accounts\|--owners\|--tx-include\|--slots\|--blocks-meta\|--blocks\|--entry`, `stream slot\|block-height\|latest-blockhash\|blockhash-valid\|version\|ping\|replay-info` | service |
 | test | `test [--ws]`, `doctor`, `endpoints` | none; service for `--ws` |
 | keys | `keys list`, `keys save <name>`, `keys create`, `keys rotate`, `keys revoke`, `keys delete`, `keys rename`, `keys scope`, `keys caps`, `keys allowlist`, `keys limits` | account (writes for changes) |
@@ -138,4 +139,5 @@ autoload -Uz compinit && compinit; eval "$(carbium completion zsh)" # zsh: in ~/
 mkdir -p ~/.config/fish/completions && carbium completion fish > ~/.config/fish/completions/carbium.fish # fish: run once
 ```
 
-MIT. Issues: https://github.com/carbium-sh/carbium-js/issues.
+MIT. The standalone binaries also hold Bun and @noble/hashes: their licences are in `THIRD-PARTY.txt` on each release.
+Issues: https://github.com/carbium-sh/carbium-js/issues.

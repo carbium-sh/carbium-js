@@ -10,7 +10,7 @@
   "bugs": "https://github.com/carbium-sh/carbium-js/issues",
   "keywords": ["mcp", "mcp-server", "solana-mcp", "model-context-protocol", "solana", "solana-rpc", "solana-api", "rpc", "das", "quote-api", "ai-agent", "claude", "cursor", "codex", "carbium"],
   "engines": { "node": ">=22.12" },
-  "files": ["dist", "server.json", "README.md", "LICENSE"],
+  "files": ["dist", "server.json", "README.md", "LICENSE", "THIRD-PARTY.txt"],
   "publishConfig": { "access": "public" },
   "bin": { "carbium-mcp": "./dist/bin.mjs" },
   "exports": { ".": { "types": "./dist/index.d.mts", "default": "./dist/index.mjs" }, "./package.json": "./package.json" },

@@ -17,12 +17,12 @@ function folder(name: string, from: string): string {
 }
 const licences: string[] = []
 /** The licences of the packages a bundled one carries as copies in its own files. */
-const carried = readFileSync(new URL('./carried.txt', import.meta.url), 'utf8')
+const carried = readFileSync(new URL('../../mcp/THIRD-PARTY.txt', import.meta.url), 'utf8')
 function checkCopies(dir: string): void {
   for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.mjs') && !f.includes('cfWorker'))) { // cfWorker: for browsers and workers, not in our bundles
     for (const [, copy] of readFileSync(join(dir, file), 'utf8').matchAll(/^\/\/#region .*node_modules\/\.pnpm\/([^/_]+)/gm)) {
       const label = copy!.replace('+', '/').replace(/@([^@]+)$/, ' $1')
-      if (!`\n${carried}`.includes(`\n${label}, in `)) throw new Error(`${dir} carries ${label}: add its licence to src/carried.txt`)
+      if (!`\n${carried}`.includes(`\n${label}, in `)) throw new Error(`${dir} carries ${label}: add its licence to packages/mcp/THIRD-PARTY.txt`)
     }
   }
 }

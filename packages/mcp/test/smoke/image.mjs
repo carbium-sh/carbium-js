@@ -52,9 +52,11 @@ try {
   let manifest = JSON.parse(readFileSync(blob(m.digest), 'utf8'))
   if (manifest.manifests) manifest = JSON.parse(readFileSync(blob(manifest.manifests.find((x) => !x.platform || x.platform.os === 'linux').digest), 'utf8'))
   const layerHits = new Set()
+  const files = new Set()
   for (const layer of manifest.layers) {
     for (const row of execFileSync('tar', ['-tvf', blob(layer.digest)], { encoding: 'utf8', maxBuffer: 64 << 20 }).split('\n')) {
       const [, , size, , , ...name] = row.trim().split(/\s+/) // a non-empty secrets-style file (npm ships an empty .npmrc)
+      if (Number(size) > 0) files.add(name.join(' ').replace(/^\.?\//, ''))
       if (Number(size) > 0 && SECRET_FILE.test(name.join(' '))) layerHits.add(`file ${name.join(' ')}`)
     }
     const raw = createReadStream(blob(layer.digest))
@@ -66,6 +68,8 @@ try {
       carry = s.slice(-128)
     }
   }
+  const texts = ['nodejs/LICENSE', 'app/node_modules/@carbium/mcp/THIRD-PARTY.txt', ...['@carbium/mcp', '@carbium/sdk', '@modelcontextprotocol/server', '@modelcontextprotocol/core', 'zod'].map((p) => `app/node_modules/${p}/LICENSE`)]
+  check(texts.every((f) => files.has(f)), 'the licences of Node.js, of every package and of the copies inside them are in the image', texts.filter((f) => !files.has(f)).join(', '))
   check(layerHits.size === 0, `no key, token or secrets file in ${manifest.layers.length} layers`, [...layerHits].join(', '))
 } finally { rmSync(dir, { recursive: true, force: true }) }
 

@@ -1113,3 +1113,53 @@ test('login stores no service key when the account has no live one (a revoked ke
   const creds = JSON.parse(readFileSync(join(dir, 'cfg', 'carbium', 'credentials.json'), 'utf8')) as { profiles: { default: { serviceKeys?: Record<string, unknown> } } }
   assert.equal(creds.profiles.default.serviceKeys?.['default'], undefined)
 })
+
+const QUOTES: ReadonlyArray<[string, string[]]> = [['quote', ['quote', 'a', 'b', '1000']], ['swap', ['swap', 'build', 'q1', 'pk']], ['prices', ['prices', 'a', 'b']], ['health', ['health']]]
+/** The quote plane calls a door saw, in order, each with the side it came from. */
+const sides = (d: CliDoor): string[] =>
+  d.seen.filter((s) => new URL(s.url, 'http://x').pathname === '/rpc').map((s) => `${(JSON.parse(s.body) as { method: string }).method} ${s.headers['x-api-key'] === SERVICE ? 'key' : s.headers['x-api-key'] === undefined ? 'none' : '?'}`).filter((c) => !c.startsWith('getHealth'))
+
+test('a key that gets no quotes: quote, swap build, prices and health answer without it as before the sign-in, and stderr says once what to add (the first three ended 3)', async (t) => {
+  for (const [noQuotes, note] of [
+    ['module', 'note: the key has no Quote module, so this was asked without it, at 30 calls a minute per IP address\n  what to do: carbium modules enable quote --plan free (needs writes on), or the dashboard MODULES page\n'],
+    ['scope', 'note: the key has no quote scope, so this was asked without it, at 30 calls a minute per IP address\n  what to do: add the scope to the key: carbium keys scope <id> rpc,ws,grpc,quote,das (needs writes on)\n'],
+  ] as const) {
+    const { door: d, run } = await door(t, { noQuotes })
+    for (const [method, args] of QUOTES) for (const flags of [[], ['--json'], ['--quiet']]) {
+      const none = await run([...args, ...flags])
+      d.seen.length = 0
+      const r = await run([...args, ...flags], ENV)
+      const label = [...args, ...flags].join(' ')
+      assert.equal(r.status, 0, `${label}: ${r.stderr}`)
+      assert.deepEqual(sides(d), [`${method} key`, `${method} none`], label)
+      assert.equal(r.stdout.replace(/"?rpcMs"?: \d+/, ''), none.stdout.replace(/"?rpcMs"?: \d+/, ''), `${label}: the answer of a caller with no key`)
+      assert.equal(r.stderr, flags[0] === '--quiet' ? '' : note, label)
+      noKey(r, label)
+    }
+  }
+})
+
+test('a saved key that gets no quotes is left out in the same way, and a revoked one is not: it ends 3, asked once', async (t) => {
+  const saved = await door(t, { noQuotes: 'module' })
+  assert.equal((await saved.run(['keys', 'save', 'mine'], {}, SERVICE + '\n')).status, 0)
+  saved.door.seen.length = 0
+  const r = await saved.run(['quote', 'a', 'b', '1000'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(sides(saved.door), ['quote key', 'quote none'])
+  const revoked = await door(t, { noQuotes: 'revoked' })
+  for (const [method, args] of QUOTES.slice(0, 3)) {
+    revoked.door.seen.length = 0
+    const x = await revoked.run(args, ENV)
+    assert.equal(x.status, 3, x.stderr)
+    assert.match(x.stderr, /^carbium: auth error KEY_REVOKED: api key revoked/)
+    assert.deepEqual(sides(revoked.door), [`${method} key`])
+  }
+})
+
+test('a key that gets no quotes, at the public limit: it ends 4 and names what to add, not a sign-in', async (t) => {
+  const { run } = await door(t, { noQuotes: 'module', publicLimited: true })
+  const r = await run(['quote', 'a', 'b', '1000'], ENV)
+  assert.equal(r.status, 4, r.stderr)
+  assert.match(r.stderr, /what to do: wait the time shown, or carbium modules enable quote --plan free \(needs writes on\), or the dashboard MODULES page/)
+  assert.doesNotMatch(r.stderr, /carbium login/)
+})

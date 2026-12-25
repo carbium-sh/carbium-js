@@ -9,6 +9,8 @@ export interface DoorOptions {
   access?: 'full' | 'read'
   /** Calls with no key have used up the public limit: each gets 429 PUBLIC_LIMITED. */
   publicLimited?: boolean
+  /** quote, swap, prices and health refuse the key, as services.carbium.sh refuses one whose account has no Quote module, one with no quote scope, or a revoked one. With no key they answer. */
+  noQuotes?: 'module' | 'scope' | 'revoked'
   /** quote is refused as too small, as the service answers a dust amount: 400 -32602 with error.data.min_amount_in, and with usd true srcAmountUsd, or usdUnavailable for an amount_in of 1. */
   quoteDust?: boolean
   /** A quote whose minimum is far under the slippage asked. */
@@ -32,6 +34,10 @@ export function plantedDoor(o: DoorOptions): PlantedServer {
       if (!req.headers['x-api-key']) {
         if (!PUBLIC_METHODS.includes(body.method)) return { status: 401, body: { jsonrpc: '2.0', id: body.id, error: { code: -32001, message: 'this call needs an api key: calls with no key serve only the public methods; get a free key at carbium.sh', data: { reason: 'KEY_REQUIRED', retryable: false } } } }
         if (o.publicLimited) return { status: 429, headers: { 'retry-after': '1', 'retry-after-ms': '600' }, body: { jsonrpc: '2.0', id: body.id, error: { code: -32005, message: 'no-key limit for your address reached; retry after Retry-After, or use a free api key for a limit of your own', data: { reason: 'PUBLIC_LIMITED', retryable: true } } } }
+      }
+      if (req.headers['x-api-key'] && o.noQuotes && ['quote', 'swap', 'prices', 'health'].includes(body.method)) {
+        const [status, code, message, reason] = { module: [403, -32050, 'module not enabled for this account', 'MODULE_NOT_ENABLED'], scope: [401, -32001, 'api key is not enabled for quote', 'SCOPE_QUOTE_MISSING'], revoked: [401, -32001, 'api key revoked', 'KEY_REVOKED'] }[o.noQuotes] as [number, number, string, string]
+        return { status, body: { jsonrpc: '2.0', id: body.id, error: { code, message, data: { reason, retryable: false } } } }
       }
       switch (body.method) {
         case 'getBalance': return { status: 200, body: { jsonrpc: '2.0', id: body.id, error: { code: -32602, message: `Invalid param: the door saw key ${o.serviceKey} at /rpc?api-key=${o.serviceKey}` } } }
