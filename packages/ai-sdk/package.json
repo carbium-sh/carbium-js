@@ -1,6 +1,6 @@
 {
   "name": "@carbium/ai-sdk",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Solana tools for the AI SDK: live router quotes, token prices, unsigned transactions, wallet holdings and RPC reads. Quotes need no key",
   "license": "MIT",
   "type": "module",
