@@ -1122,6 +1122,7 @@ const sides = (d: CliDoor): string[] =>
 test('a key that gets no quotes: quote, swap build, prices and health answer without it as before the sign-in, and stderr says once what to add (the first three ended 3)', async (t) => {
   for (const [noQuotes, note] of [
     ['module', 'note: the key has no Quote module, so this was asked without it, at 30 calls a minute per IP address\n  what to do: carbium modules enable quote --plan free (needs writes on), or the dashboard MODULES page\n'],
+    ['reworded', "note: the key has no Quote module, so this was asked without it, at 30 calls a minute per IP address\n  what to do: add the free Quote module to the key's account at https://carbium.sh/modules\n"],
     ['scope', 'note: the key has no quote scope, so this was asked without it, at 30 calls a minute per IP address\n  what to do: add the scope to the key: carbium keys scope <id> rpc,ws,grpc,quote,das (needs writes on)\n'],
   ] as const) {
     const { door: d, run } = await door(t, { noQuotes })
@@ -1154,6 +1155,12 @@ test('a saved key that gets no quotes is left out in the same way, and a revoked
     assert.match(x.stderr, /^carbium: auth error KEY_REVOKED: api key revoked/)
     assert.deepEqual(sides(revoked.door), [`${method} key`])
   }
+  revoked.door.seen.length = 0
+  const health = await revoked.run(['health', '--json'], ENV)
+  assert.equal(health.status, 0)
+  assert.match((JSON.parse(health.stdout) as { quote: { error: string } }).quote.error, /^api key revoked/)
+  assert.equal(health.stderr, '')
+  assert.deepEqual(sides(revoked.door), ['health key'])
 })
 
 test('a key that gets no quotes, at the public limit: it ends 4 and names what to add, not a sign-in', async (t) => {
@@ -1162,4 +1169,12 @@ test('a key that gets no quotes, at the public limit: it ends 4 and names what t
   assert.equal(r.status, 4, r.stderr)
   assert.match(r.stderr, /what to do: wait the time shown, or carbium modules enable quote --plan free \(needs writes on\), or the dashboard MODULES page/)
   assert.doesNotMatch(r.stderr, /carbium login/)
+  const json = await run(['quote', 'a', 'b', '1000', '--json'], ENV)
+  assert.equal(json.status, 4)
+  assert.equal((JSON.parse(json.stderr) as { error: { reason: string } }).error.reason, 'PUBLIC_LIMITED', 'one JSON line and nothing else')
+  // health turns the error of its quote call into text: the note says what to add
+  const health = await run(['health', '--json'], ENV)
+  assert.equal(health.status, 0, health.stderr)
+  assert.match((JSON.parse(health.stdout) as { quote: { error: string } }).quote.error, /^no-key limit for your address reached/)
+  assert.match(health.stderr, /^note: the key has no Quote module, .*\n {2}what to do: carbium modules enable quote --plan free/)
 })

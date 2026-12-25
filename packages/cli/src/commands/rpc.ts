@@ -146,7 +146,10 @@ const rpcCommands: Command[] = [
       const t0 = Date.now()
       const rpc = await c.rpc.getHealth()
       const rpcMs = Date.now() - t0
-      const quote = await ctx.quotes.ask((q) => q.quote.health()).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }))
+      const quote = await ctx.quotes.ask((q) => q.quote.health()).catch((e: unknown) => {
+        ctx.noteNoQuotes() // the answer below holds only the last error, the one of the call without the key
+        return { error: e instanceof Error ? e.message : String(e) }
+      })
       return { rpc, rpcMs, quote }
     },
   },

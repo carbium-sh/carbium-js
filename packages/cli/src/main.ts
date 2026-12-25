@@ -2,7 +2,7 @@ import { parseArgs, type ParseArgsConfig } from 'node:util'
 import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { createCarbium, CarbiumAccount, CarbiumDca, CarbiumTokens, isCarbiumError, redactSecrets, type Carbium, type SessionOptions, type AccountApiKey } from '@carbium/sdk'
-import { quotePlane, type QuotePlane } from '../../mcp/src/quotes.ts'
+import { quotePlane, type NoQuotes, type QuotePlane } from '../../mcp/src/quotes.ts'
 import { routerHint } from '../../mcp/src/refusal.ts'
 import { Store, type Profile } from './config.ts'
 import { updateCheck } from './update.ts'
@@ -97,6 +97,8 @@ export interface Ctx {
   carbium(): Carbium
   /** quote, swap, prices and health: with the key or, when the key gets no quotes, without it, and a note on stderr says so. */
   quotes: QuotePlane
+  /** Says on stderr that the key was left out and what to add; nothing when it was not. */
+  noteNoQuotes(): void
   account(): CarbiumAccount
   dca(): CarbiumDca
   tokens(): CarbiumTokens
@@ -395,9 +397,12 @@ export async function main(argv: string[], ioIn: Partial<Io> = {}): Promise<numb
       ask: async (call) => {
         plane ??= quotePlane(ctx.carbium(), heldServiceKey() ? client('') : undefined)
         const answer = await plane.ask(call)
-        if (plane.without) ctx.err(`note: the key has no ${plane.without.lacks}, so this was asked without it, at 30 calls a minute per IP address\n  what to do: ${hintFor(plane.without.refusal.message)}`)
+        ctx.noteNoQuotes()
         return answer
       },
+    },
+    noteNoQuotes: () => {
+      if (plane?.without) ctx.err(`note: the key has no ${plane.without.lacks}, so this was asked without it, at 30 calls a minute per IP address\n  what to do: ${toAdd(plane.without)}`)
     },
     account: () => new CarbiumAccount({ apiKey: ctx.accountKey(), baseUrl: ctx.dashboard(), ...fetchOpt }),
     dca: () => new CarbiumDca({ baseUrl: flags.dcaUrl ?? profile.dcaUrl ?? 'https://dex.carbium.io/api/dca', ...fetchOpt }),
@@ -436,7 +441,7 @@ function report(e: unknown, ctx: Ctx): number {
     else {
       const lines = [`carbium: ${e.kind} error${e.reason ? ` ${e.reason}` : e.code !== null ? ` ${e.code}` : ''}: ${e.message}`, `  retryable: ${e.retryable ? 'yes' : 'no'}${e.retryAfterMs ? `, after ${e.retryAfterMs} ms` : ''}${e.httpStatus ? `  http: ${e.httpStatus}` : ''}${e.requestId ? `  request id: ${e.requestId}` : ''}`]
       const min = e.kind === 'request' ? (e.data as { min_amount_in?: unknown } | null | undefined)?.min_amount_in : undefined
-      const hint = (typeof min === 'string' && /^\d+$/.test(min)) || (Number.isSafeInteger(min) && (min as number) >= 0) ? `send at least ${min} base units of the source mint, or clearly more` : refused ? `the service refused the account key or session (revoked, expired or unknown): ${ACCOUNT_HINT}` : (routerHint(e) ?? (ctx.quotes.without && e.reason === 'PUBLIC_LIMITED' ? `wait the time shown, or ${hintFor(ctx.quotes.without.refusal.message)}` : hintFor(e.message)))
+      const hint = (typeof min === 'string' && /^\d+$/.test(min)) || (Number.isSafeInteger(min) && (min as number) >= 0) ? `send at least ${min} base units of the source mint, or clearly more` : refused ? `the service refused the account key or session (revoked, expired or unknown): ${ACCOUNT_HINT}` : (routerHint(e) ?? (ctx.quotes.without && e.reason === 'PUBLIC_LIMITED' ? `wait the time shown, or ${toAdd(ctx.quotes.without)}` : hintFor(e.message)))
       if (hint) lines.push(`  what to do: ${hint}`)
       ctx.io.stderr(ctx.redact(lines.join('\n')) + '\n')
     }
@@ -473,6 +478,8 @@ const HINTS: ReadonlyArray<[RegExp, string]> = [
   [/this account was deleted|signup refused|registration cap/i, 'the sign-up was refused by the service; see the message'],
 ]
 const hintFor = (message: string): string | undefined => HINTS.find(([re]) => re.test(message))?.[1]
+/** What gives a key quotes of its own: our command for it, whatever words the service refused it with. */
+const toAdd = (without: NoQuotes): string => hintFor(without.refusal.message) ?? without.add
 
 async function prompt(io: Io, question: string, hidden: boolean, noInput: boolean): Promise<string> {
   if (noInput) throw new CliError(EXIT.confirm, `${question}: input needed; prompts are off (--no-input)`)
