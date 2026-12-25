@@ -20,8 +20,9 @@ const { text } = await generateText({
 console.log(text)
 ```
 
-The model calls `getQuote` and answers from the live router. Use any model the AI SDK supports; only the model provider
-needs its own key. This runs on ai 7. On ai 6, import `stepCountIs` in place of `isStepCount`.
+The model calls `getQuote` and answers from the live router. Any model the AI SDK supports will do. A model named as
+text, as here, goes through Vercel's AI Gateway and needs `AI_GATEWAY_API_KEY`. A provider's own model object takes that
+provider's key instead. This runs on ai 7. On ai 6, import `stepCountIs` in place of `isStepCount`.
 
 ## Tools
 
@@ -30,11 +31,12 @@ needs its own key. This runs on ai 7. On ai 6, import `stepCountIs` in place of 
 | `getQuote` | A router quote in plain token amounts: what you get, the least you get, USD values and the route | none |
 | `getToken` | Finds a token by mint, symbol or name, with its decimals, USD price and daily volume | none |
 | `buildTransaction` | One unsigned transaction at a fresh quote, for the user's own wallet | none |
-| `getWallet` | What a wallet holds: SOL, tokens with USD values, NFTs | needed |
+| `getWallet` | What a wallet holds: SOL, tokens with USD values, NFTs. At most 20 tokens and 20 NFTs for each page of 100 assets | needed |
 | `readSolana` | `getSlot` and `getEpochInfo` | none |
 | | `getBalance`, `getAccountInfo`, `getTokenSupply`, `getTokenLargestAccounts`, `getSignaturesForAddress`, `getTransaction` | needed |
 
-Amounts go in and out in the token's own units, such as `"1.5"`. A token is a mint address, or `SOL`, `USDC` or `USDT`.
+Quote amounts go in and out in the token's own units, such as `"1.5"`. `readSolana` returns raw values, such as lamports.
+A token is a mint address, or `SOL`, `USDC` or `USDT`.
 New coins are quoted too. When you buy one whose decimals are not known yet, the answer gives base units and the USD
 value and says so. Selling one needs a key, so its decimals can be read from the chain.
 
@@ -43,7 +45,10 @@ To use fewer tools, pick them: `const { getQuote, getToken } = carbiumTools()`.
 ## Add a key
 
 Without a key you get 30 calls a minute per IP address, and one tool call can use two of them. A free key from
-[carbium.sh](https://carbium.sh) gives you limits of your own and the wallet and account reads. Set it on your server:
+[carbium.sh](https://carbium.sh) adds the wallet and account reads. For limits of your own on quotes, prices and
+transactions, also add the free Quote module on the [MODULES page](https://carbium.sh/modules): a new key does not have
+it. Until you do, the tools ask for quotes and prices without the key, and the `note` of each answer says so. They try the
+key again every five minutes. Set the key on your server:
 
 ```sh
 CARBIUM_KEY=your_service_key
@@ -94,7 +99,9 @@ and the USD values: anyone can copy a symbol. Do not pair this tool with a walle
 
 Pass the tools to `convertToModelMessages` as well as to `streamText`. When you pass the tools, the model gets a summary
 of a built transaction. Without them, the whole transaction goes back into the prompt on every later turn.
-Ask the user before anything is built. On ai 7 that is `toolApproval`:
+Ask the user before anything is built. On ai 7, `toolApproval` holds `buildTransaction` until the user agrees. It does not
+ask by itself: your chat page shows the request (a tool part in the state `approval-requested`) and answers it with
+`addToolApprovalResponse` from `useChat`.
 
 ```ts
 import { convertToModelMessages, createUIMessageStreamResponse, isStepCount, streamText, toUIMessageStream, type UIMessage } from 'ai'

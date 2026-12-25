@@ -26,8 +26,8 @@ export const quoteOf = (p: any, over: object = {}): object => ({
 export const registered = (mint: string, over: object = {}): object => ({ mint, symbol: 'COIN', name: 'A coin', decimals: 5, supply: '1', daily_volume_usd: 1000, ...over })
 
 /** One planted server for both hosts: JSON-RPC by method on POST, the token API on GET. */
-export async function door(t: { after(fn: () => Promise<void>): void }, rpc: Record<string, (params: any) => unknown> = {}, token: (path: string) => object | null | Reply = () => null): Promise<Door> {
-  const answers: Record<string, (params: any) => unknown> = {
+export async function door(t: { after(fn: () => Promise<void>): void }, rpc: Record<string, (params: any, key: string | undefined) => unknown> = {}, token: (path: string) => object | null | Reply = () => null): Promise<Door> {
+  const answers: typeof rpc = {
     quote: (p) => quoteOf(p),
     prices: (p) => ({ solUsd: 60, rows: p.mints.map((m: string) => [m, m === SOL ? 60 : 1, 1, USDC]) }),
     ...rpc,
@@ -39,7 +39,7 @@ export async function door(t: { after(fn: () => Promise<void>): void }, rpc: Rec
       return 'status' in a && 'body' in a ? a : { status: 200, body: a }
     }
     const { method, params } = JSON.parse(r.body) as Rpc
-    const a = answers[method]?.(params)
+    const a = answers[method]?.(params, r.headers['x-api-key'] as string | undefined)
     if (a === undefined) return rpcErr(200, -32601, `nothing planted for ${method}`)
     return typeof a === 'object' && a !== null && 'status' in a && 'body' in a ? (a as Reply) : rpcOk(a)
   }
