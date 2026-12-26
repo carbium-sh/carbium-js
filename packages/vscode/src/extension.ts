@@ -6,7 +6,7 @@ import { checkKey, Keys, SHAPE, type Kind } from './keys.ts'
 import { registerMcp } from './mcp.ts'
 import { Panel } from './panel.ts'
 import { answer, inspected, liveText, summary } from './render.ts'
-import { parseRequests, SAMPLE, STREAM_CLIENT, type Request } from './requests.ts'
+import { parseRequests, requestAt, SAMPLE, STREAM_CLIENT, type Request } from './requests.ts'
 import { call, costQuestion, explain, isLive, LiveView, needsKey, notOffered, redactor, type Action, type Refusal } from './service.ts'
 import type { View } from './view.ts'
 
@@ -64,6 +64,10 @@ export function activate(context: vscode.ExtensionContext): void {
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri), { viewColumn: column ?? vscode.ViewColumn.Beside, preserveFocus: true, preview: false })
     return uri
   }
+  /** Ticks steps of the tour, which does not count a run by a link: that has arguments. On and off again: a state that is on before the tour is first opened is never counted. */
+  async function done(...steps: Array<'ran' | 'quoted' | 'watched'>): Promise<void> {
+    for (const step of steps) for (const on of [true, false]) await vscode.commands.executeCommand('setContext', `carbium.${step}`, on)
+  }
   const busy = <T>(title: string, work: () => Promise<T>): Thenable<T> => vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: `Carbium: ${title}` }, work)
 
   async function live(method: LiveView['method'] | 'carbonStream', params: unknown, id: string): Promise<void> {
@@ -75,11 +79,17 @@ export function activate(context: vscode.ExtensionContext): void {
     views.get(key)?.stop()
     let timer: ReturnType<typeof setTimeout> | undefined
     let uri: vscode.Uri | undefined
+    let told = false
     const draw = (): void => {
       timer = undefined
       if (uri && view && views.get(key) === view) put(uri, liveText(view))
       const open = [...views.values()].filter((v) => v.ended === undefined)
-      status.text = `$(circle-slash) ${open.length === 1 ? open[0]!.method : `${open.length} live views`}: ${open.reduce((sum, v) => sum + v.messages, 0)} messages`
+      const count = open.reduce((sum, v) => sum + v.messages, 0)
+      if (view?.messages && !told) {
+        told = true
+        void done('ran', 'watched')
+      }
+      status.text = `$(circle-slash) ${open.length === 1 ? open[0]!.method : `${open.length} live views`}: ${count} ${count === 1 ? 'message' : 'messages'}`
       status.tooltip = 'Carbium: stop the live view'
       if (open.length) status.show()
       else status.hide()
@@ -112,22 +122,34 @@ export function activate(context: vscode.ExtensionContext): void {
     try {
       const result = await busy(method, async () => call(method, params, await serviceKey()))
       await show(`${method}.jsonc`, id, answer(summary(method, result, params), result))
+      void done('ran', ...(method === 'quote' ? ['quoted' as const] : []))
     } catch (e) {
       const refusal = explain(e, method)
       await refuse(!vscode.workspace.isTrusted && isCarbiumError(e) && e.reason === 'KEY_REQUIRED' && (await keys.get('service')) ? missingKey(method) : refusal)
     }
   }
 
-  async function runAt(uri?: vscode.Uri, start?: number): Promise<void> {
-    const editor = vscode.window.activeTextEditor
+  /** What the keys or the button last ran, and when: a key held down comes again and again, and each call can spend credits. */
+  let last = { id: '', at: 0 }
+  /** Run links give the request's start. The button in the title bar gives its group instead: then, as with the keys, the cursor says which. */
+  async function runAt(uri?: vscode.Uri, start?: unknown): Promise<void> {
+    // the one in front first: a file open in two groups has a cursor in each
+    const shows = (e?: vscode.TextEditor): boolean => e?.document.uri.toString() === uri?.toString()
+    const editor = !uri || shows(vscode.window.activeTextEditor) ? vscode.window.activeTextEditor : vscode.window.visibleTextEditors.find(shows)
     const document = uri ? await vscode.workspace.openTextDocument(uri) : editor?.document
     if (!document || !vscode.languages.match(FILES, document)) return void vscode.window.showInformationMessage('Open a .carbium.jsonc file and put the cursor in a request. New Request File makes one.')
     const { requests, errorAt } = parseRequests(document.getText())
     if (errorAt !== undefined) return refuse({ text: `Not run: fix the JSON on line ${document.positionAt(errorAt).line + 1} first.`, actions: [] })
-    const at = start ?? (editor ? document.offsetAt(editor.selection.active) : 0)
-    const index = requests.findIndex((r) => at >= r.start && at <= r.end)
+    const link = typeof start === 'number'
+    const index = link ? requests.findIndex((r) => r.start === start) : requestAt(document.getText(), editor ? document.offsetAt(editor.selection.active) : 0)
     if (index < 0) return void vscode.window.showInformationMessage('Put the cursor in a request first.')
-    await run(requests[index]!, `${index + 1} ${document.uri.toString()}`)
+    const id = `${index + 1} ${document.uri.toString()}`
+    if (!link) {
+      const held = last.id === id && Date.now() - last.at < 700
+      last = { id, at: Date.now() }
+      if (held) return
+    }
+    await run(requests[index]!, id)
   }
 
   async function newFile(name: string, extension: string, content: string): Promise<void> {
