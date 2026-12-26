@@ -2,23 +2,24 @@
 
 Contents, with the line each part starts on in this file:
 
-- `quote`: params: line 39
-- Venue families (`dex` labels): line 59
-- `quote`: result: line 104
-- On-chain router fee (`platformFee`): line 137
-- Integrator fee (`integratorFee`): line 152
-- `quote`: errors: line 164
-  - `-32051` `error.data.why`: what an agent can act on: line 188
-- `swap`: params: line 219
-- `swap`: result: line 228
-- Signing, sending and confirming: line 262
-- `swap`: refusals: line 271
-- Moving off `GET /cq1/quote`: line 302
-- `prices`: line 317
-- `priceSubscribe`: line 327
-- `health`: line 345
-- Quote plans and what counts: line 349
-- Agent checklist (quote plane): line 367
+- `quote`: params: line 40
+- Venue families (`dex` labels): line 60
+- `quote`: result: line 105
+- On-chain router fee (`platformFee`): line 138
+- Integrator fee (`integratorFee`): line 153
+- `quote`: errors: line 165
+  - `-32051` `error.data.why`: what an agent can act on: line 189
+- `swap`: params: line 220
+- `swap`: result: line 229
+- Signing, sending and confirming: line 263
+- Adding a tip or an instruction of your own: line 272
+- `swap`: refusals: line 276
+- Moving off `GET /cq1/quote`: line 307
+- `prices`: line 322
+- `priceSubscribe`: line 332
+- `health`: line 350
+- Quote plans and what counts: line 354
+- Agent checklist (quote plane): line 372
 
 The quote plane uses JSON-RPC 2.0 over HTTPS at `POST https://services.carbium.sh`, on RPC's endpoint with RPC's key carriers, or with no key at 30 calls a minute per IP address. It has four verbs: `quote`, `swap`, `prices` and `health`. `POST /quote` is not an endpoint, so put the method name in the JSON body. `GET /cq1/quote` is the old path: move to `quote` (see Moving off `GET /cq1/quote`).
 
@@ -261,12 +262,16 @@ Without `fee_payer`, the swap costs the wallet: the input amount (if the input i
 
 ### Signing, sending and confirming
 
-1. Decode `transaction` from base64 as a **VersionedTransaction (v0 or v1, the version the quote asked for)**. For v1 the wire order is the message, then the signatures, so sign it with a v1-capable SDK (web3.js 3.0, kit 8.4). Sign it with the `user_pubkey` keypair only, after checking it (`swapRefusals` and `swapBalanceRefusals` in `@carbium/sdk` 0.2.8 or later return no reason; they read v0 and v1 builds, and take `integrator: { account, bps }` when you asked a fee: they check the bps, not the account the fee is paid into; for a `fee_payer` build see Fee payer). Do not change the message, the blockhash or the instructions; if you do, the floor and the fee are no longer the quoted ones.
+1. Decode `transaction` from base64 as a **VersionedTransaction (v0 or v1, the version the quote asked for)**. For v1 the wire order is the message, then the signatures, so sign it with a v1-capable SDK (web3.js 3.0, kit 8.4). Sign it with the `user_pubkey` keypair only, after checking it (`swapRefusals` and `swapBalanceRefusals` in `@carbium/sdk` 0.2.8 or later return no reason; they read v0 and v1 builds, and take `integrator: { account, bps }` when you asked a fee: they check the bps, not the account the fee is paid into; for a `fee_payer` build see Fee payer). Do not change our instructions or the blockhash; if you do, the floor and the fee are no longer the quoted ones. To add a tip, see [the section below](#adding-a-tip-or-an-instruction-of-your-own).
 2. Send it with `sendTransaction`, on the same endpoint or through any other Solana RPC: `[base64, {"encoding":"base64","skipPreflight":true}]`. On this endpoint it costs 20 cells and 1 credit. Without `skipPreflight:true` the call is admitted as a preflight send (70 cells, still 1 credit) and runs slower.
 3. Confirm by polling `getSignatureStatuses([[sig]])` until `confirmationStatus` is `confirmed` or `finalized`, or until `err` is non-null. Alternatively, subscribe with `signatureSubscribe` over WSS (one notification, then the subscription closes). For full detail, call `getTransaction(sig, {"encoding":"base64","maxSupportedTransactionVersion":1,"commitment":"confirmed"})`.
 4. Expiry: while you are not confirmed, read `getBlockHeight({commitment:"confirmed"})`. Once it is above `lastValidBlockHeight`, make one last status check with `searchTransactionHistory:true`. If the transaction still has not landed, it never will. **Quote again**; do not re-sign the old message.
 5. Resending the *same signed bytes* before expiry is safe because it has the same signature and cannot execute twice. Never re-sign a rebuilt transaction while the first one might still land.
 6. On-chain failure `{"InstructionError":[i,{"Custom":6004}]}` is the router's own error: the output was under the slippage floor (the price moved). Quote again, and widen `slippage_bps` only if you mean to. Any other `Custom` code comes from the venue program the route calls: quote again and resend. On insufficient funds, stop and fund the wallet.
+
+### Adding a tip or an instruction of your own
+
+On a build without `fee_payer` you may add instructions before you sign. Put them after ours, leave ours and the blockhash as they are, and compile with the same lookup tables: the minimum output and both fees sit inside the router's instruction, so they stay as quoted. A transfer to one new address takes 80 bytes of the 1,232 a v0 transaction holds; keep a tip account out of lookup tables. Run `swapRefusals` on our bytes before you add anything. Or leave our transaction untouched and put the tip into a second transaction of the same bundle.
 
 ### `swap`: refusals
 
@@ -367,7 +372,7 @@ The Recipe part of this section is in `references/quote-and-swap-recipe.md`.
 ### Agent checklist (quote plane)
 
 - [ ] The key has the QUOTE scope and the account has the quote module.
-- [ ] Check with `swapRefusals` and `swapBalanceRefusals`, then sign only as `user_pubkey`; never modify the message.
+- [ ] Check with `swapRefusals` and `swapBalanceRefusals`, then sign only as `user_pubkey`; never change our instructions or the blockhash (a tip of your own goes after them).
 - [ ] Respect `partial`: the transaction spends `srcAmountIn`, not what you asked for.
 - [ ] At most 8 quote-plane calls in flight per key.
 
