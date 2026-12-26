@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
-import { chmodSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir, platform } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { CliError, EXIT } from './main.ts'
 
 export interface StoredAccountKey {
@@ -54,34 +54,93 @@ export function configDir(env: Record<string, string | undefined>): string {
 /** An object read from the file: no name in it, not even __proto__ or constructor, is anything but its own. */
 const own = <T extends object>(o: T): T => Object.assign(Object.create(null) as T, o)
 const isMap = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-/** What every reader here relies on: version 1, and an object for each profile, its serviceKeys and each key. */
+/** What every reader here relies on: version 1, the name of the default profile, and an object for each profile, its serviceKeys and each key. */
 const isCredentials = (v: unknown): v is Credentials =>
-  isMap(v) && v['version'] === 1 && isMap(v['profiles']) && Object.values(v['profiles']).every((p) => isMap(p) && ((p['serviceKeys'] ?? undefined) === undefined || (isMap(p['serviceKeys']) && Object.values(p['serviceKeys']).every(isMap))))
+  isMap(v) && v['version'] === 1 && typeof v['profile'] === 'string' && isMap(v['profiles']) && Object.values(v['profiles']).every((p) => isMap(p) && ((p['serviceKeys'] ?? undefined) === undefined || (isMap(p['serviceKeys']) && Object.values(p['serviceKeys']).every(isMap))))
 
+const pause = (): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2 + Math.random() * 10)
+const tempName = (file: string): string => `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+const codeOf = (e: unknown): string | undefined => (e as NodeJS.ErrnoException).code
+/** After something is done, or beside the error that counts: a file that cannot be removed now is removed by a later save. */
+const removeQuietly = (path: string): void => {
+  try {
+    rmSync(path, { force: true })
+  } catch {
+    // left for a later save
+  }
+}
+
+interface Lock {
+  /** Still this command's own: another one may have taken a lock that did not change for five seconds. */
+  mine(): boolean
+  release(): void
+}
 /**
  * One carbium command at a time between reading the credentials file and replacing it, a few milliseconds: without this, two
- * that save at the same moment still lose one key. A lock that stays the same for five seconds was left by a command that was
- * killed, and is removed.
+ * that save at the same moment still lose one key. Each lock holds a token of its own. One that stays the same for five
+ * seconds was left by a command that was killed or stopped, and is taken away; a holder that goes on after that sees that the
+ * lock is no longer its own. All times are of the monotonic clock, which nobody sets.
  */
-function lock(path: string): () => void {
-  let seen = ''
-  let since = 0
-  for (;;) {
+function takeLock(file: string, until: number): Lock {
+  const path = `${file}.lock`
+  const token = `${process.pid} ${randomBytes(12).toString('hex')}\n`
+  const read = (p: string): { token: string; id: string } | undefined => {
     try {
-      closeSync(openSync(path, 'wx', 0o600))
-      return () => rmSync(path, { force: true })
+      const { ino, mtimeMs } = lstatSync(p)
+      const text = readFileSync(p, 'utf8')
+      return { token: text, id: `${ino} ${mtimeMs} ${text}` }
+    } catch {
+      return undefined // gone, or not to be read just now
+    }
+  }
+  const mine = (): boolean => read(path)?.token === token
+  let seen: string | undefined
+  let since = performance.now()
+  for (;;) {
+    let refused: unknown
+    try {
+      const fd = openSync(path, 'wx', 0o600)
+      try {
+        writeFileSync(fd, token)
+      } catch (e) {
+        removeQuietly(path)
+        throw e
+      } finally {
+        closeSync(fd)
+      }
+      return { mine, release: () => void (mine() && removeQuietly(path)) }
     } catch (e) {
-      const { code } = e as NodeJS.ErrnoException
-      if (code !== 'EEXIST' && !(code === 'EPERM' && platform() === 'win32')) throw e // Windows says EPERM for a file being removed
-      const now = lstatSync(path, { throwIfNoEntry: false })
-      const id = `${now?.ino} ${now?.mtimeMs}`
-      if (id !== seen) [seen, since] = [id, Date.now()]
-      else if (Date.now() - since > 5000) {
-        if (!now) throw e
-        rmSync(path, { force: true })
+      if (codeOf(e) !== 'EEXIST' && !(codeOf(e) === 'EPERM' && platform() === 'win32')) throw e // Windows says EPERM for a file being removed
+      refused = e
+    }
+    if (lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`${path} is a folder where carbium puts its lock; remove it`)
+    const now = performance.now()
+    const id = read(path)?.id
+    if (id !== seen) [seen, since] = [id, now]
+    else if (now - since > 5000) {
+      if (id !== undefined) takeAway(id)
+      else if (codeOf(refused) === 'EPERM') throw refused // no lock to see for five seconds: the folder itself refuses
+    }
+    if (now > until) throw new Error(`${path} has been in the way for a minute, so nothing was saved; remove it when no other carbium command runs`)
+    pause()
+  }
+  /** Renames the stale lock to a name of this command's own first, so that what is removed is the one that was judged. */
+  function takeAway(judged: string): void {
+    const aside = tempName(file)
+    try {
+      renameSync(path, aside)
+    } catch {
+      return // another command was faster, or it cannot be moved: the wait goes on
+    }
+    if (read(aside)?.id !== judged) {
+      try {
+        linkSync(aside, path) // a live one, made in between: put back, unless there is a new one already
+      } catch {
+        // its holder sees that it is gone, and starts again
       }
     }
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2 + Math.random() * 10)
+    removeQuietly(aside)
+    seen = undefined
   }
 }
 
@@ -156,25 +215,54 @@ export class Store {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 })
     if (platform() !== 'win32') chmodSync(this.dir, 0o700)
     const file = this.#target()
-    const unlock = lock(`${file}.lock`)
-    const tmp = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+    const until = performance.now() + 60_000
+    for (let tries = 0; tries < 5; tries++) {
+      const held = takeLock(file, until)
+      try {
+        this.#sweep(file) // before the read: a holder that was stopped and goes on finds its temporary file gone, and replaces nothing
+        if (this.#write(file, text(), held)) return
+      } finally {
+        held.release()
+      }
+    }
+    throw new Error(`other carbium commands took ${file}.lock away five times, so nothing was saved; run the command again`)
+  }
+  /** False when the lock was taken away meanwhile: nothing is replaced then, and the caller reads the file again. */
+  #write(file: string, text: string | Buffer | undefined, held: Lock): boolean {
+    const tmp = tempName(file)
     let made = false
     try {
-      const now = text()
       const fd = openSync(tmp, 'wx', 0o600)
       made = true
       try {
-        writeFileSync(fd, now ?? '')
+        writeFileSync(fd, text ?? '')
       } finally {
         closeSync(fd)
       }
-      if (now === undefined) rmSync(tmp)
-      else renameSync(tmp, file)
-    } catch (e) {
-      if (made) rmSync(tmp, { force: true }) // the temp file this call made, never another
-      throw e
+      for (const start = performance.now(); ; pause()) {
+        if (!held.mine()) return false
+        if (text === undefined) return true
+        try {
+          renameSync(tmp, file)
+          made = false
+          return true
+        } catch (e) {
+          if (!held.mine()) return false
+          // Windows refuses for a moment while another program has the file open
+          if (platform() !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(codeOf(e) ?? '') || performance.now() - start > 2000) throw e
+        }
+      }
     } finally {
-      unlock()
+      if (made) removeQuietly(tmp) // the temp file this call made, never another
+    }
+  }
+  /** Removes the temporary files of commands that were killed: they hold every key, and only the holder of the lock makes one. */
+  #sweep(file: string): void {
+    try {
+      const start = `${basename(file)}.`
+      for (const d of readdirSync(dirname(file), { withFileTypes: true })) if (d.isFile() && d.name.startsWith(start) && /^\d+\.[0-9a-f]{12}\.tmp$/.test(d.name.slice(start.length))) removeQuietly(join(dirname(file), d.name))
+    } catch {
+      // a folder that cannot be listed: they stay
     }
   }
   /** The file itself, or the one behind it when credentials.json is a link: the link stays, also one to a file not made yet. */

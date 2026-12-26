@@ -3,13 +3,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import fs, { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { syncBuiltinESMExports } from 'node:module'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
+import os, { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { main } from '../dist/main.mjs'
 
 const OLD = 'c_serv_' + 'OLDPLANTED00000000000000'
@@ -123,11 +124,158 @@ for (const [action, left] of [['delete', { good: GOOD, 'key-19': FRESH }], ['rev
   })
 }
 
-test('a lock left by a command that was killed holds the next one up for some seconds only', async (t) => {
+/** Replaces functions of a Node module for this test, as the command sees them; the real ones come back after it. */
+function patch<T extends object>(t: { after(fn: () => void): void }, module: T, changes: Partial<T>): void {
+  const real = Object.fromEntries(Object.keys(changes).map((n) => [n, module[n as keyof T]])) as Partial<T>
+  t.after(() => {
+    Object.assign(module, real)
+    syncBuiltinESMExports()
+  })
+  Object.assign(module, changes)
+  syncBuiltinESMExports()
+}
+const fault = (code: string): Error => Object.assign(new Error(`${code}: planted`), { code })
+const LOCK = 'credentials.json.lock'
+const SET = ['config', 'set', 'streamUrl', 'https://stream.example.test']
+
+test('a lock left by a command that was killed holds the next one up for five seconds, also when the clock is set back', async (t) => {
   const s = setup(t, file1(saved({})))
-  writeFileSync(join(s.dir, 'credentials.json.lock'), '')
-  assert.equal((await s.run(['config', 'set', 'streamUrl', 'https://stream.example.test'])).code, 0)
+  let hour = 0
+  const now = Date.now
+  t.after(() => void (Date.now = now))
+  Date.now = () => now() - 3_600_000 * hour++
+  writeFileSync(join(s.dir, LOCK), 'left')
+  const start = performance.now()
+  assert.equal((await s.run(SET)).code, 0)
+  const waited = performance.now() - start
+  assert.ok(waited >= 5000 && waited < 15_000, `waited ${waited} ms`)
   assert.deepEqual(readdirSync(s.dir), ['credentials.json'])
+})
+
+test('a lock another command holds is waited for and not taken, also when the clock is set forward, and the save follows at once', async (t) => {
+  const s = setup(t, file1(saved({})))
+  const holder = spawn(process.execPath, ['-e', `const fs = require('node:fs'); fs.writeFileSync(process.argv[1], 'held'); console.log('held'); setTimeout(() => fs.rmSync(process.argv[1]), 1500)`, join(s.dir, LOCK)], { stdio: ['ignore', 'pipe', 'inherit'] })
+  await new Promise((done) => holder.stdout.once('data', done))
+  let hour = 0
+  const now = Date.now
+  t.after(() => void (Date.now = now))
+  Date.now = () => now() + 3_600_000 * hour++
+  const start = performance.now()
+  assert.equal((await s.run(SET)).code, 0)
+  const waited = performance.now() - start
+  assert.ok(waited >= 1000 && waited < 4000, `waited ${waited} ms`)
+})
+
+test('a lock that cannot be taken away ends the wait after a minute with an error that names it', async (t) => {
+  const text = file1(saved({}))
+  const s = setup(t, text)
+  const now = performance.now.bind(performance)
+  t.after(() => void delete (performance as { now?: unknown }).now)
+  performance.now = () => now() * 60
+  const rename = fs.renameSync
+  patch(t, fs, { renameSync: (from, to) => { if (String(from).endsWith('.lock')) throw fault('EACCES'); rename(from, to) } })
+  writeFileSync(join(s.dir, LOCK), 'left')
+  const r = await s.run(SET)
+  assert.deepEqual([r.code, r.stderr], [1, `carbium: ${join(s.dir, LOCK)} has been in the way for a minute, so nothing was saved; remove it when no other carbium command runs\n`])
+  assert.equal(readFileSync(s.file, 'utf8'), text)
+  rmSync(join(s.dir, LOCK))
+  mkdirSync(join(s.dir, LOCK))
+  assert.match((await s.run(SET)).stderr, /credentials\.json\.lock is a folder where carbium puts its lock; remove it/)
+})
+
+for (const [when, call] of [['before it writes', "'openSync'"], ['before it replaces the file', "'renameSync'"]] as const) {
+  test(`a command stopped for seven seconds ${when} loses no key another one saved meanwhile`, { skip: Boolean(process.env['CARBIUM_TEST_RUNTIME']) }, async (t) => {
+    const s = setup(t, file1(saved({})))
+    const stall = join(s.dir, 'stall.mjs')
+    writeFileSync(stall, `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'
+      const real = fs[${call}]; let first = true
+      fs[${call}] = (...a) => { if (first && String(a[0]).endsWith('.tmp')) { first = false; process.stderr.write('stopped'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 7000) } return real(...a) }
+      syncBuiltinESMExports()`)
+    const save = (name: string, value: string, preload: string[] = []) => {
+      const child = spawn(process.execPath, [...preload, BIN, 'keys', 'save', name], { env: { PATH: process.env['PATH'] ?? '', CARBIUM_CONFIG_DIR: s.dir, CARBIUM_NO_UPDATE_NOTIFIER: '1' }, stdio: ['pipe', 'ignore', 'pipe'] })
+      child.stdin.end(value + '\n')
+      let stderr = ''
+      const stopped = new Promise<void>((yes) => child.stderr.on('data', (d) => ((stderr += String(d)), stderr.includes('stopped') && yes())))
+      return { stopped, done: new Promise<[number | null, string]>((yes) => child.on('close', (code) => yes([code, stderr]))) }
+    }
+    const a = save('a', OLD, ['--import', pathToFileURL(stall).href])
+    await a.stopped
+    const b = await save('b', GOOD).done
+    assert.equal(b[0], 0, b[1])
+    assert.deepEqual(s.names(), { b: GOOD })
+    const end = await a.done
+    assert.equal(end[0], 0, end[1])
+    assert.deepEqual(s.names(), { b: GOOD, a: OLD })
+    assert.deepEqual(readdirSync(s.dir).sort(), ['credentials.json', 'stall.mjs'])
+  })
+}
+
+test('a command whose lock is taken away again and again says that nothing was saved', async (t) => {
+  const text = file1(saved({}))
+  const s = setup(t, text)
+  const close = fs.closeSync
+  // each temporary file is followed by another command's lock
+  const open = fs.openSync
+  let temp: number | undefined
+  patch(t, fs, {
+    openSync: ((...a: Parameters<typeof open>) => { const fd = open(...a); if (String(a[0]).endsWith('.tmp')) temp = fd; return fd }) as typeof open,
+    closeSync: (fd) => { close(fd); if (fd === temp) { temp = undefined; rmSync(join(s.dir, LOCK)) } },
+  })
+  const r = await s.run(['keys', 'create'])
+  assert.equal(r.code, 2)
+  assert.match(r.stderr, /cannot write the profile .*five times.*\n.*no key was changed/)
+  assert.deepEqual(s.calls, ['GET /v1/api-key'], 'no key was made')
+  const set = await s.run(SET)
+  assert.deepEqual([set.code, set.stderr], [1, `carbium: other carbium commands took ${join(s.dir, LOCK)} away five times, so nothing was saved; run the command again\n`])
+  assert.equal(readFileSync(s.file, 'utf8'), text)
+  assert.deepEqual(readdirSync(s.dir), ['credentials.json'])
+})
+
+test('a lock that cannot be removed after the save does not make the save a failure', async (t) => {
+  const s = setup(t, file1(saved({})))
+  const rm = fs.rmSync
+  patch(t, fs, { rmSync: (p, o) => { if (String(p).endsWith('.lock')) throw fault('EBUSY'); rm(p, o) } })
+  const r = await s.run(SET)
+  assert.deepEqual([r.code, r.stderr], [0, ''])
+  assert.equal((s.read() as { streamUrl?: string }).streamUrl, 'https://stream.example.test')
+})
+
+test('on Windows a rename that is refused for a moment is tried again, for two seconds at most', async (t) => {
+  const s = setup(t, file1(saved({ old: key(OLD, 17) }, 'old')))
+  const rename = fs.renameSync
+  let refuse = 3
+  patch(t, os, { platform: () => 'win32' })
+  patch(t, fs, { renameSync: (from, to) => { if (refuse-- > 0) throw fault('EPERM'); rename(from, to) } })
+  assert.equal((await s.run(['keys', 'rotate', '17', '-y'])).code, 0)
+  assert.deepEqual(s.names(), { old: FRESH })
+  refuse = Infinity
+  const start = performance.now()
+  const r = await s.run(SET)
+  assert.deepEqual([r.code, r.stderr], [1, 'carbium: EPERM: planted\n'])
+  const waited = performance.now() - start
+  assert.ok(waited >= 1900 && waited < 6000, `waited ${waited} ms`)
+  assert.deepEqual(readdirSync(s.dir), ['credentials.json'])
+})
+
+test('a save removes the temporary files of commands that were killed, and nothing else', async (t) => {
+  for (const linked of POSIX ? [false, true] : [false]) {
+    const s = setup(t, file1(saved({ good: key(GOOD, 18) }, 'good')))
+    let base = 'credentials.json'
+    let folder = s.dir
+    if (linked) {
+      folder = join(s.dir, 'dotfiles')
+      base = 'carbium.json'
+      mkdirSync(folder)
+      fs.renameSync(s.file, join(folder, base))
+      symlinkSync(join(folder, base), s.file)
+    }
+    const left = [`${base}.999.abcdefabcdef.tmp`, `${base}.1.000000000000.tmp`]
+    const kept = [`${base}.999.abcdefabcdef.tmp.bak`, `${base}.999.abcdefabcde.tmp`, `${base}.x.abcdefabcdef.tmp`, `${base}.999.tmp`, `my-${base}.999.abcdefabcdef.tmp`]
+    for (const n of [...left, ...kept]) writeFileSync(join(folder, n), GOOD)
+    mkdirSync(join(folder, `${base}.2.abcdefabcdef.tmp`))
+    assert.equal((await s.run(['logout'])).code, 0)
+    assert.deepEqual(readdirSync(folder).filter((n) => n !== 'dotfiles').sort(), [base, ...kept, `${base}.2.abcdefabcdef.tmp`].sort())
+  }
 })
 
 const WRITERS: ReadonlyArray<string[]> = [['keys', 'create'], ['login', '--key'], ['login', '--email', 'a@b.c', '--accept-terms'], ['login', '--wallet', 'x'], ['logout'], ['keys', 'save', 'mine'], ['keys', 'create', '--save-as', 'x', '--secret-file', 'never-made'], ['keys', 'rotate', '17'], ['keys', 'revoke', '17'], ['keys', 'delete', '17'], ['config', 'set', 'writes', 'true'], ['config', 'reset', 'writes'], ['config', 'reset', '--all'], ['config', 'use', 'other']]
@@ -136,6 +284,10 @@ for (const [what, text, why] of [
   ['of a later version', file1(saved({ good: key(GOOD, 18) })).replace('"version": 1', '"version": 2'), 'is not a version 1 credentials file'],
   ['without profiles', '{"version":1}', 'is not a version 1 credentials file'],
   ['that is empty', '', 'is not readable JSON'],
+  ['that names no default profile', file1(saved({ good: key(GOOD, 18) })).replace('  "profile": "default",\n', ''), 'is not a version 1 credentials file'],
+  ['with a profile that is null', file1(null), 'is not a version 1 credentials file'],
+  ['with a list of keys', file1({ serviceKeys: ['x'] }), 'is not a version 1 credentials file'],
+  ['with a key that is only text', file1({ serviceKeys: { good: GOOD } }), 'is not a version 1 credentials file'],
 ] as const) {
   test(`a credentials file ${what} is never overwritten: a command that would write stops before the service is asked, one that reads goes on`, async (t) => {
     const s = setup(t, text)
@@ -155,6 +307,21 @@ for (const [what, text, why] of [
     assert.equal(readFileSync(s.file, 'utf8'), text)
   })
 }
+
+test('a credentials file that cannot be opened is never overwritten', async (t) => {
+  const text = file1(saved({ good: key(GOOD, 18) }))
+  const s = setup(t, text)
+  const real = fs.readFileSync
+  let closed = true
+  patch(t, fs, { readFileSync: ((...a: Parameters<typeof real>) => { if (closed && a[0] === s.file) throw fault('EACCES'); return real(...a) }) as typeof real })
+  for (const args of [['keys', 'save', 'c'], ['keys', 'create', '--allow-writes'], SET]) {
+    const r = await s.run(args, { env: { CARBIUM_ACCOUNT_KEY: ACCOUNT }, typed: OLD + '\n' })
+    assert.deepEqual([r.code, r.stderr], [2, `carbium: ${s.file} cannot be read (EACCES: planted), so it is not overwritten\n  what to do: repair it, or move it away, then run the command again\n`])
+  }
+  assert.deepEqual(s.calls, [])
+  closed = false
+  assert.equal(readFileSync(s.file, 'utf8'), text)
+})
 
 test('a credentials file that goes bad while the service is asked is not overwritten either', async (t) => {
   const s = setup(t, file1(saved({ old: key(OLD, 17) }, 'old')), (path) => (path.endsWith('/rotate') && writeFileSync(s.file, 'not json'), undefined))
