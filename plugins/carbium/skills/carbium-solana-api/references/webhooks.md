@@ -36,7 +36,7 @@ Each finalized transaction that touches one of your Solana addresses arrives at 
 |---|---|---|
 | `key_id` | required | One of the account's live API keys. Deliveries are billed under it. |
 | `url` | required | `https://` on port 443, a public host name (an IP address is refused), no user, password or fragment, at most 2,048 characters. |
-| `addresses` | required | base58, 1 up to the plan's cap; a program id counts as an address. An event is sent when a transaction names one of them. A token payment names the recipient's token account, so list a wallet's token accounts (`getTokenAccountsByOwner`) beside the wallet. On `PATCH`, the whole new list. The System, Token, Token-2022, Associated Token, ComputeBudget and Vote programs are refused. |
+| `addresses` | required | base58, 1 up to the plan's cap; a program id counts as an address. An event is sent when a transaction names one of them, or changes the balance of a token account one of them owns, so a wallet also gets its token payments. Each event is 1 credit, and a transaction is one event per webhook however many of its addresses match. A touch without a balance change does not count for the owner. On `PATCH`, the whole new list. The System, Token, Token-2022, Associated Token, ComputeBudget and Vote programs are refused. |
 | `name` | optional | At most 48 characters. |
 | `tx_status` | optional | `"all"` (default), `"success"` or `"failed"`. |
 | `auth_header` | optional | At most 512 visible ASCII characters, sent as the `Authorization` header of every delivery. `""` on `PATCH` clears it, and so does a new `url` sent without one. |
@@ -113,7 +113,7 @@ function verify(secret, h, raw) {
 - Events over your plan's deliveries a second, or sent while the account is out of credits, wait in the queue and spend no try. The queue holds 10,000 events or 64 MiB per webhook; past that the oldest are dropped.
 - A webhook takes at most 200 transactions of one slot, the first in block order; the rest of that slot are not sent.
 - A paused webhook keeps its queue and captures nothing new; a delete or the switch-off drops the queue.
-- A long outage on our side, or the chain not finalizing for more than 1,024 slots, can skip transactions without notice: reconcile with `getSignaturesForAddress` and `getTransaction`.
+- A long outage on our side, or the chain not finalizing for more than 1,024 slots, can skip transactions without notice: reconcile with `getSignaturesForAddress`, for a wallet with each of its token accounts too (`getTokenAccountsByOwner`), and `getTransaction`.
 
 | `status` | `status_reason` | What to do |
 |---|---|---|
