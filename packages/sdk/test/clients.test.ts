@@ -291,8 +291,20 @@ test('account API: usage.quote reads GET /v1/usage/quote with its range, keeps n
   await a.usage.quote()
   assert.equal(s.seen[1]?.url, '/v1/usage/quote')
   await assert.rejects(a.usage.quote({ key_id: 99 }), isKind('account', (e) => e.httpStatus === 404))
-  // @ts-expect-error the quote usage takes from, to and key_id; group belongs to GET /v1/usage
-  void (() => a.usage.quote({ group: 'key' }))
+  // @ts-expect-error the only group is key
+  void (() => a.usage.quote({ group: 'day' }))
+})
+
+test('account API: usage.quote with group key names the day, the key and why calls failed on every line', async (t) => {
+  const line: QuoteUsage['lines'][number] = { method: 'quote', upstream: 'cquote', calls: 40, failed: 19, refused: null, failed_by: { lamports_short: 19 }, refused_by: {}, credits_charged: 0, resp_bytes: 9, p50_ms: 4.1, p99_ms: 9, utc_day: '2026-12-26', key_id: 609 }
+  // two keys rotated since give two lines alike: both stay, in the service's order
+  const body: QuoteUsage = { hours_known: 24, hours_span: 24, unknown: [], lines: [line, { ...line, key_id: null }, { ...line, key_id: null }], peak: null, plan: null }
+  const s = new PlantedServer([{ status: 200, body }])
+  t.after(() => s.stop())
+  const u = await new CarbiumAccount({ apiKey: ACCT, baseUrl: await s.start() }).usage.quote({ from: '2026-12-26', to: '2026-12-26', key_id: 609, group: 'key' })
+  assert.equal(s.seen[0]?.url, '/v1/usage/quote?from=2026-12-26&to=2026-12-26&key_id=609&group=key')
+  assert.deepEqual(u, body)
+  assert.deepEqual(u.lines.map((l) => [l.utc_day, l.key_id, l.failed_by?.['lamports_short']]), [['2026-12-26', 609, 19], ['2026-12-26', null, 19], ['2026-12-26', null, 19]])
 })
 
 test('DCA API: ok:false bodies become dca errors with their code, bigint amounts travel as strings, the key goes in x-api-key', async (t) => {

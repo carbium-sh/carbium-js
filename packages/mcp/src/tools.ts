@@ -252,7 +252,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
     const whoami = (): Promise<AccountApiKey> => (self ??= account.self().catch((e: unknown) => { self = undefined; throw e }))
     server.registerTool('carbium_account', {
       title: 'Carbium account: usage, keys, webhooks',
-      description: 'Reads on the carbium.sh account API with the account key (never a service key). Actions: whoami (this key\'s access and scopes), overview (account and balance), balance, keys_list (service keys: prefix, scope, status; never a value), usage_daily (from, to as YYYY-MM-DD, key_id, group: "key" for one row per key), usage_per_key, usage_load, usage_hourly, usage_latency (from, to RFC 3339), usage_quote (quote, swap and prices calls, one line per method and route; from, to as YYYY-MM-DD, key_id; hours not counted yet are listed under unknown), webhooks_list, webhook_get (id), webhook_deliveries (id, limit, before), modules, invoices, payments, crypto_intent (id of a crypto payment intent), activity (this account key\'s own log: limit up to 100, before as Unix ms).',
+      description: 'Reads on the carbium.sh account API with the account key (never a service key). Actions: whoami (this key\'s access and scopes), overview (account and balance), balance, keys_list (service keys: prefix, scope, status; never a value), usage_daily (from, to as YYYY-MM-DD, key_id, group: "key" for one row per key), usage_per_key, usage_load, usage_hourly, usage_latency (from, to RFC 3339), usage_quote (quote, swap and prices calls, one line per method and route; from, to as YYYY-MM-DD, key_id, group: "key" for one line per day, key and kind of call; failed_by counts failures by reason; limit up to 100 lines; hours not counted yet are listed under unknown), webhooks_list, webhook_get (id), webhook_deliveries (id, limit, before), modules, invoices, payments, crypto_intent (id of a crypto payment intent), activity (this account key\'s own log: limit up to 100, before as Unix ms).',
       inputSchema: z.object({ action: z.enum(['whoami', 'overview', 'balance', 'keys_list', 'usage_daily', 'usage_per_key', 'usage_load', 'usage_hourly', 'usage_latency', 'usage_quote', 'webhooks_list', 'webhook_get', 'webhook_deliveries', 'modules', 'invoices', 'payments', 'crypto_intent', 'activity']), id: z.number().int().optional(), from: z.string().optional(), to: z.string().optional(), key_id: z.number().int().optional(), group: z.literal('key').optional(), limit: z.number().int().min(1).max(100).optional(), before: z.union([z.string(), z.number()]).optional() }),
       annotations: READ,
     }, guard(async (a) => {
@@ -267,7 +267,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
         case 'usage_load': return account.usage.load()
         case 'usage_hourly': return account.usage.hourly(q)
         case 'usage_latency': return account.usage.latency(q)
-        case 'usage_quote': return account.usage.quote(q)
+        case 'usage_quote': return account.usage.quote({ ...q, ...(a.group ? { group: a.group } : {}) })
         case 'webhooks_list': return account.webhooks.list()
         case 'webhook_get': return account.webhooks.get(need(a.id, 'id'))
         case 'webhook_deliveries': return account.webhooks.deliveries(need(a.id, 'id'), { ...(a.limit === undefined ? {} : { limit: a.limit }), ...(a.before === undefined ? {} : { before: a.before }) })

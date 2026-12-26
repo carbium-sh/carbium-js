@@ -127,8 +127,8 @@ export class CarbiumAccount {
     hourly: (q: { from?: string; to?: string; key_id?: number } = {}, o: Signal = {}): Promise<HourlyUsageRow[]> => this.#call('usage.hourly', 'GET', `/v1/usage/hourly${CarbiumAccount.#query(q)}`, undefined, o),
     /** GET /v1/usage/latency: p50, p95 and p99 per hour and method class. */
     latency: (q: { from?: string; to?: string; key_id?: number } = {}, o: Signal = {}): Promise<LatencyRow[]> => this.#call('usage.latency', 'GET', `/v1/usage/latency${CarbiumAccount.#query(q)}`, undefined, o),
-    /** GET /v1/usage/quote: quote, swap, prices and health calls, one line per method and upstream, and the busiest second (peak) against the plan's rate; from and to as YYYY-MM-DD, as daily. */
-    quote: (q: { from?: string; to?: string; key_id?: number } = {}, o: Signal = {}): Promise<QuoteUsage> => this.#call('usage.quote', 'GET', `/v1/usage/quote${CarbiumAccount.#query(q)}`, undefined, o),
+    /** GET /v1/usage/quote: quote, swap, prices and health calls, one line per method and upstream, and the busiest second (peak) against the plan's rate; from and to as YYYY-MM-DD, as daily. With group: 'key' one line per UTC day, service key and kind of call. */
+    quote: (q: { from?: string; to?: string; key_id?: number; group?: 'key' } = {}, o: Signal = {}): Promise<QuoteUsage> => this.#call('usage.quote', 'GET', `/v1/usage/quote${CarbiumAccount.#query(q)}`, undefined, o),
   }
 
   /** The account's records: account:read. */

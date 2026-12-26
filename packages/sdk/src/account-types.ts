@@ -161,7 +161,7 @@ export interface LatencyRow {
   p95_ms: number | null
   p99_ms: number | null
 }
-/** One kind of quote, swap, prices or health call over the range. */
+/** One kind of quote, swap, prices or health call over the range; with group: 'key', of one day and one service key. */
 export interface QuoteUsageLine {
   method: string
   /** The method's own route (cquote for quote, swap, prices), cquote_usd (a quote in USD), swap_gasless (a gasless swap),
@@ -170,6 +170,8 @@ export interface QuoteUsageLine {
   calls: number
   /** Answered but not ok; a call is never counted in both failed and refused. */
   failed: number
+  /** Failed calls by reason, for example { lamports_short: 19 }; temporary is any 5xx answer. Calls from before 2026-12-26 name none, so it can sum to less than failed. */
+  failed_by?: Record<string, number>
   /** Stopped at the door, counted on the method's "" line; null on a line where none is counted. */
   refused: number | null
   /** Refusals by reason, for example { rate: 3 }; none are named before 2026-12-10. */
@@ -179,6 +181,10 @@ export interface QuoteUsageLine {
   /** Milliseconds over answered calls; null when there are none. */
   p50_ms: number | null
   p99_ms: number | null
+  /** With group: 'key' only: the UTC day, YYYY-MM-DD. */
+  utc_day?: string
+  /** With group: 'key' only: null for a key rotated or deleted since. Each such key keeps its own lines, so two can be alike. */
+  key_id?: number | null
 }
 /** Hours not counted yet, the current hour among them. */
 export interface QuoteUsageGap {

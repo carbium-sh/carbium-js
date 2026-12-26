@@ -159,6 +159,25 @@ test('account API: invoices, payments, crypto_intent, activity, usage_daily by k
   assert.deepEqual(door.seen.filter((s) => s.method === 'PATCH').map((s) => [s.url, JSON.parse(s.body)]), [['/v1/keys/1/limits', { max_inflight: null }], ['/v1/keys/2/limits', { max_connections: 0 }]])
 })
 
+test('usage_quote with group key names the day, the key and why calls failed: 20 lines, or up to 100 with limit, and says what it left out', async (t) => {
+  const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
+  const base = await door.start()
+  const { client, close } = await connect({ accountKey: ACCOUNT, ...doorUrls(base) })
+  t.after(async () => { await close(); await door.stop() })
+  const ask = async (more: Record<string, unknown>): Promise<{ result: { lines: Array<Record<string, unknown>> }; truncated?: unknown }> => {
+    const r = await client.callTool({ name: 'carbium_account', arguments: { action: 'usage_quote', group: 'key', ...more } })
+    assert.equal(r.isError, undefined, text(r))
+    return r.structuredContent as { result: { lines: Array<Record<string, unknown>> }; truncated?: unknown }
+  }
+  const short = await ask({})
+  assert.equal(short.result.lines.length, 20)
+  assert.deepEqual(short.truncated, [{ path: '$.lines', kept: 20, total: 25 }])
+  const all = await ask({ from: '2026-12-01', to: '2026-12-25', limit: 100 })
+  assert.equal(all.truncated, undefined)
+  assert.deepEqual([all.result.lines.length, all.result.lines[0]?.['key_id'], all.result.lines[24]?.['utc_day'], all.result.lines[24]?.['failed_by']], [25, null, '2026-12-25', { lamports_short: 19 }])
+  assert.deepEqual(door.seen.filter((s) => s.url.startsWith('/v1/usage')).map((s) => s.url), ['/v1/usage/quote?group=key', '/v1/usage/quote?from=2026-12-01&to=2026-12-25&group=key'])
+})
+
 test('prices answers one row per mint asked, up to 64, each row whole', async (t) => {
   const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
   const fetch = (async (_input: string | URL | Request, init?: RequestInit) => {

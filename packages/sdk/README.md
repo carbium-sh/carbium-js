@@ -268,6 +268,9 @@ place of `months` (its one `TransferChecked` moves the plan's `amount_minor` fro
 the token account of Carbium's wallet as the guide prints it, never the answer's own amount or recipient). Plans,
 modules, card payments and making account keys stay on the dashboard.
 
+`usage.quote({ group: 'key' })` answers one line per day, service key and kind of call: `key_id` says which key used the
+quotes, `failed_by` why calls failed (`{ lamports_short: 19 }`). `key_id` is null for a key rotated or deleted since.
+
 ## DCA API
 
 ```ts

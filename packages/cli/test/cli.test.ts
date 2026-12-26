@@ -856,6 +856,17 @@ test('usage --quote reads GET /v1/usage/quote with --from, --to and --key-id, sh
   assert.equal((JSON.parse(j.stdout) as { lines: Array<{ refused: unknown }> }).lines[0]?.refused, null)
 })
 
+test('usage --quote --group asks one line per day, key and kind of call, and shows the key and why calls failed; --hourly stays as it was', async (t) => {
+  const { door: d, run } = await door(t)
+  const r = await run(['usage', '--quote', '--group', '--from', '2026-12-01', '--to', '2026-12-25'], ENV)
+  assert.equal(r.status, 0, r.stderr)
+  for (const word of ['utc_day', 'key_id', 'failed_by', '2026-12-25', '{"lamports_short":19}']) assert.ok(r.stdout.includes(word), `${word} in ${r.stdout}`)
+  const j = await run(['usage', '--quote', '--group', '--json'], ENV)
+  assert.deepEqual((JSON.parse(j.stdout) as { lines: Array<{ key_id: unknown }> }).lines.slice(0, 2).map((l) => l.key_id), [null, 1])
+  assert.equal((await run(['usage', '--hourly', '--group'], ENV)).status, 0)
+  assert.deepEqual(d.seen.filter((s) => s.url.startsWith('/v1/usage')).map((s) => s.url), ['/v1/usage/quote?from=2026-12-01&to=2026-12-25&group=key', '/v1/usage/quote?group=key', '/v1/usage/hourly'])
+})
+
 test('a router refusal (-32093 at HTTP 200) says what to do by its error.data.code, as carbium.sh\'s guide does; --json carries the code', async (t) => {
   const { run } = await door(t)
   // gasless_quote_stale is a code the router serves that the guide leaves off its final list: quote again.
