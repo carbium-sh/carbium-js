@@ -1,6 +1,6 @@
 // What the build made: the size of what every JSONC file opened loads, and the licences.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { test } from 'node:test'
 import { BUNDLED } from '../src/bundled.ts'
 
@@ -26,4 +26,29 @@ test('the licence of every bundled package is in the package', () => {
   // @modelcontextprotocol/server carries copies of these in its own files
   for (const name of ['ajv', 'ajv-formats', 'content-type', 'fast-deep-equal', 'fast-uri', 'json-schema-traverse']) assert.match(text, new RegExp(`\n${name} [\\d.]+, in @modelcontextprotocol/server\n\n[^]{0,200}Copyright`), name)
   assert.match(text, /yellowstone-grpc-proto[^\n]*\nChanged: the calls SubscribeDeshred and SubscribeGossip are removed/)
+})
+
+test('every picture of the page is pinned to a commit and is in the repository', () => {
+  const page = ['README.md', 'CHANGELOG.md'].map((file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')).join('\n')
+  const pictures = [...page.matchAll(/<img [^>]*?src="([^"]+)"[^>]*?>/g)]
+  assert.ok(pictures.length >= 5)
+  assert.equal([...page.matchAll(/<img|!\[/g)].length, pictures.length, 'each one is an <img> with a src')
+  for (const [tag, src] of pictures) {
+    // a relative address would be rewritten to a folder that does not exist, and one on main changes under a version already out
+    const file = src!.match(/^https:\/\/raw\.githubusercontent\.com\/carbium-sh\/carbium-js\/[0-9a-f]{40}\/packages\/vscode\/(images\/[\w.-]+\.(?:webp|png))$/)?.[1]
+    assert.ok(file, src)
+    assert.ok(statSync(new URL(`../${file}`, import.meta.url)).size < 3_000_000, src)
+    assert.match(tag!, /alt="[^"]{40,}"/, src)
+  }
+})
+
+test('the tour has its pictures in the package', () => {
+  const { contributes, files } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { files: string[]; contributes: { walkthroughs: Array<{ steps: Array<{ media: { image: string; altText: string } }> }> } }
+  const media = contributes.walkthroughs.flatMap((w) => w.steps.map((s) => s.media))
+  assert.ok(media.length >= 5)
+  for (const { image, altText } of media) {
+    assert.ok(files.includes(image.split('/')[0]!), image)
+    assert.ok(statSync(new URL(`../${image}`, import.meta.url)).size < 150_000, image)
+    assert.ok(altText.length > 20, image)
+  }
 })

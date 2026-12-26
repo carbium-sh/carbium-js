@@ -90,9 +90,13 @@ const capped = await carbium.quote.quote({ src_mint: SOL, dst_mint: USDC, amount
 // capped.integratorFee is { amount, feeBps, mint, account }; destAmountOut and minAmountOut are what the trader receives after it.
 ```
 
-The fee is taken in the token `integratorFee.mint` names. A token fee goes to that wallet's associated token account,
-which must already exist; a fee that cannot be paid is skipped and the swap still lands. A quote with no route under
-`maxAccounts` answers `-32055` (kind `route`): change the ask, a retry gives the same answer.
+The fee is taken in the token `integratorFee.mint` names. A SOL fee goes to that wallet itself, a token fee to its
+associated token account; when that is missing, the swap opens it and the trader pays its rent, once. A fee that cannot
+be paid is skipped and the swap still lands: a small SOL fee to a wallet that holds no SOL is lost, so keep 0.001 SOL on
+it.
+
+A quote with no route under `maxAccounts` answers `-32055` (kind `route`): change the ask, a retry gives the same
+answer.
 
 Name the wallet that will sign with `user_pubkey`: a wallet on Carbium's fee list is quoted with no router fee
 (`platformFee` absent, `feeSkipped: 'waived'`) unless you ask an integrator fee, and a buy of a token whose hook admits
@@ -279,10 +283,10 @@ Reads: `quote`, `positions`, `history`, `position`, `health`. Builders: `open`, 
 relays bytes the owner signed. Server-side only: a browser page is refused with `forbidden_origin`. Errors are kind
 `dca` with the API's `err` string as `code`.
 
-`certified: true` on `open` gives the DCA a signer of its own. The answer names it in `signer`, and the opening puts a small
-SOL deposit on it, `cost.signerDeposit`, which pays the network fee of each buy; what is left comes back when the DCA ends.
-For the deposit in a quote's `cost`, pass `certified`, `cycles` and `owner` together. Verify the signer before the owner
-signs, with `keeperOf` in the DCA guide's [check.mjs](https://carbium.io/docs/dca/check.mjs).
+Every new DCA has a signer of its own. The opening's answer names it in `signer`, and the opening puts a small SOL deposit
+on it, `cost.signerDeposit`, which pays the network fee of each buy; what is left comes back when the DCA ends. For the
+deposit in a quote's `cost`, pass `cycles` and `owner`. Verify the signer before the owner signs, with `keeperOf` in the DCA
+guide's [check.mjs](https://carbium.io/docs/dca/check.mjs). `certified` is still accepted and changes nothing.
 
 ## Token API
 

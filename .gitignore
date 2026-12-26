@@ -27,6 +27,7 @@
 !/packages/*/media/
 !/packages/vscode/.vscodeignore
 !/packages/vscode/CHANGELOG.md
+!/packages/vscode/images/
 !/packages/vscode/.vscode-test.mjs
 !/packages/cli/install.sh
 !/packages/cli/winget/

@@ -8,11 +8,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { status } from '@grpc/grpc-js'
+import type { Locator } from 'playwright-core'
 import { Editor, install, until } from '../helpers/editor.ts'
 import { ACCOUNT, fake, FULL_ACCOUNT, NO_MODULE, SENTINEL, SERVICE, SERVICE_2, SOL, UNKNOWN, USDC } from '../helpers/fake.ts'
 import { account, certificate, refuse, slot, streamDoor, type Seen, type StreamDoor } from '../helpers/stream-door.ts'
 
-const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { engines: { vscode: string }; contributes: { commands: Array<{ command: string }> } }
+const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { engines: { vscode: string }; contributes: { commands: Array<{ command: string }>; walkthroughs: Array<{ title: string; steps: Array<{ id: string; title: string; media: { altText: string } }> }> } }
+const TOUR = manifest.contributes.walkthroughs[0]!
 const VERSIONS = (process.env['VSCODE_VERSIONS'] ?? `${manifest.engines.vscode.replace('^', '')} stable`).split(' ')
 console.log(`carbium.vsix sha256 ${createHash('sha256').update(readFileSync(new URL('../../carbium.vsix', import.meta.url))).digest('hex')}`)
 
@@ -67,6 +69,23 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     if (index) await ed.page.locator('.monaco-dialog-box .monaco-button', { hasText: 'Run' }).click()
     return until('the subscribe', () => streams.seen[count])
   }
+  const openTour = async (): Promise<Locator> => {
+    await ed.quick('F1', '>Open Walkthrough')
+    await ed.page.locator('.quick-input-list .monaco-list-row', { hasText: 'Open Walkthrough' }).first().click()
+    await ed.page.locator('.quick-input-list .monaco-list-row', { hasText: TOUR.title }).first().click()
+    const page = ed.page.locator('.gettingStartedContainer')
+    await page.locator('.getting-started-step').first().waitFor()
+    return page
+  }
+  /** Opens the tour, waits until these steps and no others are ticked in it, and closes it. */
+  const ticks = async (...steps: string[]): Promise<void> => {
+    const page = await openTour()
+    await until(`the ticks at ${steps.sort()}`, async () => (await page.locator('[data-done-step-id].complete').evaluateAll((all) => all.map((e) => e.getAttribute('data-done-step-id')!.split('#').at(-1)))).sort().join() === steps.join() || undefined, 10_000)
+    await ed.page.keyboard.press('Control+w')
+    await page.waitFor({ state: 'hidden' })
+  }
+  /** The editor in front, also when the file stands in a second one. */
+  const front = (selector: string): Locator => ed.page.locator(`.editor-group-container.active ${selector}`)
   const cancelled = (call: Seen, by: string): Promise<true> => until(`the cancel by ${by}`, () => call.cancelled || undefined, 5000)
   /** Steps share one window, in order: the first failure ends the run with a picture. */
   const step = (name: string, fn: () => Promise<void>): void => void test(name, { timeout: 300_000 }, async (t) => {
@@ -92,9 +111,10 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     door = await fake()
     streams = await streamDoor([], secret)
     at = await install(version, door.port, streams.port)
-    // both before the first search for a file: the editor does not find one written after it
+    // all before the first search for a file: the editor does not find one written after it
     writeFileSync(join(work(), 'keyed.carbium.jsonc'), FILE)
     writeFileSync(join(work(), 'stream.carbium.jsonc'), STREAMS)
+    writeFileSync(join(work(), 'notes.txt'), USDC)
     // the shell the editor starts from asks for writes and another host: the chat's server must get neither
     ed = await Editor.open(at, work(), undefined, { CARBIUM_MCP_ALLOW_WRITES: '1', CARBIUM_ENDPOINT: 'http://127.0.0.1:9', ...trusting })
     await ed.panel()
@@ -109,6 +129,9 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
   step('with no key: getSlot, quote, prices and health answer beside the file', async () => {
     await ed.run(0)
     await ed.sees(/^400000001$/m)
+    await ticks() // a run before the tour is first opened is not counted, and must not keep the next one from it
+    await ed.run(0)
+    await ticks('run')
     await ed.run(1)
     const quote = await ed.sees(/Amount out/)
     assert.match(quote, /Amount out +59\.592354 USDC/)
@@ -121,6 +144,41 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await ed.run(3)
     await ed.sees(/Quotes are ready, 11155 tokens priced/)
     assert.deepEqual(new Set(door.calls.map((c) => c.key)), new Set([undefined]))
+    await ticks('run', 'quote')
+  })
+  step('Ctrl+Enter and the button in the title bar run the request at the cursor of the editor in front, and a key held down runs it once', async () => {
+    const asked = (method: string): number => door.calls.filter((c) => c.method === method).length
+    const [slots, quotes, prices] = [asked('getSlot'), asked('quote'), asked('prices')]
+    const cursor = (method: string): Promise<void> => front('.view-line').getByText(`"${method}"`, { exact: true }).first().click()
+    const button = (): Promise<void> => front('.editor-actions a[aria-label^="Run Current Request"]').first().click()
+    await cursor('prices')
+    await ed.page.keyboard.press('Control+Enter')
+    await until('prices by the keys', () => asked('prices') === prices + 1 || undefined)
+    await cursor('quote')
+    await button()
+    await until('quote by the button', () => asked('quote') === quotes + 1 || undefined)
+    await cursor('quote')
+    await ed.page.keyboard.press('Control+Backslash')
+    await until('the file in a group of its own', async () => (await ed.page.locator('.editor-group-container').count()) === 3 || undefined)
+    await cursor('prices')
+    await button()
+    await until('prices by the button of the group in front', () => asked('prices') === prices + 2 || undefined)
+    await ed.page.keyboard.press('Control+w')
+    await links(5)
+    // the comment at the top, where a new sample has its cursor
+    await front('.view-line').filter({ hasText: /Click\sRun\sabove/ }).first().click({ position: { x: 5, y: 5 } }) // its middle is far out of view
+    await ed.page.keyboard.down('Control')
+    for (let i = 0; i < 30; i++) await ed.page.keyboard.down('Enter').then(() => new Promise((r) => setTimeout(r, 30)))
+    await ed.page.keyboard.up('Enter')
+    await ed.page.keyboard.up('Control')
+    await until('getSlot by the keys', () => asked('getSlot') > slots || undefined)
+    await new Promise((r) => setTimeout(r, 1000)) // for the calls that must not come
+    assert.deepEqual([asked('getSlot'), asked('quote'), asked('prices')], [slots + 1, quotes + 1, prices + 2])
+    await ed.page.keyboard.press('Control+Enter')
+    await until('getSlot by a second press', () => asked('getSlot') === slots + 2 || undefined)
+    await ed.run(0)
+    await ed.run(0)
+    await until('getSlot by both clicks on its link', () => asked('getSlot') === slots + 4 || undefined)
   })
   step('with no key: a live view and Inspect give one line and Set Keys', async () => {
     await ed.run(4)
@@ -128,6 +186,7 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await carbium('inspect', 'Inspect Address or Signature')
     assert.deepEqual(await ed.told(/Inspect needs a service key/), ['Set Keys', 'Get a Free Key'])
     assert.equal(door.sockets.length, 0)
+    await ticks('run', 'quote', 'inspect')
   })
   step('with no key: Carbon Stream names the scope and the plan it needs', async () => {
     await ed.quick('Control+p', 'stream.carbium.jsonc')
@@ -213,6 +272,7 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     for (let i = 0; i < 3; i++) live.push(`{"slot":${i},"parent":18446744073709551615,"root":1}`)
     assert.match(await ed.sees(/slotSubscribe: live[^]*3 messages/), /"parent": 18446744073709551615/)
     await shot('live')
+    await ticks('run', 'quote', 'key', 'inspect', 'live')
     assert.equal(live.closed, false)
     await carbium('stopLiveView', 'Stop Live View')
     await until('the close', () => live.closed)
@@ -255,7 +315,8 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await ed.sees(/carbonStream: stopped/)
     const byCommand = await stream(0)
     byCommand.call.write(slot(1))
-    await ed.sees(/carbonStream: live[^]*\b1 messages/)
+    await ed.sees(/carbonStream: live[^]*\b1 message\b/)
+    await ed.page.locator('.statusbar-item', { hasText: /carbonStream: 1 message$/ }).waitFor()
     await carbium('stopLiveView', 'Stop Live View')
     await cancelled(byCommand, 'the command')
     const byTab = await stream(0)
@@ -275,7 +336,7 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await cancelled(big, 'the byte cap')
     const huge = await stream(0)
     huge.call.write(account(41 * 1024 * 1024))
-    await ed.sees(/carbonStream: stopped at 5 MiB received\n[^]*\b1 messages[^]*too large to show here/)
+    await ed.sees(/carbonStream: stopped at 5 MiB received\n[^]*\b1 message\b[^]*too large to show here/)
     await cancelled(huge, 'the byte cap')
     await ed.tab('carbonStream.jsonc').click({ button: 'middle' })
   })
@@ -310,10 +371,26 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     assert.equal(streams.seen.length, count + 5, 'the misspelt and the cancelled one sent nothing')
     await ed.tab('carbonStream.jsonc').click({ button: 'middle' })
   })
-  step('Inspect opens a decoded account', async () => {
+  step('Inspect opens a decoded account, by its command and from the menu of a selection in any file, where Ctrl+Enter stays the editor\'s own', async () => {
     await carbium('inspect', 'Inspect Address or Signature')
     await ed.answer('Inspect Address or Signature', USDC)
     assert.match(await ed.sees(/Account EPj/), /0\.00114144 SOL, owned by 1{32}/)
+    await ed.tab('EPjFWdd5.jsonc').click({ button: 'middle' })
+    await ed.quick('Control+p', 'notes.txt')
+    await ed.page.locator('.quick-input-list .monaco-list-row', { hasText: 'notes.txt' }).first().click()
+    const word = front('.view-line').getByText(USDC, { exact: true })
+    await word.click()
+    await ed.page.keyboard.press('Control+Enter')
+    await until('a new line below', async () => (await front('.view-line').count()) === 2 || undefined)
+    await word.dblclick()
+    await word.click({ button: 'right' })
+    const item = ed.page.locator('.monaco-menu .action-item', { hasText: 'Inspect Address or Signature' }).first()
+    await item.waitFor()
+    await new Promise((r) => setTimeout(r, 500)) // a menu takes no click in its first 100 ms
+    await item.click()
+    await ed.page.locator('.quick-input-title', { hasText: 'Inspect Address or Signature' }).waitFor()
+    await ed.page.keyboard.press('Enter')
+    await ed.sees(/Account EPj/)
   })
   step('Search Docs opens the section picked', async () => {
     await carbium('searchDocs', 'Search Docs')
@@ -451,5 +528,17 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await links(5)
     await ed.run(4)
     await ed.told(/slotSubscribe needs a service key/)
+  })
+  step('the tour opens, and each of its steps shows its picture', async () => {
+    await ed.command('View: Join All Editor Groups') // under 950 px of width the editor leaves the pictures out
+    await ed.command('View: Close Primary Side Bar')
+    const page = await openTour()
+    assert.equal(await page.locator('.getting-started-step').count(), TOUR.steps.length)
+    for (const { id, title, media } of TOUR.steps) {
+      await page.locator('.getting-started-step', { hasText: title }).locator('.step-title').first().click()
+      const picture = page.locator(`img[alt="${media.altText}"]`)
+      await until(`the picture of the step ${id}`, async () => (await picture.evaluateAll((all) => all.some((i) => (i as HTMLImageElement).naturalWidth > 0 && (i as HTMLElement).offsetWidth > 300))) || undefined)
+      await shot(`tour-${id}`)
+    }
   })
 })
