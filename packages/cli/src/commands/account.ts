@@ -110,6 +110,7 @@ function answered(answer: unknown, field: 'deleted' | 'applied', keyId: number):
 function forget(ctx: Ctx, keyId: number): void {
   ctx.store.refresh()
   let names = savedKeyAliases(ctx, keyId)
+  if (!names.length && ctx.store.problem) return ctx.io.stderr(ctx.redact(`carbium: ${ctx.store.file} ${ctx.store.problem.why}, so it was left alone and may still hold key ${keyId}, which no longer works\n`)) // --quiet keeps it
   if (!names.length) return noteKeysWithoutId(ctx, keyId)
   let before: string | undefined
   try {
@@ -170,7 +171,7 @@ register([
     },
   },
   {
-    path: ['keys', 'revoke'], summary: 'revoke a service key', usage: '<id>', access: 'destructive', scope: 'keys:write', saves: () => true,
+    path: ['keys', 'revoke'], summary: 'revoke a service key', usage: '<id>', access: 'destructive', scope: 'keys:write',
     run: async (ctx) => {
       const keyId = id(ctx, 'usage: carbium keys revoke <id>')
       await ctx.confirm(`revoke key ${keyId}?`)
@@ -181,7 +182,7 @@ register([
     },
   },
   {
-    path: ['keys', 'delete'], summary: 'delete a service key record', usage: '<id>', access: 'destructive', scope: 'keys:write', saves: () => true,
+    path: ['keys', 'delete'], summary: 'delete a service key record', usage: '<id>', access: 'destructive', scope: 'keys:write',
     run: async (ctx) => {
       const keyId = id(ctx, 'usage: carbium keys delete <id>')
       await ctx.confirm(`delete key ${keyId}?`)

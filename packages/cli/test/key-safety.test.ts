@@ -278,7 +278,7 @@ test('a save removes the temporary files of commands that were killed, and nothi
   }
 })
 
-const WRITERS: ReadonlyArray<string[]> = [['keys', 'create'], ['login', '--key'], ['login', '--email', 'a@b.c', '--accept-terms'], ['login', '--wallet', 'x'], ['logout'], ['keys', 'save', 'mine'], ['keys', 'create', '--save-as', 'x', '--secret-file', 'never-made'], ['keys', 'rotate', '17'], ['keys', 'revoke', '17'], ['keys', 'delete', '17'], ['config', 'set', 'writes', 'true'], ['config', 'reset', 'writes'], ['config', 'reset', '--all'], ['config', 'use', 'other']]
+const WRITERS: ReadonlyArray<string[]> = [['keys', 'create'], ['login', '--key'], ['login', '--email', 'a@b.c', '--accept-terms'], ['login', '--wallet', 'x'], ['logout'], ['keys', 'save', 'mine'], ['keys', 'create', '--save-as', 'x', '--secret-file', 'never-made'], ['keys', 'rotate', '17'], ['config', 'set', 'writes', 'true'], ['config', 'reset', 'writes'], ['config', 'reset', '--all'], ['config', 'use', 'other']]
 for (const [what, text, why] of [
   ['with a stray character', file1(saved({ good: key(GOOD, 18) })) + '}', 'is not readable JSON'],
   ['of a later version', file1(saved({ good: key(GOOD, 18) })).replace('"version": 1', '"version": 2'), 'is not a version 1 credentials file'],
@@ -306,7 +306,47 @@ for (const [what, text, why] of [
     assert.equal(readFileSync(out, 'utf8'), FRESH + '\n')
     assert.equal(readFileSync(s.file, 'utf8'), text)
   })
+
+  test(`keys revoke and keys delete go through with a credentials file ${what}, leave it alone and say what it may hold`, async (t) => {
+    await endWithUnreadable(t, text, why)
+  })
 }
+
+/** Ends key 17 with a file that cannot be read: nothing of the profile is known, and nothing of it is changed. */
+async function endWithUnreadable(t: { after(fn: () => void): void }, text: string | undefined, why: string): Promise<void> {
+  const s = setup(t, text ?? '')
+  if (text === undefined) {
+    rmSync(s.file)
+    mkdirSync(s.file, { mode: 0o700 })
+  }
+  const keyFile = join(s.dir, 'account.key')
+  writeFileSync(keyFile, ACCOUNT)
+  const first = `carbium: ${s.file} ${why}; starting empty\n`
+  const last = `carbium: ${s.file} ${why}, so it was left alone and may still hold key 17, which no longer works\n`
+  for (const [action, call] of [['revoke', 'POST /v1/keys/17/revoke'], ['delete', 'DELETE /v1/keys/17']] as const) {
+    for (const [args, env] of [[['--quiet'], { CARBIUM_ACCOUNT_KEY: ACCOUNT }], [['--key-file', keyFile], {}]] as const) {
+      s.calls.length = 0
+      const r = await s.run(['keys', action, '17', '-y', '--allow-writes', ...args], { env })
+      assert.deepEqual([r.code, r.stderr], [0, `${first}carbium: asking https://carbium.sh; if the profile names another dashboard, give it with --dashboard <url>\n${last}`])
+      assert.deepEqual(s.calls, ['GET /v1/api-key', call])
+    }
+    const named = await s.run(['keys', action, '17', '-y', '--allow-writes', '--dashboard', 'http://127.0.0.1'], { env: { CARBIUM_ACCOUNT_KEY: ACCOUNT } })
+    assert.deepEqual([named.code, named.stderr], [0, first + last])
+    s.calls.length = 0
+    const key = 'the account key in CARBIUM_ACCOUNT_KEY or --key-file'
+    for (const [args, env, missing] of [[[], {}, `${key} and --allow-writes`], [['--allow-writes'], {}, key], [[], { CARBIUM_ACCOUNT_KEY: ACCOUNT }, '--allow-writes']] as const) {
+      const r = await s.run(['keys', action, '17', '-y', ...args], { env })
+      assert.deepEqual([r.code, r.stderr], [3, `${first}carbium: with that file unread, this command needs ${missing}\n  what to do: give ${missing.includes(' and ') ? 'both' : 'it'}, and --dashboard <url> when the profile names one of its own\n`])
+    }
+    assert.deepEqual(s.calls, [])
+  }
+  if (text === undefined) assert.ok(lstatSync(s.file).isDirectory())
+  else assert.equal(readFileSync(s.file, 'utf8'), text)
+}
+
+test('keys revoke and keys delete go through with a folder in the place of the credentials file', async (t) => {
+  await endWithUnreadable(t, undefined, 'cannot be read (EISDIR: illegal operation on a directory, read)')
+})
 
 test('a credentials file that cannot be opened is never overwritten', async (t) => {
   const text = file1(saved({ good: key(GOOD, 18) }))

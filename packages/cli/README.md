@@ -118,7 +118,9 @@ anything changes; `keys save <name>` asks before it replaces another key, and ne
 `--service-key` name that is not saved stops with exit 2 and lists the saved names.
 
 Commands that run at the same time keep each other's changes. A `credentials.json` that cannot be read, or that a later
-version wrote, is never overwritten: a command that would write stops with exit 2, so repair the file or move it away. When
+version wrote, is never overwritten: a command that would write stops with exit 2, so repair the file or move it away.
+`keys revoke` and `keys delete` still go through then, with the account key from `CARBIUM_ACCOUNT_KEY` or `--key-file`, with
+`--allow-writes`, and with `--dashboard` if the profile names one of its own; they leave the file alone. When
 `credentials.json` is a link, the file it points to is written and the link stays.
 
 A new `--url`
