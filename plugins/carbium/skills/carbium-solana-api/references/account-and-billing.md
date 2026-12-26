@@ -238,7 +238,7 @@ Never open more accounts for more free capacity (see [Acceptable use](https://ca
 ### Sign in
 
 - Four ways to sign in: an emailed 6-digit code, Google or X (on the dashboard only), or a Solana wallet: your own, or a sign-in key the dashboard makes in the browser, whose secret it shows once and never sends (save it).
-- Asking for a code for a new address creates the account. A code expires in 10 minutes. A wrong or expired code answers 401. Too many tries answer 429 `too many PIN attempts`: ask for a new code later.
+- Entering the right code for a new address creates the account. A code expires in 10 minutes. A wrong or expired code answers 401. Too many tries answer 429 `too many PIN attempts`: ask for a new code later.
 - Every sign-up and sign-in needs the current Carbium Terms ticked. `GET /v1/terms` gives the version and the link.
 - To get a session token by email:
   1. Solve a new challenge as in Agents, steps 1 and 2 (above): every address sends this `pow`, account or not, and a challenge works once.
