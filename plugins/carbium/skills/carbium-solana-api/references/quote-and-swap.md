@@ -4,21 +4,21 @@ Contents, with the line each part starts on in this file:
 
 - `quote`: params: line 39
 - Venue families (`dex` labels): line 59
-- `quote`: result: line 96
-- On-chain router fee (`platformFee`): line 129
-- Integrator fee (`integratorFee`): line 144
-- `quote`: errors: line 156
-  - `-32051` `error.data.why`: what an agent can act on: line 180
-- `swap`: params: line 207
-- `swap`: result: line 216
-- Signing, sending and confirming: line 250
-- `swap`: refusals: line 259
-- Moving off `GET /cq1/quote`: line 281
-- `prices`: line 296
-- `priceSubscribe`: line 306
-- `health`: line 324
-- Quote plans and what counts: line 328
-- Agent checklist (quote plane): line 346
+- `quote`: result: line 104
+- On-chain router fee (`platformFee`): line 137
+- Integrator fee (`integratorFee`): line 152
+- `quote`: errors: line 164
+  - `-32051` `error.data.why`: what an agent can act on: line 188
+- `swap`: params: line 215
+- `swap`: result: line 224
+- Signing, sending and confirming: line 258
+- `swap`: refusals: line 267
+- Moving off `GET /cq1/quote`: line 289
+- `prices`: line 304
+- `priceSubscribe`: line 314
+- `health`: line 332
+- Quote plans and what counts: line 336
+- Agent checklist (quote plane): line 354
 
 The quote plane uses JSON-RPC 2.0 over HTTPS at `POST https://services.carbium.sh`, on RPC's endpoint with RPC's key carriers, or with no key at 30 calls a minute per IP address. It has four verbs: `quote`, `swap`, `prices` and `health`. `POST /quote` is not an endpoint, so put the method name in the JSON body. `GET /cq1/quote` is the old path: move to `quote` (see Moving off `GET /cq1/quote`).
 
@@ -44,7 +44,7 @@ curl -s https://services.carbium.sh -H "x-api-key: $CARBIUM_KEY" -H 'content-typ
 | `dst_mint` | base58 string | The output mint. Must differ from `src_mint`. |
 | `amount_in` | u64, as a JSON number or a decimal string | The input amount, in base units. Must be non-zero. Use a string above 2^53. |
 | `slippage_bps` | integer 0 to 5000 | Sets `minAmountOut`: 50 means 0.5%. Values above 5000 are refused. |
-| `dex` (optional; `dexes` is an alias) | a label string, or an array of 1 to 32 labels | Restricts the quote to these venue families (labels from the venue table), one hop from `src_mint` to `dst_mint` (it may split across their pools), never falling back to another venue. Each label is at most 32 characters from `[A-Za-z0-9._-]` and matches case-insensitively. Send `dex` or `dexes`, never both. Omit it to search every family, multi-hop and split. |
+| `dex` (optional; `dexes` is an alias) | a label string, or an array of 1 to 64 labels | Restricts the quote to these venue families (labels from the venue table), one hop from `src_mint` to `dst_mint` (it may split across their pools), never falling back to another venue. Each label is at most 32 characters from `[A-Za-z0-9._-]` and matches case-insensitively. Send `dex` or `dexes`, never both. Omit it to search every family, multi-hop and split. |
 | `txVersion` (optional) | number, 0 or 1 | 0 (default): a v0 transaction with address lookup tables, at most 1,232 B. 1: a v1 transaction with every address inline (no lookup tables), at most 4,096 B, for routes v0 cannot fit. v1 lifts the byte limit, not the 64-account limit: a route that needs more than 64 accounts is refused in both versions. v1 is built for every family; it has not yet been landed on `r-cpmm`, `m-dbc` or `m-dbc-hook` routes. Any other value is refused: `-32602` `txVersion must be 0 or 1`. |
 | `swapTag` (optional) | number, 0 or 1 | 0 (default): the router picks its instruction's form. 1: the plain form: its data starts with tag `0x01` and has no middle block, and each middle token account is created by its own idempotent instruction, paid and owned by your wallet and left open. Route, price, fee and floor are the same. v0 only: with `txVersion: 1` the quote is refused `-32602` `the quote upstream refused the request` with `error.data.code` `swap_tag_format`. Any other value is refused: `-32602` `swapTag must be 0 or 1`. |
 | `maxAccounts` (optional) | number, 1 to 64 | Account cap: the transaction loads, or the router instruction lists, at most this many. Omitted: none, but 64 under `swapTag: 1`. Out of range, it is refused `-32602` `the quote upstream refused the request` with `error.data.code` `bad_max_accounts`; any value that is not a whole number is refused `-32602` `maxAccounts must be a whole number`. |
@@ -83,12 +83,20 @@ Wrapped SOL is `So11111111111111111111111111111111111111112`. Use it for SOL at 
 | `metadao` | MetaDAO futarchy pools |
 | `sendfun-curve` | send.fun bonding curve |
 | `sendfun-amm` | send.fun AMM |
+| `zerofi` | ZeroFi |
+| `bonkswap` | Bonkswap |
+| `guacswap` | GuacSwap |
+| `saros` | Saros |
+| `cropper` | Cropper |
+| `fluxbeam` | FluxBeam |
+| `dexyos` | DEXYos |
 | `sanctum-lst` | Stake pool deposit: into a staked coin's own stake pool, always a route's last leg |
 
 Pin one family with `"dex":"o-whirlpool"` or several with `"dex":["o-whirlpool","r-clmm"]`. The same labels appear in `routePlan[].swapInfo.label`. An unpinned quote searches every family the router serves. The router decides which labels exist: a label it does not serve answers `-32052`, and its `error.data.known_dex` lists the labels it serves.
 
 Bonding-curve pools:
 - A token quotes on its curve and, after it migrates, on its pool (for example `pump-curve`, then `pump-amm`); no parameter is needed.
+- A token on its curve can be the first or the last hop of a longer route (USDC, then SOL, then the curve), and a route can go from one curve token to another. Each comes back from `swap` as one transaction; no parameter is needed.
 - Just after a curve completes, `quote` waits briefly for the new pool (250 ms on `pump-curve`, 600 ms on `r-lpad` and `m-dbc`). If it is not serving yet: HTTP 503 `-32011` `quote upstream stale`, `error.data.why` `graduating`; retry after `Retry-After`.
 - A `pump-curve` pin on a migrated token answers `-32051` why `no_route_in_pinned_dex`: drop the pin, or pin `pump-amm`.
 - A chain of pump hops (a PumpSwap pool or a SOL curve, then curves quoted in each other) is quoted and lands as ONE pump multi_hop_swap step: `routePlan` still lists each hop, with the one-step amounts (the protocol fee at the SOL-end hop, nothing on the curves in between, and the creator fee at the hop farthest from SOL, plus the LP fee when that hop is a `pump-amm` pool).
@@ -158,7 +166,7 @@ Send `integrator_fee_bps` with `integrator_fee_account` on `quote`, and the tran
 | HTTP | code | message (exact) | What to do |
 |---|---|---|---|
 | 400 | -32602 | a params message: a missing, malformed, misspelled or out-of-range param, an alias sent beside its name, or `swapTag 1 carries no integrator fee` | Fix the request: the message names the param and its rule (see the params table). |
-| 400 | -32602 | `dex must be a venue-family label, or an array of them, matching [A-Za-z0-9._-]` | Fix the shape: 1 to 32 labels, each at most 32 characters. |
+| 400 | -32602 | `dex must be a venue-family label, or an array of them, matching [A-Za-z0-9._-]` | Fix the shape: 1 to 64 labels, each at most 32 characters. |
 | 400 | -32602 | `amount too small: the output rounds to nothing` | `error.data` = `{status, code, why?, min_out_atoms?, min_amount_in?, srcAmountUsd?, usdUnavailable?}`; `code` `dust_amount` (`why` `out_within_rounding`, `min_out_atoms` = the smallest output that fills) or `sell_below_one_atom`: send at least `error.data.min_amount_in`, or clearly more. |
 | 400 | -32602 | `the quote upstream refused the request` | The router refused this request; `error.data.code` says why (`amount_exceeds_max_fill`: past what one transaction fills; quote at most `error.data.max_amount_in`). Change it before resending. |
 | 400 | -32052 | `dex names a venue family the quote upstream does not have` | `error.data.known_dex` lists the labels the router serves now: pin one of them or leave out `dex`. |
@@ -186,8 +194,8 @@ Send `integrator_fee_bps` with `integrator_fee_account` on `quote`, and the tran
 | `hook_sells_only` | The token's transfer hook allows routes out of the token only. | Do not quote into this token; routes out of it may still be served. |
 | `hook_sell_refused` | The token's transfer hook refuses routes out of the token. | Stop: this direction has no route. |
 | `hook_not_tradable`, `hook_program_refused`, `hook_program_not_admitted` | The token's hook program is not supported by this router. | Stop. |
-| `below_floor` | Every indexed pool for the mint is valued under the liquidity floor (USD 500). | Stop. |
-| `route_below_floor` | The only route runs through a pool valued under that floor. | Try another pair, or stop. |
+| `below_floor` | Every pool of the token that the router can value is under USD 500, and none could fill this request. The router uses such a pool mostly when no larger one can fill. It must have a swap on record in the last 3 days and be deep enough for the size. | Do not repeat the same request. Try a different `amount_in` once, or ask again after 10 minutes or more: a new swap in the pool can make it usable. |
+| `route_below_floor` | Every route runs through a pool under USD 500, and that pool could not fill this swap (same rule). | Try another pair or a different `amount_in` once, or ask again after 10 minutes or more. |
 | `no_way_back` | A route into SOL whose only pools (m-dlmm) cannot pay a leg's cost at this size or at any tenth of it. | Stop. |
 | `leg_one_way` | A non-SOL route whose leg back through SOL does not price. | Try another pair; do not re-ask the same mint, side and amount within 2 s. |
 | `pair_unknown` | No pool is known for this pair (`direct_why:"no_body"` is the common form). | Check the mints and try another pair. Retry no faster than every 30 s. |
@@ -239,17 +247,17 @@ Send `integrator_fee_bps` with `integrator_fee_account` on `quote`, and the tran
 
 Without `fee_payer`, a v0 build holds 3 instructions: SetComputeUnitLimit, SetComputeUnitPrice and the router's, on program `cqXpiki8fwAWY72xtzqPLmstzf3MZ4kjJBhRatZrWMs`; some add an idempotent token-account create.
 
-Without `fee_payer`, the wallet needs: the input amount (if the input is SOL), the 5,000-lamport signature fee, `priorityFeeLamports` and `rentLamports`.
+Without `fee_payer`, the swap costs the wallet: the input amount (if the input is SOL), the 5,000-lamport signature fee, `priorityFeeLamports` and `rentLamports`. While it runs, a swap with SOL as input, output or a step in between needs more in the wallet: the rent of a temporary wrapped SOL account (`getMinimumBalanceForRentExemption` of 165 bytes, 754,475 lamports on 25 December 2026), which comes back in the same transaction. A wallet without it is refused `lamports_short`.
 
 **Fee payer.**
 - Only on a quote to SOL without `txVersion: 1`, `swapTag: 1`, `maxAccounts`, an integrator fee or a `dex: "xmm"` pin (else `gasless_unsupported`; a quote with an xMM leg is built from a fresh route without it). The payer must be on Carbium's list (else `gasless_payer_unlisted`).
 - Instruction 2 (from 0) is the payer's advance, if any, and the last instruction repays it from your SOL out.
-- Sign only when both checks in `@carbium/sdk` 0.1.6 or later, given `feePayer`, return no reason. They hold: payer at key 0 and you at key 1, both writable, no other signer; the payer named only in the advance and the last-instruction repayment, the router just before it; your token-account creates paid and owned by you; one compute-unit limit; a repayment of at most the advance plus 10,000 lamports and the priority fee; and every check of a plain build.
+- Sign only when both checks in `@carbium/sdk` 0.2.8 or later, given `feePayer`, return no reason. They hold: payer at key 0 and you at key 1, both writable, no other signer; the payer named only in the advance and the last-instruction repayment, the router just before it; your token-account creates paid and owned by you; one compute-unit limit; a repayment of at most the advance plus 10,000 lamports and the priority fee; and every check of a plain build.
 - In the recipe's `swap`, add `fee_payer` to the call and `feePayer` to `check`, then `tx.sign([payer, wallet])`.
 
 ### Signing, sending and confirming
 
-1. Decode `transaction` from base64 as a **VersionedTransaction (v0 or v1, the version the quote asked for)**. For v1 the wire order is the message, then the signatures, so sign it with a v1-capable SDK (web3.js 3.0, kit 8.4). Sign it with the `user_pubkey` keypair only, after checking it (`swapRefusals` and `swapBalanceRefusals` in `@carbium/sdk` 0.1.5 or later return no reason; they read v0 and v1 builds, and take `integrator: { account, bps }` when you asked a fee: they check the bps, not the account the fee is paid into; for a `fee_payer` build see Fee payer). Do not change the message, the blockhash or the instructions; if you do, the floor and the fee are no longer the quoted ones.
+1. Decode `transaction` from base64 as a **VersionedTransaction (v0 or v1, the version the quote asked for)**. For v1 the wire order is the message, then the signatures, so sign it with a v1-capable SDK (web3.js 3.0, kit 8.4). Sign it with the `user_pubkey` keypair only, after checking it (`swapRefusals` and `swapBalanceRefusals` in `@carbium/sdk` 0.2.8 or later return no reason; they read v0 and v1 builds, and take `integrator: { account, bps }` when you asked a fee: they check the bps, not the account the fee is paid into; for a `fee_payer` build see Fee payer). Do not change the message, the blockhash or the instructions; if you do, the floor and the fee are no longer the quoted ones.
 2. Send it with `sendTransaction`, on the same endpoint or through any other Solana RPC: `[base64, {"encoding":"base64","skipPreflight":true}]`. On this endpoint it costs 20 cells and 1 credit. Without `skipPreflight:true` the call is admitted as a preflight send (70 cells, still 1 credit) and runs slower.
 3. Confirm by polling `getSignatureStatuses([[sig]])` until `confirmationStatus` is `confirmed` or `finalized`, or until `err` is non-null. Alternatively, subscribe with `signatureSubscribe` over WSS (one notification, then the subscription closes). For full detail, call `getTransaction(sig, {"encoding":"base64","maxSupportedTransactionVersion":1,"commitment":"confirmed"})`.
 4. Expiry: while you are not confirmed, read `getBlockHeight({commitment:"confirmed"})`. Once it is above `lastValidBlockHeight`, make one last status check with `searchTransactionHistory:true`. If the transaction still has not landed, it never will. **Quote again**; do not re-sign the old message.
@@ -339,7 +347,7 @@ Each `quote`, `swap` and `prices` call is one quote (60 cells) against the accou
 - Prices are a month, in US dollars; `GET /v1/plans` lists the same in `quote[]`.
 - Concurrency: at most **8 quote-plane calls in flight per key** and 32 service-wide.
 - Free quote plan: the free budgets in the free-tier 429 row of `quote`: errors also apply; a paid quote plan has none.
-- Quote-plane calls cost **0 credits**; the plan is the meter, so they are answered even when the account's credits are spent. The `sendTransaction`, `getSignatureStatuses` and `getBlockHeight` calls, and the check's `simulateTransaction` (1 credit, one in flight per key), are ordinary RPC and spend credits and RPC rate.
+- Quote-plane calls cost **0 credits**; the plan is the meter, so they are answered even when the account's credits are spent. The exception is the live price stream, `priceSubscribe`: free to open, 20 credits per MiB sent. The `sendTransaction`, `getSignatureStatuses` and `getBlockHeight` calls, and the check's `simulateTransaction` (1 credit, one in flight per key), are ordinary RPC and spend credits and RPC rate.
 
 The Recipe part of this section is in `references/quote-and-swap-recipe.md`.
 
