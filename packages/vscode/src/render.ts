@@ -123,7 +123,7 @@ function changes(result: unknown): string[] {
   }
   // who signed comes first, and what somebody gave before what they got
   const moved = [...rows.values()].filter((r) => r.units !== 0n).sort((a, b) => Number(signs.has(b.owner)) - Number(signs.has(a.owner)) || Number(a.units > 0n) - Number(b.units > 0n))
-  if (!moved.length) return ['No SOL or token balance changed, apart from the fee']
+  if (!moved.length) return ["Nobody's SOL or token balance changed, apart from the fee"]
   const shown = moved.slice(0, LINES).map((r) => [symbol(r.mint), (r.units < 0n ? '-' : '+') + decimal(String(r.units < 0n ? -r.units : r.units), r.decimals), `${r.units < 0n ? 'from' : 'to'} ${r.owner}`] as const)
   const [names, amounts] = [0, 1].map((c) => Math.max(...shown.map((s) => s[c]!.length))) as [number, number]
   return [...shown.map(([name, units, who]) => `${name.padEnd(names)}  ${units.padEnd(amounts)}  ${who}`), ...(moved.length > LINES ? [`and ${moved.length - LINES} more ${moved.length - LINES === 1 ? 'balance' : 'balances'} changed`] : [])]
@@ -132,7 +132,7 @@ function changes(result: unknown): string[] {
 /** The lines above an inspected account or transaction. */
 export function inspected(value: string, result: unknown): string[] {
   if (value.length >= 64) {
-    if (result === null) return [`${value} is not in the recent history this service keeps.`]
+    if (result === null) return [`No transaction ${value} found: it is too old for this service, not final yet, or it never landed.`]
     const meta = (result as { meta?: { err?: unknown } | null }).meta
     return [`Transaction ${value}`, `Slot ${field(result, 'slot')}, ${meta ? `${meta.err === null ? 'succeeded' : 'failed'}, fee ${decimal(field(meta, 'fee') ?? '0', 9)} SOL` : 'status and fee not given'}`, ...changes(result)]
   }

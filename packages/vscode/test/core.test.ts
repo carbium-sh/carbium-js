@@ -176,7 +176,7 @@ interface Fixture { slot: number; meta: Record<string, unknown>; transaction: { 
 test('a cursor means the request it is in, else the one that ended on its line, else the next below', () => {
   const { requests } = parseRequests(SAMPLE)
   /** The method for a cursor right behind this text, first found. */
-  const after = (text: string): string | undefined => requests[requestAt(SAMPLE, requests, SAMPLE.indexOf(text) + text.length)]?.method
+  const after = (text: string): string | undefined => requests[requestAt(SAMPLE, SAMPLE.indexOf(text) + text.length)]?.method
   assert.equal(after(''), 'getSlot', 'at the top, where a new sample has it')
   assert.equal(after('{ "method": "getSlot" },'), 'getSlot')
   assert.equal(after('// 1 SOL to USDC'), 'quote')
@@ -184,6 +184,8 @@ test('a cursor means the request it is in, else the one that ended on its line, 
   assert.equal(after('"usd": true\n    }\n  },\n'), 'prices')
   assert.equal(after('{ "method": "health" },\n\n '), 'slotSubscribe')
   assert.equal(after('// Carbon Stream'), undefined, 'below the last one')
+  const typo = '[\n  { "metod": "getSlot" },\n  { "method": "getVersion" }\n]'
+  assert.deepEqual([typo.indexOf('getSlot'), typo.indexOf(','), typo.indexOf(',') + 1, typo.indexOf('getVersion')].map((at) => requestAt(typo, at)), [-1, -1, -1, 0], 'an entry that is no request never runs its neighbour')
 })
 const transactions = (): Record<'closed' | 'payment' | 'failed' | 'swap', Fixture> => parseExact(readFileSync(new URL('./helpers/transactions.json', import.meta.url), 'utf8')) as never
 const changed = (tx: unknown): string[] => inspected('5'.repeat(88), tx).slice(2)
@@ -200,7 +202,7 @@ test('an inspected swap starts with what its signer gave and got, and counts wha
   assert.equal(lines[6], 'and 8 more balances changed')
 })
 test('an inspected transaction that failed changed no balance apart from the fee', () => {
-  assert.deepEqual(changed(transactions().failed), ['No SOL or token balance changed, apart from the fee'])
+  assert.deepEqual(changed(transactions().failed), ["Nobody's SOL or token balance changed, apart from the fee"])
 })
 test('an account closed on the way: its coins and its rent are told as what the owner gave', () => {
   const lines = changed(transactions().closed).map((l) => l.replace(/ +/g, ' '))
@@ -210,8 +212,8 @@ test('an account closed on the way: its coins and its rent are told as what the 
 test('wrapping SOL into an account of your own moves nothing, and an amount past 2^53 keeps every digit', () => {
   const token = (accountIndex: number, owner: string, mint: string, amount: string, decimals: number): unknown => ({ accountIndex, mint, owner, uiTokenAmount: { amount, decimals } })
   const tx = (pre: number[], post: number[], preTokenBalances: unknown[], postTokenBalances: unknown[]): unknown => ({ slot: 5, meta: { err: null, fee: 5000, preBalances: pre, postBalances: post, preTokenBalances, postTokenBalances }, transaction: { message: { accountKeys: ['A', 'B', 'C'].slice(0, pre.length).map((pubkey, i) => ({ pubkey, signer: i === 0 })) } } })
-  assert.deepEqual(changed(tx([5_000_000_000, 0], [3_997_955_720, 1_002_039_280], [], [token(1, 'A', SOL, '1000000000', 9)])), ['No SOL or token balance changed, apart from the fee'])
-  assert.deepEqual(changed(tx([5_000_000_000, 1_002_039_280], [6_002_034_280, 0], [token(1, 'A', SOL, '1000000000', 9)], [])), ['No SOL or token balance changed, apart from the fee'])
+  assert.deepEqual(changed(tx([5_000_000_000, 0], [3_997_955_720, 1_002_039_280], [], [token(1, 'A', SOL, '1000000000', 9)])), ["Nobody's SOL or token balance changed, apart from the fee"])
+  assert.deepEqual(changed(tx([5_000_000_000, 1_002_039_280], [6_002_034_280, 0], [token(1, 'A', SOL, '1000000000', 9)], [])), ["Nobody's SOL or token balance changed, apart from the fee"])
   // B pays 1 SOL out of its wrapped account into the wrapped account of C: told once for each
   assert.deepEqual(changed(tx([9000, 2_000_000_000, 500], [4000, 1_000_000_000, 1_000_000_500], [token(1, 'X', SOL, '2000000000', 9), token(2, 'Y', SOL, '500', 9)], [token(1, 'X', SOL, '1000000000', 9), token(2, 'Y', SOL, '1000000500', 9)])), ['SOL  -1  from X', 'SOL  +1  to Y'])
   assert.deepEqual(changed(tx([9000, 7], [4000, 7], [], [token(1, 'X', 'M', '18446744073709551615', 0)])), ['M  +18446744073709551615  to X'])
@@ -231,7 +233,7 @@ test('a live view counts one message as one', () => {
 test('an inspected address says what it is, also when nothing is there', () => {
   assert.match(inspected(SOL, parseExact(ACCOUNT_INFO)).join('\n'), /0\.00114144 SOL, owned by 1{32}/)
   assert.match(inspected(SOL, { context: {}, value: null })[0]!, /No account at/)
-  assert.match(inspected('5'.repeat(88), null)[0]!, /not in the recent history/)
+  assert.match(inspected('5'.repeat(88), null)[0]!, /^No transaction 5{88} found: it is too old for this service, not final yet, or it never landed\.$/)
   assert.match(inspected('5'.repeat(88), { slot: 5, meta: { err: { InstructionError: [0, 'x'] }, fee: 5000 } })[1]!, /Slot 5, failed, fee 0\.000005 SOL/)
 })
 

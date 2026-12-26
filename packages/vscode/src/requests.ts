@@ -18,25 +18,30 @@ function valueOf(node: Node, text: string): unknown {
   }
 }
 
-/** The requests of a *.carbium.jsonc file. `errorAt` is the first syntax error: nothing runs from a file that does not parse. */
-export function parseRequests(text: string): { requests: Request[]; errorAt?: number } {
+type Part = Pick<Request, 'start' | 'end'>
+
+/** The requests of a *.carbium.jsonc file, and its entries that are none. `errorAt` is the first syntax error: nothing runs from a file that does not parse. */
+export function parseRequests(text: string): { requests: Request[]; others: Part[]; errorAt?: number } {
   const errors: ParseError[] = []
   const root = parseTree(text, errors, { allowTrailingComma: true })
-  if (errors.length) return { requests: [], errorAt: errors[0]!.offset }
-  const requests = (root?.type === 'array' ? (root.children ?? []) : root ? [root] : []).flatMap((node) => {
+  const [requests, others]: [Request[], Part[]] = [[], []]
+  if (errors.length) return { requests, others, errorAt: errors[0]!.offset }
+  for (const node of root?.type === 'array' ? (root.children ?? []) : root ? [root] : []) {
     const v = node.type === 'object' ? (valueOf(node, text) as Record<string, unknown>) : {}
-    return typeof v['method'] === 'string' ? [{ method: v['method'], params: v['params'], start: node.offset, end: node.offset + node.length }] : []
-  })
-  return { requests }
+    const part = { start: node.offset, end: node.offset + node.length }
+    if (typeof v['method'] === 'string') requests.push({ method: v['method'], params: v['params'], ...part })
+    else others.push(part)
+  }
+  return { requests, others }
 }
 
-/** The request a cursor means: the one it is in, else one that ended on its line, as behind the comma, else the next below, as a comment stands above its request. -1 for none. */
-export function requestAt(text: string, requests: Request[], cursor: number): number {
-  const inside = requests.findIndex((r) => cursor >= r.start && cursor <= r.end)
-  if (inside >= 0) return inside
+/** The request a cursor means: the entry it is in, else one that ended on its line, as behind the comma, else the next below, as a comment stands above its request. -1 for none, and for an entry that is no request. */
+export function requestAt(text: string, cursor: number): number {
+  const { requests, others } = parseRequests(text)
   const line = text.lastIndexOf('\n', cursor - 1) + 1
-  const ended = requests.findLastIndex((r) => r.end >= line && r.end < cursor)
-  return ended >= 0 ? ended : requests.findIndex((r) => r.start > cursor)
+  const parts: Part[] = [...requests, ...others].sort((a, b) => a.start - b.start)
+  const part = parts.find((p) => cursor >= p.start && cursor <= p.end) ?? parts.findLast((p) => p.end >= line && p.end < cursor) ?? parts.find((p) => p.start > cursor)
+  return requests.findIndex((r) => r.start === part?.start)
 }
 
 const SOL = 'So11111111111111111111111111111111111111112'

@@ -232,10 +232,10 @@ describe('Carbon Stream', { concurrency: true, timeout: 120_000 }, () => {
     const filling = refuse(status.UNAVAILABLE, 'warm start: filling')
     const pings: Step = (call) => { const timer = setInterval(() => call.write({ ping: {} }), 100); call.on('cancelled', () => clearInterval(timer)); call.on('error', () => clearInterval(timer)) }
     const { target, seen } = await door(t, both(pings, later(400, refuse(status.UNAVAILABLE, 'server shutting down, reconnect'))), filling, filling, filling, pings)
-    const w = view(t, target, SLOTS, 1000)
+    const w = view(t, target, SLOTS, 3000)
     await w.when('the healthy call', () => seen.length === 5)
-    await w.when('the live text', () => w.drawn.at(-1)!.startsWith('// carbonStream: live'), 1000)
-    await new Promise((r) => setTimeout(r, 2000))
+    await w.when('the live text', () => w.drawn.at(-1)!.startsWith('// carbonStream: live'), 3000)
+    await new Promise((r) => setTimeout(r, 5000)) // longer than the silence that ends it: the pings keep it
     assert.equal(w.v.ended, undefined)
     assert.ok(w.drawn.some((text) => text.startsWith('// carbonStream: reconnecting')))
   })

@@ -129,6 +129,9 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
   step('with no key: getSlot, quote, prices and health answer beside the file', async () => {
     await ed.run(0)
     await ed.sees(/^400000001$/m)
+    await ticks() // a run before the tour is first opened is not counted, and must not keep the next one from it
+    await ed.run(0)
+    await ticks('run')
     await ed.run(1)
     const quote = await ed.sees(/Amount out/)
     assert.match(quote, /Amount out +59\.592354 USDC/)
@@ -154,15 +157,16 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await cursor('quote')
     await button()
     await until('quote by the button', () => asked('quote') === quotes + 1 || undefined)
-    await ed.command('View: Split Editor Right')
-    await until('the file in two groups', async () => (await ed.page.locator('.tabs-container .tab', { hasText: 'requests.carbium.jsonc' }).count()) === 2 || undefined)
+    await cursor('quote')
+    await ed.page.keyboard.press('Control+Backslash')
+    await until('the file in a group of its own', async () => (await ed.page.locator('.editor-group-container').count()) === 3 || undefined)
     await cursor('prices')
     await button()
     await until('prices by the button of the group in front', () => asked('prices') === prices + 2 || undefined)
     await ed.page.keyboard.press('Control+w')
     await links(5)
     // the comment at the top, where a new sample has its cursor
-    await front('.view-line').filter({ hasText: /Click\sRun\sabove/ }).first().click()
+    await front('.view-line').filter({ hasText: /Click\sRun\sabove/ }).first().click({ position: { x: 5, y: 5 } }) // its middle is far out of view
     await ed.page.keyboard.down('Control')
     for (let i = 0; i < 30; i++) await ed.page.keyboard.down('Enter').then(() => new Promise((r) => setTimeout(r, 30)))
     await ed.page.keyboard.up('Enter')
@@ -170,6 +174,11 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await until('getSlot by the keys', () => asked('getSlot') > slots || undefined)
     await new Promise((r) => setTimeout(r, 1000)) // for the calls that must not come
     assert.deepEqual([asked('getSlot'), asked('quote'), asked('prices')], [slots + 1, quotes + 1, prices + 2])
+    await ed.page.keyboard.press('Control+Enter')
+    await until('getSlot by a second press', () => asked('getSlot') === slots + 2 || undefined)
+    await ed.run(0)
+    await ed.run(0)
+    await until('getSlot by both clicks on its link', () => asked('getSlot') === slots + 4 || undefined)
   })
   step('with no key: a live view and Inspect give one line and Set Keys', async () => {
     await ed.run(4)
@@ -177,6 +186,7 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await carbium('inspect', 'Inspect Address or Signature')
     assert.deepEqual(await ed.told(/Inspect needs a service key/), ['Set Keys', 'Get a Free Key'])
     assert.equal(door.sockets.length, 0)
+    await ticks('run', 'quote', 'inspect')
   })
   step('with no key: Carbon Stream names the scope and the plan it needs', async () => {
     await ed.quick('Control+p', 'stream.carbium.jsonc')
@@ -374,7 +384,10 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await until('a new line below', async () => (await front('.view-line').count()) === 2 || undefined)
     await word.dblclick()
     await word.click({ button: 'right' })
-    await ed.page.locator('.monaco-menu .action-item', { hasText: 'Inspect Address or Signature' }).first().click()
+    const item = ed.page.locator('.monaco-menu .action-item', { hasText: 'Inspect Address or Signature' }).first()
+    await item.waitFor()
+    await new Promise((r) => setTimeout(r, 500)) // a menu takes no click in its first 100 ms
+    await item.click()
     await ed.page.locator('.quick-input-title', { hasText: 'Inspect Address or Signature' }).waitFor()
     await ed.page.keyboard.press('Enter')
     await ed.sees(/Account EPj/)
