@@ -6,7 +6,7 @@ import { CarbiumError, SUBSCRIPTIONS } from '@carbium/sdk'
 import { exactNumber, parseExact, pretty } from '../src/exact.ts'
 import { checkFilters } from '../src/filters.ts'
 import { checkKey } from '../src/keys.ts'
-import { answer, decimal, inspected, summary } from '../src/render.ts'
+import { answer, decimal, inspected, liveText, summary } from '../src/render.ts'
 import { parseRequests, SAMPLE } from '../src/requests.ts'
 import { requestSchema, type OpenRpc } from '../src/schema.ts'
 import { call, costQuestion, explain, notOffered, redactor } from '../src/service.ts'
@@ -171,6 +171,51 @@ test('base units become decimals with no digit lost', () => {
   assert.equal(decimal('1000', 0), '1000')
 })
 
+/** Four transactions of 26 December 2026, cut to their balances. Our own test wallet and the mints named here stand under their real address, every other address is made up. */
+interface Fixture { slot: number; meta: Record<string, unknown>; transaction: { message: { accountKeys: { pubkey: string; signer: boolean }[] } } }
+const transactions = (): Record<'closed' | 'payment' | 'failed' | 'swap', Fixture> => parseExact(readFileSync(new URL('./helpers/transactions.json', import.meta.url), 'utf8')) as never
+const changed = (tx: unknown): string[] => inspected('5'.repeat(88), tx).slice(2)
+
+test('an inspected USDC payment says who gave and who got', () => {
+  assert.deepEqual(changed(transactions().payment), ['USDC  -9.8  from PaaX9dBtf85yryr85VvMMTzRADGPvRMfQCPh4AGD4Qj6', 'USDC  +9.8  to PadpGDxF7LtRwLiKi7en3gLSjfdj1dAtGuF43Mfw3nR7'])
+})
+test('an inspected swap starts with what its signer gave and got, and counts what it leaves out', () => {
+  const lines = changed(transactions().swap)
+  assert.equal(lines.length, 7)
+  // 100018536 lamports less, 8536 of them the fee
+  assert.match(lines[0]!, /^SOL +-0\.10001 +from SaaE5t9NGz7NBA2HkXZn121zg69PbVY35TK4sy1CABjy$/)
+  assert.match(lines[1]!, /^Sbx\w+ +\+2817888\.867771 +to SaaE5t9NGz7NBA2HkXZn121zg69PbVY35TK4sy1CABjy$/)
+  assert.equal(lines[6], 'and 8 more balances changed')
+})
+test('an inspected transaction that failed moved nothing but the fee', () => {
+  assert.deepEqual(changed(transactions().failed), ['Nothing moved but the fee'])
+})
+test('an account closed on the way: its coins and its rent are told as what the owner gave', () => {
+  const lines = changed(transactions().closed).map((l) => l.replace(/ +/g, ' '))
+  const [from, to, bonk] = ['CaaQLW9wYyYK1eMD3pRpM8KPZThMRkLMhTQPXwEzYbTW', 'HA7t8N44QvoyGyLMYH7NhgiNFeVeUsYQGhtGgMPoQmKa', 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263']
+  assert.deepEqual(lines, [`${bonk} -2 from ${from}`, `SOL -0.000754475 from ${from}`, `${bonk} +2 to ${to}`, `SOL +0.000754475 to ${to}`])
+})
+test('wrapping SOL into an account of your own moves nothing, and an amount past 2^53 keeps every digit', () => {
+  const token = (accountIndex: number, owner: string, mint: string, amount: string, decimals: number): unknown => ({ accountIndex, mint, owner, uiTokenAmount: { amount, decimals } })
+  const tx = (pre: number[], post: number[], preTokenBalances: unknown[], postTokenBalances: unknown[]): unknown => ({ slot: 5, meta: { err: null, fee: 5000, preBalances: pre, postBalances: post, preTokenBalances, postTokenBalances }, transaction: { message: { accountKeys: ['A', 'B', 'C'].slice(0, pre.length).map((pubkey, i) => ({ pubkey, signer: i === 0 })) } } })
+  assert.deepEqual(changed(tx([5_000_000_000, 0], [3_997_955_720, 1_002_039_280], [], [token(1, 'A', SOL, '1000000000', 9)])), ['Nothing moved but the fee'])
+  assert.deepEqual(changed(tx([5_000_000_000, 1_002_039_280], [6_002_034_280, 0], [token(1, 'A', SOL, '1000000000', 9)], [])), ['Nothing moved but the fee'])
+  // B pays 1 SOL out of its wrapped account into the wrapped account of C: told once for each
+  assert.deepEqual(changed(tx([9000, 2_000_000_000, 500], [4000, 1_000_000_000, 1_000_000_500], [token(1, 'X', SOL, '2000000000', 9), token(2, 'Y', SOL, '500', 9)], [token(1, 'X', SOL, '1000000000', 9), token(2, 'Y', SOL, '1000000500', 9)])), ['SOL  -1  from X', 'SOL  +1  to Y'])
+  assert.deepEqual(changed(tx([9000, 7], [4000, 7], [], [token(1, 'X', 'M', '18446744073709551615', 0)])), ['M  +18446744073709551615  to X'])
+})
+test('no line about balances when the answer lacks one', () => {
+  for (const cut of [(t: Fixture) => delete t.meta['preTokenBalances'], (t: Fixture) => delete t.meta['postBalances'], (t: Fixture) => delete t.meta['fee'], (t: Fixture) => (t.meta['preBalances'] as unknown[]).pop(), (t: Fixture) => delete (t.meta['postTokenBalances'] as { owner?: string }[])[0]!.owner]) {
+    const { payment } = transactions()
+    cut(payment)
+    assert.deepEqual(changed(payment), [])
+  }
+})
+test('a live view counts one message as one', () => {
+  const view = (messages: number): never => ({ method: 'slotSubscribe', state: 'open', messages, bytes: 139, credits: 2, latest: [] }) as never
+  assert.match(liveText(view(1)), /\n\/\/ 1 message, 139 bytes/)
+  assert.match(liveText(view(2)), /\n\/\/ 2 messages, /)
+})
 test('an inspected address says what it is, also when nothing is there', () => {
   assert.match(inspected(SOL, parseExact(ACCOUNT_INFO)).join('\n'), /0\.00114144 SOL, owned by 1{32}/)
   assert.match(inspected(SOL, { context: {}, value: null })[0]!, /No account at/)
