@@ -527,7 +527,7 @@ export interface QuoteParams {
   maxAccounts?: number
   /** Your own fee in basis points, 0 to 5000, taken in the router fee's token and side (integratorFee.mint names it); sent together with integrator_fee_account. */
   integrator_fee_bps?: number | string
-  /** The wallet that receives the fee: a wallet address, not a token account. A token fee goes to the wallet's associated token account for integratorFee.mint, which must already exist; a fee that cannot be paid is skipped and the swap still lands. */
+  /** The wallet that receives the fee: a wallet address, not a token account. A SOL fee goes to the wallet itself, a token fee to its associated token account for integratorFee.mint; when that is missing, the swap opens it and the trader pays its rent, once. A fee that cannot be paid, a small SOL fee to a wallet that holds no SOL, is skipped and the swap still lands. */
   integrator_fee_account?: Base58
   /**
    * The wallet that will sign the swap. One on Carbium's fee list is quoted with no router fee (platformFee absent, feeSkipped
