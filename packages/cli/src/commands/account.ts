@@ -101,6 +101,11 @@ export function noteNewDefault(ctx: Ctx, before: string | undefined): void {
   if (before !== undefined && now !== undefined && now !== before) ctx.err(`note: the default service key is now ${now} (${ctx.profile.serviceKeys?.[now]?.prefix})`)
 }
 
+/** The profile forgets a key only on the service's own answer: a page or an empty body with status 200 proves nothing. */
+function answered(answer: unknown, field: 'deleted' | 'applied', keyId: number): void {
+  if (typeof (answer as Record<string, unknown> | null | undefined)?.[field] !== 'boolean') throw new CliError(EXIT.service, `the service gave no answer that key ${keyId} was ${field === 'deleted' ? field : 'revoked'}, so the profile is unchanged`, 'what to do: carbium keys list shows whether the key still works; then run this again')
+}
+
 /** After a revoke or delete: the profile forgets the key and keeps a valid default. The service has acted, so a profile that cannot be written is a line on stderr. */
 function forget(ctx: Ctx, keyId: number): void {
   ctx.store.refresh()
@@ -138,7 +143,8 @@ register([
         secret?.file.discard()
         throw e
       }
-      return { keyId: made.key_id, name: made.name, ...storeServiceKey(ctx, made.raw_key, made.key_id, { scope, saveAs: name, secret }) }
+      const where = storeServiceKey(ctx, made?.raw_key, made?.key_id, { scope, saveAs: name, secret })
+      return { keyId: made.key_id, name: made.name, ...where }
     },
   },
   {
@@ -158,7 +164,7 @@ register([
       }
       ctx.store.refresh()
       const found = savedKeyAliases(ctx, keyId).length
-      const where = storeServiceKey(ctx, r.raw_key, keyId, { saveAs: name, rotated: true, secret })
+      const where = storeServiceKey(ctx, r?.raw_key, keyId, { saveAs: name, rotated: true, secret })
       if (!found) noteKeysWithoutId(ctx, keyId)
       return { keyId, ...where }
     },
@@ -169,6 +175,7 @@ register([
       const keyId = id(ctx, 'usage: carbium keys revoke <id>')
       await ctx.confirm(`revoke key ${keyId}?`)
       const r = await ctx.account().keys.revoke(keyId)
+      answered(r, 'applied', keyId)
       forget(ctx, keyId)
       return r
     },
@@ -179,6 +186,7 @@ register([
       const keyId = id(ctx, 'usage: carbium keys delete <id>')
       await ctx.confirm(`delete key ${keyId}?`)
       const r = await ctx.account().keys.delete(keyId)
+      answered(r, 'deleted', keyId)
       forget(ctx, keyId)
       return r
     },

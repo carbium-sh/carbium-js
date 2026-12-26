@@ -334,3 +334,44 @@ test('keys stored without an id are named only when no saved name was found for 
     assert.match((await lost.run(['keys', action, '17', '-y'])).stderr, /^note: stored without a key id: mine \(c_serv_GOOD\); if that is key 17/, action)
   }
 })
+
+for (const [action, field, done] of [['delete', 'deleted', 'deleted'], ['revoke', 'applied', 'revoked']] as const) {
+  test(`keys ${action} forgets the key only when the service answers that it is ${done}`, async (t) => {
+    const text = file1(saved({ old: key(OLD, 17), good: key(GOOD, 18) }, 'old'))
+    for (const [what, body] of [['a page', '<html>sign in to this network</html>'], ['nothing', ''], ['null', 'null'], ['a string', `"${field}"`], ['an empty object', '{}'], ['a word for the boolean', `{"${field}":"yes"}`]] as const) {
+      const s = setup(t, text, (path) => (path.startsWith('/v1/keys/17') ? new Response(body, { status: 200 }) : undefined))
+      const r = await s.run(['keys', action, '17', '-y'])
+      assert.equal(readFileSync(s.file, 'utf8'), text, what)
+      assert.deepEqual([r.code, r.stdout, r.stderr], [1, '', `carbium: the service gave no answer that key 17 was ${done}, so the profile is unchanged\n  what to do: carbium keys list shows whether the key still works; then run this again\n`], what)
+    }
+    // false is the service's answer for a key that is gone already
+    for (const answer of [true, false]) {
+      const s = setup(t, text, (path) => (path.startsWith('/v1/keys/17') ? Response.json({ [field]: answer }) : undefined))
+      assert.equal((await s.run(['keys', action, '17', '-y'])).code, 0)
+      assert.deepEqual(s.names(), { good: GOOD })
+    }
+  })
+}
+
+test('a new key is stored only when it has the form of a service key', async (t) => {
+  const text = file1(saved({ old: key(OLD, 17) }, 'old'))
+  for (const raw of ['', ACCOUNT, `${FRESH}\nEVIL=1`, 'c_serv_' + 'x'.repeat(1000), [FRESH], null, undefined]) {
+    for (const [args, id] of [[['create'], 19], [['rotate', '17'], 17]] as const) for (const file of [false, true]) {
+      const s = setup(t, text, (path, method) => (method === 'POST' && path !== '/rpc' ? Response.json({ key_id: 19, name: 'ci', raw_key: raw }) : undefined))
+      const out = join(s.dir, 'new.key')
+      const r = await s.run(['keys', ...args, '-y', ...(file ? ['--secret-file', out] : [])])
+      assert.equal(readFileSync(s.file, 'utf8'), text)
+      assert.deepEqual([r.code, r.stdout, r.stderr], [1, '', `carbium: key ${id}: the service answered with no valid service key, so nothing was stored\n  what to do: carbium keys rotate ${id} makes a new value\n`])
+      assert.deepEqual(readdirSync(s.dir), ['credentials.json'], 'no empty --secret-file stays')
+    }
+  }
+  const page = setup(t, text, (path, method) => (method === 'POST' && path === '/v1/keys' ? new Response('<html></html>') : undefined))
+  const r = await page.run(['keys', 'create'])
+  assert.deepEqual([r.code, r.stderr], [1, 'carbium: the service answered with no valid service key, so nothing was stored\n  what to do: carbium keys list shows the key if it was made; carbium keys rotate <id> makes a new value\n'])
+
+  const s = setup(t, file1(saved({ good: key(GOOD, 18) }, 'good')), signIn(`${FRESH}\nEVIL=1`))
+  const login = await s.run(LOGIN, { typed: '123456\n' })
+  assert.equal(login.code, 0, login.stderr)
+  assert.match(login.stderr, /service key not stored: the service answered with something that is not a service key\n {2}what to do: carbium keys create/)
+  assert.deepEqual(s.names(), { good: GOOD })
+})

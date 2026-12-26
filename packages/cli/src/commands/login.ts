@@ -5,6 +5,8 @@ import { KEY_PREFIX_LEN, serviceKeysOf, usedServiceKey, type StoredAccountKey, t
 import { CliError, EXIT, register, type Ctx } from '../main.ts'
 import { noteNewDefault, removeSavedKeyAliases, savedKeyAliases } from './account.ts'
 
+/** What the service answers as a new service key is stored only in this form. */
+const isServiceKey = (raw: unknown): raw is string => typeof raw === 'string' && /^c_serv_[A-Za-z0-9]{5,200}$/.test(raw)
 const PREFIX = (k: string): string => k.slice(0, KEY_PREFIX_LEN)
 
 async function acceptTerms(ctx: Ctx): Promise<string> {
@@ -42,6 +44,7 @@ async function finishLogin(ctx: Ctx, session: SessionResult): Promise<Record<str
     if (live) {
       const secret = await s.revealKeySecret(live.key_id)
       if (secret.available && secret.raw_key) {
+        if (!isServiceKey(secret.raw_key)) throw new Error('the service answered with something that is not a service key\n  what to do: carbium keys create makes a new one, or paste yours: carbium keys save default')
         ctx.rememberSecret(secret.raw_key)
         serviceKey = { value: secret.raw_key, prefix: PREFIX(secret.raw_key), keyId: live.key_id, scope: live.scope }
       }
@@ -223,8 +226,13 @@ function freeName(ctx: Ctx, name: string, keyId: number, value: string): string 
  * and into the 0600 file reserved before the service call; never prints it. The service has acted, so one place that fails
  * is a line on stderr; both is the error.
  */
-export function storeServiceKey(ctx: Ctx, raw: string, keyId: number, o: { scope?: string[] | undefined; saveAs?: string | undefined; rotated?: boolean; secret?: { path: string; file: { write(value: string): void } } | undefined }): Record<string, unknown> {
+export function storeServiceKey(ctx: Ctx, raw: unknown, keyId: number, o: { scope?: string[] | undefined; saveAs?: string | undefined; rotated?: boolean; secret?: { path: string; file: { write(value: string): void; discard(): void } } | undefined }): Record<string, unknown> {
   const { scope, saveAs, secret } = o
+  if (!isServiceKey(raw)) {
+    secret?.file.discard()
+    const known = Number.isInteger(keyId)
+    throw new CliError(EXIT.service, `${known ? `key ${keyId}: ` : ''}the service answered with no valid service key, so nothing was stored`, `what to do: ${known ? '' : 'carbium keys list shows the key if it was made; '}carbium keys rotate ${known ? keyId : '<id>'} makes a new value`)
+  }
   ctx.rememberSecret(raw)
   const where: Record<string, unknown> = { prefix: PREFIX(raw), keyId }
   const held = (): string[] => (o.rotated ? savedKeyAliases(ctx, keyId) : [])
