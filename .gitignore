@@ -11,6 +11,7 @@
 !/tsconfig.base.json
 !/glama.json
 !/gemini-extension.json
+!/proto-plugin.toml
 !/scripts/
 !/spec/
 !/packages/

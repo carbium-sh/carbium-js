@@ -1,0 +1,43 @@
+# Installs the standalone carbium binaries with proto: https://moonrepo.dev/proto
+name = "Carbium CLI"
+type = "cli"
+
+[plugin]
+description = "Command line for Carbium's Solana RPC, DAS, swap quotes, DCA and token API."
+homepage-url = "https://carbium.sh/sdk/cli"
+repository-url = "https://github.com/carbium-sh/carbium-js"
+
+[resolve]
+git-url = "https://github.com/carbium-sh/carbium-js"
+version-pattern = '^cli-v((?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+))$'
+
+[platform.linux]
+archs = ["x64", "arm64"]
+download-file = "carbium-linux-{arch}{libc}"
+checksum-file = "SHA256SUMS"
+
+[platform.linux.libc]
+gnu = ""
+musl = "-musl"
+
+[platform.macos]
+archs = ["x64", "arm64"]
+download-file = "carbium-darwin-{arch}"
+checksum-file = "SHA256SUMS"
+
+[platform.windows]
+archs = ["x64", "arm64"]
+download-file = "carbium-windows-{arch}.exe"
+checksum-file = "SHA256SUMS"
+
+[install]
+download-url = "https://github.com/carbium-sh/carbium-js/releases/download/cli-v{version}/{download_file}"
+checksum-url = "https://github.com/carbium-sh/carbium-js/releases/download/cli-v{version}/{checksum_file}"
+
+[install.arch]
+x86_64 = "x64"
+aarch64 = "arm64"
+
+[install.exes.carbium]
+exe-path = "carbium"
+primary = true
