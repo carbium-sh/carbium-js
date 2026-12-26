@@ -156,8 +156,8 @@ Send `integrator_fee_bps` with `integrator_fee_account` on `quote`, and the tran
 - Token and side follow the router fee's rule (the table above); `integratorFee.mint` names the token.
 - Amount: `floor(base × integrator_fee_bps / 10000)`, on the router fee's base (`amount_in` off the input, the gross output off the output). The router fee does not change. `integratorFee` is present whenever the bps is above 0, even when `amount` is `"0"`.
 - Off the input, `srcAmountIn` stays gross and the hop-0 `inAmount` values add up to `amount_in` less both fees. Off the output, `destAmountOut` is net of both.
-- A SOL fee is paid to the wallet in lamports. A token fee is paid to the wallet's associated token account for `integratorFee.mint`, which must already exist: nothing in the transaction creates it.
-- Skipped, never failed: when that token account is missing or cannot receive, or a SOL fee would leave the wallet below the rent-exempt minimum, the fee is not paid, the transaction still lands and the signer keeps the amount. The same holds, for both fees, when the fee is due in an input token that is a Token-2022 mint with a transfer hook program set, frozen by default or non-transferable (the tokens that pay no router fee, above). `integratorFee` shows the amount in every one of these cases.
+- A SOL fee is paid to the wallet in lamports. A token fee is paid to the wallet's associated token account for `integratorFee.mint`. When the wallet has none, the swap opens it and the signer pays its rent, once; `ataCreates` and `rentLamports` count it.
+- Skipped, never failed: when that token account cannot receive, or a SOL fee would leave the wallet below the rent-exempt minimum (a fee under 329,600 lamports to a wallet that holds no SOL), the fee is not paid, the transaction still lands and the signer keeps the amount. The same holds, for both fees, when the fee is due in an input token that is a Token-2022 mint with a transfer hook program set, frozen by default or non-transferable (the tokens that pay no router fee, above). `integratorFee` shows the amount in every one of these cases.
 - Off the output the fee is a share of the output the route actually delivers, so `integratorFee.amount` is an estimate there and exact off the input, where it is what leaves the input: a Token-2022 input mint's own transfer fee is held back from what reaches the wallet.
 - The fee wallet is one more account in the instruction, on v0 and v1, and counts toward `maxAccounts`.
 
@@ -312,7 +312,7 @@ Send the same `src_mint`, `dst_mint`, `amount_in` and `slippage_bps` as `quote` 
 | `feeBps` (the router's plus yours) | `platformFee.feeBps` and `integratorFee.feeBps` |
 | `fee_payer` | `swap`'s `fee_payer`: not with an integrator fee; an unlisted payer or the user is refused, not ignored |
 
-Fees differ: here `integrator_fee_bps` is 0 to 5000, both values or neither, paid in the router fee's token and side, and nothing opens the fee wallet's token account (see Integrator fee).
+Fees differ: here `integrator_fee_bps` is 0 to 5000, both values or neither, paid in the router fee's token and side, and the swap opens the fee wallet's token account when it has none (see Integrator fee).
 
 ### `prices`
 
