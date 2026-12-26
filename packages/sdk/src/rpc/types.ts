@@ -581,8 +581,10 @@ export interface SwapParams {
    * A payer on Carbium's list, for a gasless swap to SOL: it signs key 0, pays the fees and is paid back from your SOL out;
    * null means absent. Some quotes do not qualify (the service answers -32093 with the reason). Give swapRefusals and
    * swapBalanceRefusals the same payer as feePayer before signing.
+   *
+   * `{ key, repaid: false }` names your own wallet as a payer that is not paid back: it covers the fees and the rents, on any pair.
    */
-  fee_payer?: Base58 | null
+  fee_payer?: Base58 | { key: Base58; repaid: false } | null
 }
 /** One unsigned transaction for the user's own wallet to sign and send; with fee_payer, the payer signs key 0 and the wallet key 1. */
 export interface Swap {

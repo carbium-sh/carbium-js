@@ -2,7 +2,8 @@
 // with router forms 1, 2 and 4, concentrated-liquidity and Whirlpool legs and an integrator fee, three version 1, two
 // gasless builds behind a fee payer, one leg on xMM, venue 39, and two routes through Caracal, venue 41), the compact form 3 laid out
 // as cqxp-pid compact.rs reads it (the service has not served one), and copies with one thing changed, each refused for
-// its own reason; swapBalanceRefusals through a client against scripted simulation answers.
+// its own reason; swapBalanceRefusals through a client against scripted simulation answers. Last, swaps whose fee payer is not
+// repaid: six that landed and two as served (test/sponsored.json), and the builds of swaps.json laid out that way.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -467,4 +468,177 @@ test('real swaps that open accounts pass the balance check, and SOL sent on to a
     const sent = { ...f.simulation, preBalances: [...pre, 0], postBalances: [post[0]! - 20_000_000, ...post.slice(1), 20_000_000] }
     assert.match((await run(sent)).join(), /^your SOL changes by -?\d+ lamports, under/, f.name)
   }
+})
+
+interface Sponsored extends Fixture { feePayer: string; simulation: Simulation }
+interface Balance { accountIndex: number; mint: string; owner?: string; uiTokenAmount: { amount: string; decimals: number; uiAmount: number | null; uiAmountString: string } }
+interface Simulation { err: unknown; logs: string[]; fee: number; preBalances: number[]; postBalances: number[]; preTokenBalances: Balance[]; postTokenBalances: Balance[]; loadedAddresses?: { writable: string[]; readonly: string[] } | null }
+const { swaps: sponsored } = JSON.parse(readFileSync(new URL('sponsored.json', import.meta.url), 'utf8')) as { swaps: Sponsored[] }
+const [, solOut, ownFee, coins, , curve, v1served, opens] = sponsored as [Sponsored, Sponsored, Sponsored, Sponsored, Sponsored, Sponsored, Sponsored, Sponsored]
+const asks = (f: Fixture): Partial<SwapCheck> => (f.quote.integratorFee ? { integrator: { account: f.quote.integratorFee.account, bps: f.quote.integratorFee.feeBps } } : {})
+/** The check of a swap whose fee payer is not repaid. */
+const unpaid = (f: Fixture, extra: Partial<SwapCheck> = {}): SwapCheck => ({ user: f.user, quote: f.quote, feePayer: { key: f.feePayer ?? FEE_PAYER, repaid: false }, ...asks(f), ...extra })
+/** A plain build laid out behind a payer that is not repaid: it funds the creates, and lends to the router, whose accounts end with it. */
+function wrap(f: Fixture, lend = 2_000_000n): Msg {
+  const m = open(f)
+  addSigner(m, FEE_PAYER)
+  for (const ix of creates(m)) ix.accountIndices![0] = 0
+  const system = m.staticAccounts.includes(SYSTEM) ? m.staticAccounts.indexOf(SYSTEM) : addKey(m, SYSTEM), ix = routerIx(m)
+  const head = new Uint8Array(9)
+  head[0] = 6
+  le(head, 1, lend, 8)
+  ix.data = Uint8Array.from([...head, ...ix.data!])
+  ix.accountIndices!.push(0, system)
+  return m
+}
+// Two are served now: a version 1 build and a version 0 one with a create. None yet: version 1 with a create (v1usdc stands in),
+// an integrator other than the payer (integrated), and the router form 2 of the others.
+const wrapped = swaps.filter((f) => !f.feePayer && f !== clmm && f !== v1sol)
+
+test('a swap whose fee payer is not repaid: six that landed and two as served pass both checks', async () => {
+  assert.deepEqual([sponsored.length, open(v1served).version, creates(open(opens)).map((ix) => ix.accountIndices!.slice(0, 1).concat(ix.accountIndices![2]!))], [8, 1, [[0, 1]]])
+  for (const f of sponsored) {
+    assert.deepEqual(swapRefusals(f.transaction, unpaid(f)), [], f.name)
+    assert.deepEqual(await balancesOf(f.transaction, f.simulation, unpaid(f)), [], f.name)
+    // Named as a payer that is repaid, or not named, the same build is refused.
+    assert.ok(swapRefusals(f.transaction, unpaid(f, { feePayer: f.feePayer })).includes('no repayment of the fee payer last'), f.name)
+    assert.ok(swapRefusals(f.transaction, { user: f.user, quote: f.quote }).includes('another signer or fee payer'), f.name)
+  }
+})
+
+test('a swap whose fee payer is not repaid: plain builds laid out that way pass in version 0 and 1, and no build of today passes as one', () => {
+  assert.deepEqual([wrapped.length, wrapped.filter((f) => open(f).version === 1).length, wrapped.filter((f) => creates(open(f)).length).length], [8, 3, 2])
+  for (const f of wrapped) assert.deepEqual(swapRefusals(close(wrap(f)), unpaid(f)), [], f.name)
+  // The payer as the integrator owns the integrator's create too.
+  const own = wrap(integrated)
+  creates(own).find((ix) => ix.accountIndices![2] !== 1)!.accountIndices![2] = 0
+  assert.deepEqual(swapRefusals(close(own), unpaid(integrated, { integrator: { ...integrator, account: FEE_PAYER } })), [])
+  for (const f of swaps) assert.notDeepEqual(swapRefusals(f.transaction, unpaid(f)), [], f.name)
+})
+
+test('a tampered swap whose fee payer is not repaid is refused, each change for its own reason', () => {
+  const PUMP = '62qc2CNXwrYqQScmEdiZFFAnJR262PxWEuNQtxfafNgV' // a fee recipient of pump.fun
+  const need = /an instruction a swap does not need/, payerIn = /the fee payer in instruction \d/, who = /another signer or fee payer/, end = /does not end with the fee payer and the System program/
+  const put = (m: Msg, key: string, accountIndices: number[], data: number[], at = 0): void => { const programAddressIndex = addKey(m, key); m.instructions.splice(at, 0, { programAddressIndex, accountIndices, data: Uint8Array.from(data) }) }
+  const own = { integrator: { ...integrator, account: opens.feePayer } }, notRepaid = (key: string, repaid: boolean): Partial<SwapCheck> => ({ feePayer: { key, repaid } as { key: string; repaid: false } })
+  const owner = (key: string) => (m: Msg): void => { const at = addKey(m, key); creates(m)[0]!.accountIndices![2] = at }
+  // The service's own figures for opens: a priority fee of 1,939, a network fee of 11,939 and a lend of 754,475; then 1,000,000 of rent.
+  const fee = 1_939n, total = 11_939n + 754_475n + 1_000_000n, v1fee = BigInt(open(v1usdc).configValues![0]!.value)
+  const cases: Array<[string, Fixture, (m: Msg) => void, RegExp, Partial<SwapCheck>?]> = [
+    ['a third signer', opens, (m) => { m.header.numSignerAccounts = 3 }, who],
+    ['version 1: a third signer', v1usdc, (m) => { m.header.numSignerAccounts = 3 }, who],
+    ['keys 0 and 1 swapped', opens, (m) => { m.staticAccounts.splice(0, 2, m.staticAccounts[1]!, m.staticAccounts[0]!) }, who],
+    ['another payer at key 0', opens, (m) => { m.staticAccounts[0] = ATTACKER }, who],
+    ['another wallet at key 1', opens, (m) => { m.staticAccounts[1] = ATTACKER }, who],
+    ['the user a read-only signer', opens, (m) => { m.header.numReadonlySignerAccounts = 1 }, who],
+    ['a payer said to be repaid', opens, () => {}, who, notRepaid(opens.feePayer, true)],
+    ['the user as the payer', opens, (m) => { m.staticAccounts[0] = opens.user }, who, notRepaid(opens.user, false)],
+    ['a System transfer from the payer', opens, (m) => { m.instructions.unshift(transfer(m, 0, 1, 1n)) }, payerIn],
+    ['a repayment last', opens, (m) => { m.instructions.push(transfer(m, 1, 0, 1n)) }, payerIn],
+    ['a System transfer from the user', opens, (m) => { const at = addKey(m, ATTACKER); m.instructions.unshift(transfer(m, 1, at, 1n)) }, need],
+    ['version 1: a System transfer from the payer', v1usdc, (m) => { m.instructions.unshift(transfer(m, 0, 1, 1n)) }, payerIn],
+    ['a durable nonce first', opens, (m) => put(m, SYSTEM, [2, 2, 1], [4, 0, 0, 0]), need],
+    ['a token approve by the user', opens, (m) => put(m, TOKEN, [2, 3, 1], [4, 255, 255, 255, 255, 0, 0, 0, 0]), need],
+    ['a token approve by the payer', opens, (m) => put(m, TOKEN, [2, 3, 0], [4, 255, 255, 255, 255, 0, 0, 0, 0]), payerIn],
+    ['a second router instruction', opens, (m) => m.instructions.push(structuredClone(m.instructions.at(-1)!)), /the fee payer in instruction 3/],
+    ['the router not last', opens, (m) => m.instructions.push(m.instructions.splice(2, 1)[0]!), /no Carbium Router instruction last/],
+    ['no compute-unit limit', opens, (m) => { m.instructions.splice(0, 1) }, /no compute-unit limit/],
+    ['a priority fee one lamport over the cap', opens, () => {}, /a priority fee over the cap/, { maxPriorityLamports: fee - 1n }],
+    ['version 1: a priority fee one lamport over the cap', v1usdc, () => {}, /a priority fee over the cap/, { maxPriorityLamports: v1fee - 1n }],
+    ['a create paid by the user', opens, (m) => { creates(m)[0]!.accountIndices![0] = 1 }, need],
+    ['version 1: a create paid by the user', v1usdc, (m) => { creates(m)[0]!.accountIndices![0] = 1 }, need],
+    ['a create for a stranger', opens, owner(ATTACKER), need],
+    ["a create for pump.fun's recipient", opens, owner(PUMP), need],
+    ['a create for a payer who is not the integrator', opens, (m) => { creates(m)[0]!.accountIndices![2] = 0 }, payerIn],
+    ['the payer elsewhere in a create', opens, (m) => { creates(m)[0]!.accountIndices![3] = 0 }, payerIn, own],
+    ['a create that is not idempotent', opens, (m) => { creates(m)[0]!.data = Uint8Array.from([0]) }, payerIn],
+    ['ten creates', opens, (m) => { for (let i = 0; i < 9; i++) m.instructions.splice(2, 0, structuredClone(creates(m)[0]!)) }, /up to 10766414 lamports from the fee payer, over 10000000/],
+    ['an outer kind that is not 6', opens, (m) => { router(m)[0] = 5 }, /a router instruction of kind 5, not a sponsored one/],
+    ['a bare body', opens, (m) => { routerIx(m).data = router(m).slice(9) }, /a router instruction of kind 1, not a sponsored one/],
+    ['a sponsored body in a sponsored one', opens, (m) => { const d = router(m); routerIx(m).data = Uint8Array.from([...d.slice(0, 9), ...d]) }, /a router instruction of kind 6$/],
+    ['a lend cut short', opens, (m) => { routerIx(m).data = router(m).slice(0, 5) }, /a transaction that does not decode/],
+    ['a byte past the body', opens, (m) => { routerIx(m).data = Uint8Array.from([...router(m), 0]) }, /bytes past the end of the router instruction/],
+    ['a lend of 100 SOL', opens, (m) => le(router(m), 1, 100_000_000_000n, 8), /up to 10000\d{7} lamports from the fee payer, over 10000000/],
+    ['version 1: a lend of 100 SOL', v1usdc, (m) => le(router(m), 1, 100_000_000_000n, 8), /up to 10000\d{7} lamports from the fee payer, over 10000000/],
+    ['a total one lamport over your cap', opens, () => {}, new RegExp(`up to ${total} lamports from the fee payer, over ${total - 1n}`), { maxLamportsSpent: total - 1n }],
+    ['a raised input', opens, (m) => le(router(m), 10, BigInt(opens.quote.srcAmountIn) + 1n, 8), /an input of \d+, not the quote's/],
+    ['a floor one under the minimum', opens, (m) => le(router(m), 18, BigInt(opens.quote.minAmountOut) - 1n, 8), /a floor of \d+, under/],
+    ['an integrator fee above the one asked', integrated, () => {}, /an integrator fee of 20 bps you did not ask for/, { integrator: { ...integrator, bps: 10 } }],
+    ['the last two router accounts swapped', opens, (m) => { routerIx(m).accountIndices!.push(...routerIx(m).accountIndices!.splice(-2).reverse()) }, end],
+    ['no payer among the router accounts', opens, (m) => { routerIx(m).accountIndices!.splice(-2, 1) }, end],
+    ['another program in the place of System', opens, (m) => { const at = addKey(m, ATTACKER); routerIx(m).accountIndices!.splice(-1, 1, at) }, end],
+    ['the payer in a leg', opens, (m) => { routerIx(m).accountIndices![5] = 0 }, payerIn],
+    ['the payer twice more, as the integrator', opens, (m) => { routerIx(m).accountIndices![5] = 0; routerIx(m).accountIndices![6] = 0 }, payerIn, own],
+  ]
+  for (const [name, f, change, reason, extra] of cases) {
+    const m = f === opens ? open(f) : wrap(f), honest = close(m)
+    assert.deepEqual(swapRefusals(honest, unpaid(f)), [], `${name}: before the change`)
+    change(m)
+    // A row changes the bytes, or else only what is asked: never neither.
+    assert.ok(close(m) !== honest || extra, `${name}: changed nothing`)
+    const why = swapRefusals(close(m), unpaid(f, extra))
+    assert.ok(why.some((w) => reason.test(w)), `${name}: ${JSON.stringify(why)}`)
+  }
+  // At the cap a total passes. The create for pump.fun's recipient is refused in a build you pay for, for the same reason.
+  assert.deepEqual(swapRefusals(opens.transaction, unpaid(opens, { maxLamportsSpent: total })), [])
+  const yours = open(clmm)
+  owner(PUMP)(yours)
+  assert.deepEqual(swapRefusals(close(yours), check(clmm)), ['an instruction a swap does not need (instruction 2)'])
+  // The landed build whose payer takes the integrator fee: its second place is refused once the payer is not the integrator.
+  assert.deepEqual(swapRefusals(ownFee.transaction, unpaid(ownFee, { integrator: { account: ATTACKER, bps: 20 } })), ['the fee payer in instruction 2', 'no Carbium Router instruction last'])
+})
+
+const balancesOf = (transaction: string, value: Simulation, c: SwapCheck): Promise<string[]> =>
+  swapBalanceRefusals({ simulateTransaction: async () => ({ context: { slot: 1 }, value }) } as never, transaction, c)
+
+test('a swap whose fee payer is not repaid, by its balances: the user moves by the trade, the payer by the cap at most', async () => {
+  const SOL = solOut.quote.outputMint, min = Number(solOut.quote.minAmountOut)
+  /** The balances of a fixture, the user's (1) or the payer's (0) lamports moved so that they change by this much. */
+  const moved = (f: Sponsored, who: 0 | 1, by: number): Simulation => {
+    const s = structuredClone(f.simulation)
+    if (s.preBalances[who]! + by < 0) s.preBalances[who] = -by
+    s.postBalances[who] = s.preBalances[who]! + by
+    return s
+  }
+  for (const [f, sold] of [[curve, Number(curve.quote.srcAmountIn)], [coins, 0]] as const) {
+    assert.deepEqual(await balancesOf(f.transaction, moved(f, 1, -sold - 2), unpaid(f)), [], f.name)
+    assert.deepEqual(await balancesOf(f.transaction, moved(f, 1, -sold - 3), unpaid(f)), [`your SOL changes by ${-sold - 3} lamports, under ${-sold - 2}`], f.name)
+  }
+  assert.deepEqual(await balancesOf(solOut.transaction, moved(solOut, 1, min), unpaid(solOut)), [])
+  const short = moved(solOut, 1, min - solOut.simulation.fee)
+  assert.deepEqual(await balancesOf(solOut.transaction, short, unpaid(solOut)), [`your SOL changes by ${min - solOut.simulation.fee} lamports, under ${min}`])
+  assert.deepEqual(await balancesOf(solOut.transaction, short, unpaid(solOut, { feePayer: solOut.feePayer })), [], 'a payer that is repaid: the fee is set aside')
+  // An account opened beside the swap is no rent of the user's.
+  const beside = moved(solOut, 1, min - 500_000)
+  beside.preBalances.push(0)
+  beside.postBalances.push(500_000)
+  assert.deepEqual(await balancesOf(solOut.transaction, beside, unpaid(solOut)), [`your SOL changes by ${min - 500_000} lamports, under ${min}`])
+
+  for (const f of sponsored) {
+    const cap = { maxLamportsSpent: 1_000_000 }
+    assert.deepEqual(await balancesOf(f.transaction, moved(f, 0, -1_000_000), unpaid(f, cap)), [], f.name)
+    assert.deepEqual(await balancesOf(f.transaction, moved(f, 0, -1_000_001), unpaid(f, cap)), [`the fee payer's ${SOL} falls by 1000001`], f.name)
+    const drained = structuredClone(f.simulation)
+    drained.postBalances[0]! -= 500_000_000
+    assert.match((await balancesOf(f.transaction, drained, unpaid(f))).join(), /^the fee payer's So1+2 falls by 50\d{7}$/, f.name)
+    const token = structuredClone(f.simulation), held = (amount: string): Balance => ({ accountIndex: 2, mint: ATTACKER, owner: f.feePayer, uiTokenAmount: { amount, decimals: 6, uiAmount: null, uiAmountString: '' } })
+    token.preTokenBalances.push(held('5'))
+    token.postTokenBalances.push(held('4'))
+    assert.deepEqual(await balancesOf(f.transaction, token, unpaid(f)), [`the fee payer's ${ATTACKER} falls by 1`], f.name)
+  }
+})
+
+test('a create funded by a payer that is not repaid names Token or Token-2022, read through the lookup tables the simulation loaded', async () => {
+  const m = open(opens), create = creates(m)[0]!, { writable, readonly } = opens.simulation.loadedAddresses!
+  const at = create.accountIndices![5]! - m.staticAccounts.length - writable.length
+  assert.equal(readonly[at], TOKEN)
+  const run = (program: string): Promise<string[]> => balancesOf(opens.transaction, { ...opens.simulation, loadedAddresses: { writable, readonly: readonly.with(at, program) } }, unpaid(opens))
+  assert.deepEqual(await run('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'), [])
+  assert.deepEqual(await run(ATTACKER), ['a token account create under another token program'])
+  const none = { ...opens.simulation, loadedAddresses: null }
+  assert.deepEqual(await balancesOf(opens.transaction, none, unpaid(opens)), ['a simulation with no loadedAddresses: simulate on an RPC that returns them'])
+  // A static token program needs no lookup.
+  const own = addKey(m, TOKEN)
+  create.accountIndices![5] = own
+  assert.deepEqual(await balancesOf(close(m), none, unpaid(opens)), [])
 })

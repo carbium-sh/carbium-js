@@ -132,6 +132,18 @@ test('swap sends fee_payer as given and types the gasless answer: the payer, and
   assert.deepEqual(swap, answer)
 })
 
+test('swap sends a fee payer that is not repaid as given: the object with its two fields', async (t) => {
+  const s = new PlantedServer([rpcOk({ transaction: 't' })])
+  t.after(() => s.stop())
+  const c = createCarbium({ apiKey: KEY, endpoint: await s.start() })
+  const ask: SwapParams = { quote_id: '0'.repeat(32), user_pubkey: 'HA7t8N44QvoyGyLMYH7NhgiNFeVeUsYQGhtGgMPoQmKa', fee_payer: { key: 'cqVSBkuQq8HkkY81uuVbSJGMvV2YJ1inQawDdGjC9P8', repaid: false } }
+  await c.quote.swap(ask)
+  assert.deepEqual((JSON.parse(s.seen[0]!.body) as { params: unknown }).params, ask)
+  // @ts-expect-error a payer that is repaid is its key alone
+  const repaid: SwapParams = { ...ask, fee_payer: { key: 'a', repaid: true } }
+  assert.ok(repaid)
+})
+
 test('batch: answers come back in request order, per-element errors as { ok: false }', async (t) => {
   const s = new PlantedServer([
     (req) => {
