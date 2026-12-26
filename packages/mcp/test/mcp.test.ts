@@ -391,7 +391,7 @@ test('swap and DCA builds: exactly one upstream call each, one unsigned transact
   assert.deepEqual(door.seen.map((s) => `${s.method} ${s.url}`), ['POST /rpc', 'POST /dca/open'])
 })
 
-test('carbium_dca: a quote carries the number of buys without certified (they were dropped, and the SOL cost lacked the deposit), the signer of an opening comes back, and certified goes out only when it is set', async (t) => {
+test('carbium_dca: a quote carries the number of buys without certified (they were dropped, and the SOL cost lacked the deposit), the signer of an opening comes back, certified goes out only when it is set, and a quote with it but without cycles or owner is refused here', async (t) => {
   const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
   const base = await door.start()
   const { client, close } = await connect(doorUrls(base))
@@ -403,8 +403,13 @@ test('carbium_dca: a quote carries the number of buys without certified (they we
   assert.deepEqual((own.structuredContent as { result: { signer?: unknown } }).result.signer, { address: 's', certificate: 'Y2VydA==' })
   await dca({ ...order, certified: true })
   await dca({ ...order, certified: false })
-  for (const args of [{ owner: 'o', cycles: 2 }, { owner: 'o', cycles: 2, certified: true }, { owner: 'o', certified: true }, { owner: 'o' }]) assert.equal((await dca({ ...quote, ...args })).isError, undefined)
-  assert.deepEqual(door.seen.map((s) => (s.method === 'GET' ? s.url : (JSON.parse(s.body) as { certified?: boolean }).certified)), [undefined, true, undefined, ...['&cycles=2', '&certified=true&cycles=2', '&certified=true', ''].map((q) => '/dca/quote?inputMint=a&outputMint=b&amount=1&owner=o' + q)])
+  for (const args of [{ owner: 'o', cycles: 2 }, { owner: 'o', cycles: 2, certified: true }, { owner: 'o' }]) assert.equal((await dca({ ...quote, ...args })).isError, undefined)
+  for (const [args, missing] of [[{ ...quote, owner: 'o', certified: true }, /cycles \(with certified\)/], [{ ...quote, cycles: 2, certified: true }, /owner \(with certified\)/]] as const) {
+    const r = await dca(args)
+    assert.equal(r.isError, true)
+    assert.match(text(r), missing)
+  }
+  assert.deepEqual(door.seen.map((s) => (s.method === 'GET' ? s.url : (JSON.parse(s.body) as { certified?: boolean }).certified)), [undefined, true, undefined, ...['&cycles=2', '&certified=true&cycles=2', ''].map((q) => '/dca/quote?inputMint=a&outputMint=b&amount=1&owner=o' + q)])
 })
 
 test('carbium_swap refuses a quote whose minimum is under the slippage asked (it was handed on, and the build checked against it)', async (t) => {

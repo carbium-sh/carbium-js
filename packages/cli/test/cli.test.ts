@@ -465,7 +465,7 @@ test('ws tail --count prints exactly that many when more notifications arrive in
   assert.equal(ws.seen.length, 1, 'no connection for a bad count')
 })
 
-test('dca: a quote carries --cycles without --certified (they were dropped, and the SOL cost lacked the deposit), the signer of an opening comes back, and --certified goes out only when it is given', async (t) => {
+test('dca: a quote carries --cycles without --certified (they were dropped, and the SOL cost lacked the deposit), the signer of an opening comes back, --certified goes out only when it is given, and a quote with it but without --cycles or --owner is refused before any call', async (t) => {
   const { door: d, run } = await door(t)
   const open = ['dca', 'build', 'open', '--owner', 'o', '--in', 'a', '--out', 'b', '--cycles', '2', '--total', '10', '--frequency', 'daily', '--json']
   const own = await run(open, ENV)
@@ -475,6 +475,11 @@ test('dca: a quote carries --cycles without --certified (they were dropped, and 
   assert.deepEqual(bodies(d, 'POST', '/dca/open').map((b) => b['certified']), [undefined, true])
   const quote = ['dca', 'quote', 'a', 'b', '1']
   for (const more of [['--cycles', '2'], ['--cycles', '2', '--certified'], []]) assert.equal((await run([...quote, '--owner', 'o', ...more], ENV)).status, 0)
+  for (const short of [['--certified'], ['--certified', '--cycles', '2'], ['--certified', '--owner', 'o']]) {
+    const r = await run([...quote, ...short], ENV)
+    assert.equal(r.status, 2, short.join(' '))
+    assert.match(r.stderr, /--certified needs --cycles and --owner/)
+  }
   assert.deepEqual(d.seen.filter((s) => s.url.startsWith('/dca/quote')).map((s) => s.url), ['&cycles=2', '&certified=true&cycles=2', ''].map((q) => '/dca/quote?inputMint=a&outputMint=b&amount=1&owner=o' + q))
 })
 

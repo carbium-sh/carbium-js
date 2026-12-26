@@ -11,12 +11,13 @@ const num = (ctx: Ctx, name: string): number | undefined => (ctx.str(name) === u
 register([
   {
     path: ['dca', 'quote'], summary: 'a price for one DCA buy, the fee rate and the owner limits (keyless)', usage: '<inputMint> <outputMint> <amount>', access: 'keyless',
-    options: { 'slippage-bps': { type: 'string', value: '<n>', help: 'slippage in basis points' }, owner: { type: 'string', value: '<pubkey>', help: 'the owner, for its limits and the SOL cost' }, cycles: { type: 'string', value: '<n>', help: "number of buys: with --owner, the cost then counts the SOL deposit on the DCA's own signer" }, certified: { type: 'boolean', help: 'accepted and changes nothing' } },
+    options: { 'slippage-bps': { type: 'string', value: '<n>', help: 'slippage in basis points' }, owner: { type: 'string', value: '<pubkey>', help: 'the owner, for its limits and the SOL cost' }, cycles: { type: 'string', value: '<n>', help: "number of buys: with --owner, the cost then counts the SOL deposit on the DCA's own signer" }, certified: { type: 'boolean', help: 'accepted, needs --cycles and --owner, changes nothing else' } },
     run: async (ctx) => {
       const [inputMint, outputMint, amount] = ctx.positionals
       if (!inputMint || !outputMint || !amount) throw new CliError(EXIT.usage, 'usage: carbium dca quote <inputMint> <outputMint> <amount>')
-      const cycles = num(ctx, 'cycles')
-      return ctx.dca().quote({ inputMint, outputMint, amount, ...(num(ctx, 'slippage-bps') === undefined ? {} : { slippageBps: num(ctx, 'slippage-bps') as number }), ...(ctx.str('owner') ? { owner: ctx.str('owner') as string } : {}), ...(ctx.bool('certified') ? { certified: true } : {}), ...(cycles === undefined ? {} : { cycles }) })
+      const certified = ctx.bool('certified'), cycles = num(ctx, 'cycles')
+      if (certified && (cycles === undefined || !ctx.str('owner'))) throw new CliError(EXIT.usage, "--certified needs --cycles and --owner: without them the answer leaves the signer's deposit out")
+      return ctx.dca().quote({ inputMint, outputMint, amount, ...(num(ctx, 'slippage-bps') === undefined ? {} : { slippageBps: num(ctx, 'slippage-bps') as number }), ...(ctx.str('owner') ? { owner: ctx.str('owner') as string } : {}), ...(certified ? { certified } : {}), ...(cycles === undefined ? {} : { cycles }) })
     },
   },
   { path: ['dca', 'positions'], summary: 'the owner open positions (keyless)', usage: '<owner>', access: 'keyless', options: { after: { type: 'string', value: '<cursor>', help: 'the next value of the last answer' } }, run: async (ctx) => ctx.dca().positions(owner(ctx, 'usage: carbium dca positions <owner>'), ctx.str('after') ? { after: ctx.str('after') as string } : {}) },
