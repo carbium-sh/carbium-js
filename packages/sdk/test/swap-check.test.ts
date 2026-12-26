@@ -258,6 +258,7 @@ test('a tampered swap is refused before signing, each change for its own reason'
     ['a token account create that is not idempotent', clmm, (m) => { creates(m)[0]!.data = Uint8Array.from([0]) }, /an instruction a swap does not need/],
     ['a token account create paid by another account', clmm, (m) => { creates(m)[0]!.accountIndices![0] = 1 }, /an instruction a swap does not need/],
     ['the integrator create for another wallet', integrated, (m) => { const at = addKey(m, ATTACKER); creates(m).find((i) => i.accountIndices![2] !== 0)!.accountIndices![2] = at }, /an instruction a swap does not need/],
+    ['a second integrator create', integrated, (m) => { const i = m.instructions.findIndex((ix) => ix.data?.length === 1 && ix.accountIndices![2] !== 0); m.instructions.splice(i, 0, structuredClone(m.instructions[i]!)) }, /an instruction a swap does not need \(instruction 3\)/],
     ['an integrator fee for a wallet you did not name', integrated, () => {}, /an instruction a swap does not need/, { integrator: { account: ATTACKER, bps: integrator.bps } }],
     ['a priority price of 10^12 micro-lamports', clmm, (m) => le(m.instructions[1]!.data!, 1, 10n ** 12n, 8), /a priority fee over the cap/],
     ['a priority fee one lamport over your cap', clmm, () => {}, /a priority fee over the cap/, { maxPriorityLamports: fee - 1n }],
@@ -561,6 +562,10 @@ test('a tampered swap whose fee payer is not repaid is refused, each change for 
     ['a lend of 100 SOL', opens, (m) => le(router(m), 1, 100_000_000_000n, 8), /up to 10000\d{7} lamports from the fee payer, over 10000000/],
     ['version 1: a lend of 100 SOL', v1usdc, (m) => le(router(m), 1, 100_000_000_000n, 8), /up to 10000\d{7} lamports from the fee payer, over 10000000/],
     ['a total one lamport over your cap', opens, () => {}, new RegExp(`up to ${total} lamports from the fee payer, over ${total - 1n}`), { maxLamportsSpent: total - 1n }],
+    // The integrator's create, and a version 1 build's create and config fee, count in the total: 10,000, the fee, 2,000,000, 1,000,000.
+    ["a total with the integrator's create one lamport over your cap", integrated, () => {}, /up to 3014083 lamports from the fee payer, over 3014082/, { maxLamportsSpent: 3_014_082 }],
+    ['version 1: a total one lamport over your cap', v1usdc, () => {}, /up to 3032424 lamports from the fee payer, over 3032423/, { maxLamportsSpent: 3_032_423 }],
+    ['a second integrator create', integrated, (m) => { const i = m.instructions.findIndex((ix) => ix.data?.length === 1 && ix.accountIndices![2] !== 1); m.instructions.splice(i, 0, structuredClone(m.instructions[i]!)) }, /an instruction a swap does not need \(instruction 3\)/],
     ['a raised input', opens, (m) => le(router(m), 10, BigInt(opens.quote.srcAmountIn) + 1n, 8), /an input of \d+, not the quote's/],
     ['a floor one under the minimum', opens, (m) => le(router(m), 18, BigInt(opens.quote.minAmountOut) - 1n, 8), /a floor of \d+, under/],
     ['an integrator fee above the one asked', integrated, () => {}, /an integrator fee of 20 bps you did not ask for/, { integrator: { ...integrator, bps: 10 } }],
@@ -581,6 +586,7 @@ test('a tampered swap whose fee payer is not repaid is refused, each change for 
   }
   // At the cap a total passes. The create for pump.fun's recipient is refused in a build you pay for, for the same reason.
   assert.deepEqual(swapRefusals(opens.transaction, unpaid(opens, { maxLamportsSpent: total })), [])
+  for (const [f, most] of [[integrated, 3_014_083], [v1usdc, 3_032_424]] as const) assert.deepEqual(swapRefusals(close(wrap(f)), unpaid(f, { maxLamportsSpent: most })), [], f.name)
   const yours = open(clmm)
   owner(PUMP)(yours)
   assert.deepEqual(swapRefusals(close(yours), check(clmm)), ['an instruction a swap does not need (instruction 2)'])
@@ -625,6 +631,12 @@ test('a swap whose fee payer is not repaid, by its balances: the user moves by t
     token.preTokenBalances.push(held('5'))
     token.postTokenBalances.push(held('4'))
     assert.deepEqual(await balancesOf(f.transaction, token, unpaid(f)), [`the fee payer's ${ATTACKER} falls by 1`], f.name)
+    // Its wrapped SOL counts with its lamports.
+    const wsol = structuredClone(f.simulation), loss = 500_000_000 + wsol.preBalances[0]! - wsol.postBalances[0]!
+    if (f === opens) assert.equal(loss, 500_011_939)
+    wsol.preTokenBalances.push({ ...held('500000000'), mint: SOL })
+    wsol.postTokenBalances.push({ ...held('0'), mint: SOL })
+    assert.deepEqual(await balancesOf(f.transaction, wsol, unpaid(f)), [`the fee payer's ${SOL} falls by ${loss}`], f.name)
   }
 })
 
