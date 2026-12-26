@@ -22,7 +22,7 @@ const RUNTIME = process.env['CARBIUM_TEST_RUNTIME'] || process.execPath
 const POSIX = process.platform !== 'win32'
 
 interface SavedKey { value: string; prefix: string; keyId?: number }
-interface Saved { endpoint?: string; dashboard?: string; writes?: boolean; accountKey?: { value: string; prefix: string; access: string }; serviceKeys: Record<string, SavedKey>; defaultServiceKey?: string }
+interface Saved { endpoint?: string; dashboard?: string; writes?: boolean; accountKey?: { value: string; prefix: string; access: string; apiKeyId?: number; madeByCli?: boolean }; serviceKeys: Record<string, SavedKey>; defaultServiceKey?: string }
 type Answer = (path: string, method: string) => Response | undefined | Promise<Response | undefined>
 
 const key = (value: string, keyId?: number): SavedKey => ({ value, prefix: value.slice(0, 11), ...(keyId === undefined ? {} : { keyId }) })
@@ -56,7 +56,7 @@ function setup(t: { after(fn: () => void): void }, text: string, answer: Answer 
     throw new Error(`unexpected call: ${method} ${path}`)
   }
   /** With `typed`, the lines go in as from a pipe; with `tty`, one after the other as on a terminal that is asked. */
-  const run = async (args: string[], o: { env?: Record<string, string>; typed?: string; tty?: boolean } = {}): Promise<Run> => {
+  const run = async (args: string[], o: { env?: Record<string, string>; typed?: string; tty?: boolean; asked?: (question: string) => Promise<void> } = {}): Promise<Run> => {
     let stdout = ''
     let stderr = ''
     const stdin = Object.assign(new PassThrough(), { isTTY: Boolean(o.tty) })
@@ -66,7 +66,7 @@ function setup(t: { after(fn: () => void): void }, text: string, answer: Answer 
       stdout: (s) => void (stdout += s),
       stderr: (s) => {
         stderr += s
-        if (o.tty && /(: |\[y\/N\] )$/.test(s)) setImmediate(() => stdin.write(lines.shift() + '\n'))
+        if (o.tty && /(: |\[y\/N\] )$/.test(s)) void Promise.resolve(o.asked?.(s)).then(() => setImmediate(() => stdin.write(lines.shift() + '\n')))
       },
       env: { CARBIUM_CONFIG_DIR: dir, CARBIUM_NO_UPDATE_NOTIFIER: '1', ...o.env },
       fetch: fetch as typeof globalThis.fetch,
@@ -450,6 +450,17 @@ test('a name that is taken while the service is asked keeps its key, and the new
   }
 })
 
+test('a --save-as name that is taken while keys rotate asks the service keeps its key', async (t) => {
+  const s = setup(t, file1(saved({ old: key(OLD, 17) }, 'old')), async (path) => {
+    if (path.endsWith('/rotate')) assert.equal((await s.run(['keys', 'save', 'ci'], { typed: GOOD + '\n' })).code, 0)
+    return undefined
+  })
+  const r = await s.run(['keys', 'rotate', '17', '--save-as', 'ci', '-y'])
+  assert.deepEqual([r.code, r.stderr], [0, 'note: another command has just saved a key as ci, so key 17 is stored as key-17\nnote: key 17 is stored as key-17 now, no longer as old\n'])
+  assert.deepEqual(s.names(), { ci: GOOD, 'key-17': FRESH })
+  assert.equal(s.read().defaultServiceKey, 'key-17')
+})
+
 test('keys save asks before it puts a key in the place of another one, and --yes answers', async (t) => {
   const text = file1(saved({ good: key(GOOD, 18) }, 'good'))
   const s = setup(t, text)
@@ -464,6 +475,7 @@ test('keys save asks before it puts a key in the place of another one, and --yes
   }
   assert.equal(readFileSync(s.file, 'utf8'), text)
   assert.equal((await s.run(['keys', 'save', 'good'], { typed: GOOD + '\n' })).code, 0, 'the same key again is no question')
+  assert.equal(s.read().serviceKeys['good']?.keyId, 18, 'and keeps its id')
   const yes = await s.run(['keys', 'save', 'good', '--yes', '--json'], { typed: OLD + '\n' })
   assert.deepEqual([yes.code, JSON.parse(yes.stdout)], [0, { name: 'good', prefix: 'c_serv_OLDP', default: true }])
   assert.deepEqual(s.names(), { good: OLD })
@@ -485,6 +497,19 @@ const signIn = (value: unknown): Answer => (path, method) => {
 }
 const LOGIN = ['login', '--email', 'a@b.c', '--json']
 
+test('keys save stops when another command takes the name while it asks', async (t) => {
+  const third = 'c_serv_' + 'THIRPLANTED000000000000'
+  for (const [name, question, typed, by, prefix] of [['ci', /Service key/, OLD, GOOD, 'c_serv_GOOD'], ['good', /replace it/, `${OLD}\ny`, third, 'c_serv_THIR']] as const) {
+    const s = setup(t, file1(saved({ good: key(GOOD, 18) }, 'good')))
+    const r = await s.run(['keys', 'save', name], { typed, tty: true, asked: async (q) => {
+      if (question.test(q)) assert.equal((await s.run(['keys', 'save', name, '-y'], { typed: by + '\n' })).code, 0)
+    } })
+    assert.equal(r.code, 2, r.stderr)
+    assert.ok(r.stderr.endsWith(`carbium: another command has just saved a key as ${name} (${prefix}), so nothing was changed\n  what to do: use another name, or run this again to replace it\n`), r.stderr)
+    assert.equal(s.names()[name], by)
+  }
+})
+
 test('a sign-in stores its service key under key-<id> when the name default holds another key', async (t) => {
   const s = setup(t, file1(saved({ default: key(GOOD) }, 'default')), signIn(FRESH))
   for (const _again of [1, 2]) {
@@ -500,6 +525,123 @@ test('a sign-in stores its service key under key-<id> when the name default hold
     const own = setup(t, file1(saved({ default: held }, 'default')), signIn(FRESH))
     assert.equal((await own.run(LOGIN, { typed: '123456\n' })).code, 0)
     assert.deepEqual(own.names(), { default: FRESH })
+  }
+})
+
+const MINTED = 'c_acct_' + 'MINTPLANTED00000000000'
+const minted = (raw: unknown, id = 50): Response => Response.json({ api_key_id: id, raw_key: raw, access: 'read', expires_at: null })
+const cliKey = (value: string, apiKeyId: number): Saved['accountKey'] => ({ value, prefix: value.slice(0, 11), access: 'full', apiKeyId, madeByCli: true })
+
+test('a sign-in stores the new account key first and only then revokes the one before', async (t) => {
+  const s = setup(t, file1({ ...saved({}), accountKey: cliKey(ACCOUNT, 7) }), (path, method) => {
+    if (path === '/v1/account/api-keys') return minted(MINTED)
+    if (method === 'DELETE') {
+      assert.equal(s.read().accountKey?.value, MINTED, 'stored before the old one ends')
+      return Response.json({ revoked: true })
+    }
+    return signIn(FRESH)(path, method)
+  })
+  const r = await s.run(LOGIN, { typed: '123456\n' })
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(s.calls.filter((c) => c.includes('api-keys')), ['POST /v1/account/api-keys', 'DELETE /v1/account/api-keys/7'])
+})
+
+test('a sign-in that gets no valid account key, or none because five are live, changes nothing and revokes nothing', async (t) => {
+  const text = file1({ ...saved({}), accountKey: cliKey(ACCOUNT, 7) })
+  const full = Response.json({ error: 'conflict', message: 'account API key limit reached (5)' }, { status: 409 })
+  const invalid = /the service answered with no valid account key, so nothing was stored\n {2}what to do: sign in again/
+  for (const [answer, message] of [
+    ...['', 'maintenance', FRESH, `${MINTED}\nEVIL=1`, [MINTED], undefined].map((raw) => [minted(raw), invalid] as const),
+    [new Response('<html></html>'), invalid],
+    [full, /the service made no new account key: account API key limit reached \(5\); nothing was changed\n {2}what to do: an account holds five live account keys, so revoke one on the carbium\.sh ACCOUNT page and sign in again\n$/],
+  ] as const) {
+    const s = setup(t, text, (path, method) => (path === '/v1/account/api-keys' ? answer : signIn(FRESH)(path, method)))
+    const r = await s.run(LOGIN, { typed: '123456\n' })
+    assert.deepEqual([r.code, r.stdout], [1, ''], r.stderr)
+    assert.match(r.stderr, message)
+    assert.equal(readFileSync(s.file, 'utf8'), text)
+    assert.deepEqual(s.calls.filter((c) => c.startsWith('DELETE')), [])
+  }
+})
+
+test('a sign-in stops before the code is mailed or the wallet asked when the profile cannot be written', async (t) => {
+  const s = setup(t, '')
+  rmSync(s.file)
+  mkdirSync(s.file)
+  for (const args of [LOGIN, ['login', '--wallet', '1'.repeat(32)]]) {
+    const r = await s.run([...args, '--dashboard', 'http://127.0.0.1'], { typed: '123456\n' })
+    assert.equal(r.code, 2, r.stderr)
+    assert.match(r.stderr, /cannot write the profile .*EISDIR.*\n {2}no sign-in was started/)
+  }
+  assert.deepEqual(s.calls, [])
+})
+
+test('a sign-in whose new account key cannot be stored after all revokes that one, keeps the one before and says so', async (t) => {
+  for (const [ok, end] of [[true, 'it was revoked again'], [false, 'it was not revoked either']] as const) {
+    const s = setup(t, file1({ ...saved({}), accountKey: cliKey(ACCOUNT, 7) }), (path, method) => {
+      if (method === 'DELETE') return ok ? Response.json({}) : Response.json({ error: 'internal', message: 'no' }, { status: 500 })
+      if (path !== '/v1/account/api-keys') return signIn(FRESH)(path, method)
+      writeFileSync(s.file, 'not json')
+      return minted(MINTED)
+    })
+    const r = await s.run(LOGIN, { typed: '123456\n' })
+    assert.equal(r.code, 1)
+    assert.match(r.stderr, /the profile could not be written \(.*\), so the new account key c_acct_MINT is not stored; /)
+    assert.ok(r.stderr.includes(end), r.stderr)
+    assert.deepEqual(s.calls.filter((c) => c.startsWith('DELETE')), ['DELETE /v1/account/api-keys/50'])
+    assert.equal(readFileSync(s.file, 'utf8'), 'not json')
+  }
+})
+
+test('two sign-ins at once: the key the other one stored is revoked, or named when it came at the last moment', async (t) => {
+  const other = 'c_acct_' + 'OTHRPLANTED00000000000'
+  const store = (file: string): void => writeFileSync(file, file1({ ...saved({}), accountKey: cliKey(other, 50) }))
+  for (const [when, revoked, note] of [['/v1/login/pin/verify', 50, ''], ['/v1/account/api-keys', 7, 'note: another sign-in stored the account key c_acct_OTHR meanwhile; this one took its place, and that key still works\n  what to do: revoke it on the carbium.sh ACCOUNT page if nobody uses it\n']] as const) {
+    const s = setup(t, file1({ ...saved({}), accountKey: cliKey(ACCOUNT, 7) }), (path, method) => {
+      if (method === 'DELETE') return Response.json({})
+      if (path === when) store(s.file)
+      return path === '/v1/account/api-keys' ? minted(MINTED, 51) : signIn(FRESH)(path, method)
+    })
+    const r = await s.run(LOGIN, { typed: '123456\n' })
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(s.read().accountKey?.value, MINTED)
+    assert.deepEqual(s.calls.filter((c) => c.startsWith('DELETE')), [`DELETE /v1/account/api-keys/${revoked}`])
+    assert.equal(r.stderr.includes('meanwhile'), note !== '')
+    assert.ok(r.stderr.includes(note), r.stderr)
+  }
+})
+
+test('a pasted key of a wrong form is refused by the same rule as the answers of the service', async (t) => {
+  const s = setup(t, file1(saved({})))
+  for (const [args, typed] of [[['keys', 'save', 'x'], 'c_serv_' + 'x'.repeat(201)], [['login', '--key'], 'c_acct_' + 'x'.repeat(201)]] as const) assert.equal((await s.run([...args], { typed: typed + '\n' })).code, 2)
+  assert.deepEqual(s.calls, [])
+})
+
+test('new keys that come without an id are each kept under a name of their own', async (t) => {
+  const s = setup(t, file1(saved({ good: key(GOOD) }, 'good')), (path, method) => (path === '/v1/keys' && method === 'POST' ? Response.json({ name: 'ci', raw_key: [FRESH, OLD][made++] }) : undefined))
+  let made = 0
+  for (const name of ['key-new', 'key-new-2']) {
+    const r = await s.run(['keys', 'create', '--json'])
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(JSON.parse(r.stdout), { keyId: null, name: 'ci', prefix: made === 1 ? 'c_serv_FRES' : 'c_serv_OLDP', savedAs: name, default: false })
+    assert.equal(r.stderr, 'note: the service sent no id with this key\n  what to do: carbium keys list shows it; keys rotate, revoke and delete take the id\n')
+  }
+  assert.deepEqual(s.names(), { good: GOOD, 'key-new': FRESH, 'key-new-2': OLD })
+})
+
+test('a webhook secret is stored only when it has the form of one', async (t) => {
+  for (const args of [['webhooks', 'rotate', '3', '-y'], ['webhooks', 'create', '--key-id', '1', '--url', 'https://h.test/x', '--address', 'a']]) {
+    for (const [answer, ok] of [[new Response('<html></html>'), false], [Response.json({ webhook: { webhook_id: 3 } }), false], [Response.json({ secret: 'maintenance' }), false], [Response.json({ webhook: { webhook_id: 3 }, secret: 'whsec_' + 'MfKQ/r8GKYqrTwjUPD8ILPZIo2LaLaS+' + '=' }), true]] as const) {
+      const s = setup(t, file1(saved({})), (path) => (path === '/v1/api-key' ? Response.json({ access: 'full', scopes: ['webhooks:write'] }) : answer))
+      const out = join(s.dir, 'hook.secret')
+      const r = await s.run([...args, '--secret-file', out])
+      assert.equal(r.code, ok ? 0 : 1, r.stderr)
+      if (ok) assert.match(readFileSync(out, 'utf8'), /^whsec_.*=\n$/)
+      else {
+        assert.match(r.stderr, /^carbium: the service answered with no valid webhook secret, so nothing was stored\n/)
+        assert.deepEqual(readdirSync(s.dir), ['credentials.json'])
+      }
+    }
   }
 })
 

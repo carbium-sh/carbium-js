@@ -44,6 +44,10 @@ async function withSecretFile<T extends { secret: string }>(ctx: Ctx, path: stri
     file.discard()
     throw e
   }
+  if (typeof r?.secret !== 'string' || !/^whsec_[A-Za-z0-9+/]{8,200}={0,2}$/.test(r.secret)) {
+    file.discard()
+    throw new CliError(EXIT.service, 'the service answered with no valid webhook secret, so nothing was stored', 'what to do: carbium webhooks list shows the webhook; carbium webhooks rotate <id> --secret-file <new path> makes a new secret')
+  }
   ctx.rememberSecret(r.secret)
   try {
     file.write(r.secret)
@@ -145,7 +149,7 @@ register([
         throw e
       }
       const where = storeServiceKey(ctx, made?.raw_key, made?.key_id, { scope, saveAs: name, secret })
-      return { keyId: made.key_id, name: made.name, ...where }
+      return { keyId: where['keyId'], name: made.name, ...where }
     },
   },
   {

@@ -76,7 +76,8 @@ carbium usage
 `~/.config/carbium/credentials.json` (mode 600; `%APPDATA%\carbium` on Windows), and never keeps the session. Writes are
 off until `carbium login --full`, `carbium config set writes true`, or `--allow-writes` for one run. A write with a
 read-only key is refused after one read of the key's own access, before any change. When the name `default` holds another
-service key, that one stays and the new one is stored as `key-<id>`.
+service key, that one stays and the new one is stored as `key-<id>`. A new sign-in stores its account key first and then
+revokes the one the CLI made before; an account holds five live ones, so with five a new sign-in stops until you revoke one.
 
 ## Commands
 
