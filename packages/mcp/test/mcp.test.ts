@@ -289,17 +289,17 @@ test('a quote refused as too small carries the error data the guide acts on and 
   assert.deepEqual(await data({}), { code: 'dust_amount', why: 'out_within_rounding', min_out_atoms: 11, min_amount_in: 612597353645 }, 'no usd, no USD values')
 })
 
-test('a quote takes 32 venue families, the signing wallet and xmm: the pin, user_pubkey and xmm reach the service, feeSkipped comes back, and 33 labels are refused before any request', async (t) => {
+test('a quote takes 64 venue families, the signing wallet and xmm: the pin, user_pubkey and xmm reach the service, feeSkipped comes back, and 65 labels are refused before any request', async (t) => {
   const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
   const base = await door.start()
   const { client, close } = await connect({ apiKey: SERVICE, ...doorUrls(base) })
   t.after(async () => { await close(); await door.stop() })
-  const dex = Array.from({ length: 32 }, (_, i) => `v${i}`)
+  const dex = Array.from({ length: 64 }, (_, i) => `v${i}`)
   const r = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1', dex, user_pubkey: 'w', xmm: 0 } })
   assert.equal(r.isError, undefined, text(r))
   assert.deepEqual((JSON.parse(door.seen[0]!.body) as { params: unknown }).params, { src_mint: 'a', dst_mint: 'b', amount_in: '1', slippage_bps: 50, dex, user_pubkey: 'w', xmm: 0 })
   assert.equal((r.structuredContent as { result: { feeSkipped?: string } }).result.feeSkipped, 'waived')
-  const over = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1', dex: [...dex, 'v32'] } })
+  const over = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1', dex: [...dex, 'v64'] } })
   assert.equal(over.isError, true)
   assert.match(text(over), /Input validation error: Invalid arguments for tool carbium_swap/)
   assert.equal(door.seen.length, 1, 'the refused call sent nothing')
