@@ -156,7 +156,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
     annotations: BUILD,
   }, guard(async (a) => {
     switch (a.action) {
-      case 'quote': return dca.quote({ inputMint: need(a.inputMint, 'inputMint'), outputMint: need(a.outputMint, 'outputMint'), amount: need(a.amount, 'amount'), ...(a.slippageBps === undefined ? {} : { slippageBps: a.slippageBps }), ...(a.owner ? { owner: a.owner } : {}), ...(a.cycles === undefined ? {} : { cycles: a.cycles }), ...(a.certified ? { certified: true } : {}) })
+      case 'quote': return dca.quote({ inputMint: need(a.inputMint, 'inputMint'), outputMint: need(a.outputMint, 'outputMint'), amount: need(a.amount, 'amount'), ...(a.slippageBps === undefined ? {} : { slippageBps: a.slippageBps }), ...(a.owner ? { owner: a.owner } : {}), ...(a.certified ? { certified: true } : {}), ...(a.cycles === undefined ? {} : { cycles: a.cycles }) })
       case 'positions': return dca.positions(need(a.owner, 'owner'), a.after ? { after: a.after } : {})
       case 'history': return dca.history(need(a.owner, 'owner'), a.after ? { after: a.after } : {})
       case 'position': return dca.position(need(a.address, 'address'), a.openedSlot === undefined ? {} : { openedSlot: a.openedSlot })

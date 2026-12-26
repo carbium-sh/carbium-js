@@ -16,7 +16,7 @@ register([
       const [inputMint, outputMint, amount] = ctx.positionals
       if (!inputMint || !outputMint || !amount) throw new CliError(EXIT.usage, 'usage: carbium dca quote <inputMint> <outputMint> <amount>')
       const cycles = num(ctx, 'cycles')
-      return ctx.dca().quote({ inputMint, outputMint, amount, ...(num(ctx, 'slippage-bps') === undefined ? {} : { slippageBps: num(ctx, 'slippage-bps') as number }), ...(ctx.str('owner') ? { owner: ctx.str('owner') as string } : {}), ...(cycles === undefined ? {} : { cycles }), ...(ctx.bool('certified') ? { certified: true } : {}) })
+      return ctx.dca().quote({ inputMint, outputMint, amount, ...(num(ctx, 'slippage-bps') === undefined ? {} : { slippageBps: num(ctx, 'slippage-bps') as number }), ...(ctx.str('owner') ? { owner: ctx.str('owner') as string } : {}), ...(ctx.bool('certified') ? { certified: true } : {}), ...(cycles === undefined ? {} : { cycles }) })
     },
   },
   { path: ['dca', 'positions'], summary: 'the owner open positions (keyless)', usage: '<owner>', access: 'keyless', options: { after: { type: 'string', value: '<cursor>', help: 'the next value of the last answer' } }, run: async (ctx) => ctx.dca().positions(owner(ctx, 'usage: carbium dca positions <owner>'), ctx.str('after') ? { after: ctx.str('after') as string } : {}) },
