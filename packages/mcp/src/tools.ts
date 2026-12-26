@@ -2,7 +2,7 @@ import { createCarbium, CarbiumAccount, CarbiumDca, CarbiumTokens, LIMITS, METHO
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { DEFAULT_DOCS_URLS, DocsIndex } from './docs.ts'
-import { dataResult, errorResult, failure, Redactor } from './guard.ts'
+import { DEFAULT_LIMIT, dataResult, errorResult, failure, Redactor } from './guard.ts'
 import { quotePlane } from './quotes.ts'
 import { VERSION } from './version.ts'
 
@@ -79,6 +79,12 @@ export function checkCost(method: string, params: unknown[], confirm: boolean): 
     default:
       return { params: p }
   }
+}
+
+/** Asks a paged list for no more rows than the answer shows, so the service's cursor stands after the last one shown. */
+function asShown(config: Record<string, unknown>, shown = DEFAULT_LIMIT): Record<string, unknown> {
+  const limit = config['limit'] ?? shown
+  return { ...config, limit: typeof limit === 'number' ? Math.min(limit, shown) : limit }
 }
 
 const SCOPE_FOR_WRITE: Record<string, string> = { webhook_pause: 'webhooks:write', webhook_resume: 'webhooks:write', webhook_test: 'webhooks:write', key_caps: 'keys:write', key_limits: 'keys:write', key_scope: 'keys:write', key_allowlist: 'keys:write', module_enable_free: 'modules:write' }
@@ -190,13 +196,14 @@ export function createServer(options: ServerOptions = {}): McpServer {
     server.registerTool('carbium_rpc', {
       title: 'Solana JSON-RPC read',
       description: options.apiKey
-        ? `Any served Solana JSON-RPC read method on services.carbium.sh, with positional params as in the Solana docs. Methods: ${rpcMethods.join(', ')}. Not offered: sendTransaction. Costly shapes (token scans without a mint, full getBlock) need confirm_cost: true and state their cost; getTransactionsForAddress limit is capped (10 full, else 100). BEST FOR: balances, accounts, blocks, transactions, fees, cluster facts. PREFER carbium_das for NFT and token lists.`
+        ? `Any served Solana JSON-RPC read method on services.carbium.sh, with positional params as in the Solana docs. Methods: ${rpcMethods.join(', ')}. Not offered: sendTransaction. Costly shapes (token scans without a mint, full getBlock) need confirm_cost: true and state their cost; getTransactionsForAddress limit is capped (10 full, else 100) and never above this tool's limit (the rows shown: default 20, at most 100). BEST FOR: balances, accounts, blocks, transactions, fees, cluster facts. PREFER carbium_das for NFT and token lists.`
         : `The Solana JSON-RPC read methods services.carbium.sh answers with no key, with positional params as in the Solana docs. Methods: ${rpcMethods.join(', ')}. No CARBIUM_KEY is set: ${PUBLIC_LIMIT}; set CARBIUM_KEY (a free key from carbium.sh) for every read method. BEST FOR: cluster facts (slot, block height, epoch, latest blockhash, version, health).`,
       inputSchema: z.object({ method: z.enum(rpcMethods as [string, ...string[]]), params: z.array(z.unknown()).max(8).optional(), confirm_cost: z.boolean().optional(), limit: z.number().int().min(1).max(100).optional() }),
       annotations: READ,
     }, async (a) => {
       const gate = checkCost(a.method, a.params ?? [], a.confirm_cost === true)
       if (gate.refused) return errorResult(redactor, gate.refused, { method: a.method })
+      if (a.method === 'getTransactionsForAddress') gate.params[1] = asShown(obj(gate.params[1]), a.limit)
       try {
         const fn = (carbium.rpc as unknown as Record<string, (...p: unknown[]) => Promise<unknown>>)[a.method]
         if (!fn) return errorResult(redactor, `${a.method} is not a served method`)
@@ -208,13 +215,13 @@ export function createServer(options: ServerOptions = {}): McpServer {
 
     if (options.apiKey) server.registerTool('carbium_das', {
       title: 'Digital Asset Standard reads',
-      description: `NFT and token data from Carbium's DAS index (Helius field names), 1 credit per call. Methods: ${DAS_METHODS.join(', ')}. params is one object (for example { id } for getAsset, { ownerAddress, limit } for getAssetsByOwner, { owner, mint } for getTokenAccounts). Page by cursor. BEST FOR: what a wallet holds, an asset's metadata, token holders.${io ? ' PREFER carbium_tokens for names and logos of fungible tokens.' : ''}`,
+      description: `NFT and token data from Carbium's DAS index (Helius field names), 1 credit per call. Methods: ${DAS_METHODS.join(', ')}. params is one object (for example { id } for getAsset, { ownerAddress, limit } for getAssetsByOwner, { owner, mint } for getTokenAccounts). Page by cursor. This tool's limit (default 20, at most 100) is how many rows an answer shows, and no more are asked for. BEST FOR: what a wallet holds, an asset's metadata, token holders.${io ? ' PREFER carbium_tokens for names and logos of fungible tokens.' : ''}`,
       inputSchema: z.object({ method: z.enum(DAS_METHODS as [string, ...string[]]), params: z.record(z.string(), z.unknown()), limit: z.number().int().min(1).max(100).optional() }),
       annotations: READ,
     }, guard(async (a) => {
       const fn = (carbium.das as unknown as Record<string, (p: unknown) => Promise<unknown>>)[a.method]
       if (!fn) throw new Error(`${a.method} is not a served method`)
-      return fn(a.params)
+      return fn(/^getAsset(s|Batch)?$/.test(a.method) ? a.params : asShown(a.params, a.limit)) // these three take ids, no limit
     }, { limit: (a) => a.limit }))
 
     server.registerTool('carbium_swap', {
