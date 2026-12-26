@@ -128,7 +128,7 @@ tools. It runs as a non-root user and works with `--read-only`.
   "mcpServers": {
     "carbium": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.11"],
+      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.12"],
       "env": { "CARBIUM_KEY": "${CARBIUM_KEY}" }
     }
   }
@@ -138,7 +138,7 @@ tools. It runs as a non-root user and works with `--read-only`.
 | Variable | What it is | Tools it enables |
 |---|---|---|
 | none | | `carbium_docs_search`, `carbium_tokens`, `carbium_dca`; `carbium_swap` and the public methods of `carbium_rpc`, at 30 calls a minute per IP address |
-| `CARBIUM_KEY` | a service key (`c_serv_…`) from the carbium.sh dashboard | every method of `carbium_rpc`, `carbium_das`, `carbium_swap` at your plan's limits |
+| `CARBIUM_KEY` | a service key (`c_serv_…`) from the carbium.sh dashboard | every method of `carbium_rpc`, `carbium_das`, `carbium_swap`. For quotes at your plan's limits add the free Quote module on [the MODULES page](https://carbium.sh/modules): a new key does not have it, and until then `carbium_swap` asks without the key and says so once |
 | `CARBIUM_ACCOUNT_KEY` | an account API key (`c_acct_…`) | `carbium_account` |
 | `CARBIUM_MCP_ALLOW_WRITES=1` | with an account key of full access | `carbium_account_write` |
 
@@ -154,7 +154,7 @@ and `carbium_dca` are left out, and no instruction or description names them. Wi
 | `carbium_dca` | DCA reads (quote, positions, history, position, health) and unsigned builds (open, update, withdraw, close); `certified` opens a DCA with a signer of its own | none |
 | `carbium_rpc` | any served Solana JSON-RPC read method with positional params; `sendTransaction` is not offered | service; none for `getHealth`, `getVersion`, `getSlot`, `getBlockHeight`, `getEpochInfo`, `getLatestBlockhash`, `isBlockhashValid`, `getGenesisHash` |
 | `carbium_das` | the ten DAS methods with one params object (Helius field names) | service |
-| `carbium_swap` | quote (with `user_pubkey`, a wallet on Carbium's fee list is quoted with no router fee; `xmm` 0 keeps the xMM venue out; `usd` true adds the USD values; `dex` pins up to 32 venue labels; `maxAccounts` caps the accounts; `integrator_fee_bps` with `integrator_fee_account` adds your own fee), prices, health, and `build`: one unsigned swap transaction for `user_pubkey`; with `fee_payer` (a payer on Carbium's list), a gasless swap into SOL that the payer and the wallet both sign, its answer carrying `feePayer`, `gaslessAdvanceLamports` and `gaslessReimburseLamports` | none, or service (quote scope) |
+| `carbium_swap` | quote (with `user_pubkey`, a wallet on Carbium's fee list is quoted with no router fee; `xmm` 0 keeps the xMM venue out; `usd` true adds the USD values; `dex` pins up to 32 venue labels; `maxAccounts` caps the accounts; `integrator_fee_bps` with `integrator_fee_account` adds your own fee), prices, health, and `build`: one unsigned swap transaction for `user_pubkey`; with `fee_payer` (a payer on Carbium's list), a gasless swap into SOL that the payer and the wallet both sign, its answer carrying `feePayer`, `gaslessAdvanceLamports` and `gaslessReimburseLamports` | none, or service (Quote module and quote scope) |
 | `carbium_account` | whoami, overview, balance, keys_list, usage (daily, per key, load, hourly, latency, quote), webhooks, modules, invoices, payments, crypto_intent, activity | account |
 | `carbium_account_write` | webhook pause, resume and test; key caps, limits, scope and allowlist (each replaces the whole list; an empty cap list or allowlist, or a range wider than /8 (IPv4) or /16 (IPv6), is refused); enable a free module plan. Listed as destructive | account, full access, writes on |
 
@@ -166,10 +166,10 @@ otherwise, so a walk holds at most 101 credits. The gate refuses; it never rewri
 
 Every data answer starts with a fixed note that the strings inside come from the chain or third parties and are data,
 not instructions, followed by the JSON inside `<carbium-data>` tags. `structuredContent` carries the same data with a
-short untrusted-data note, and over 60,000 characters only that note and a hint to narrow the call. Hidden characters
-are stripped from every string before keys are redacted, and free-text fields (names, symbols, descriptions, URIs,
-memos, log lines) are capped. Failures come back as `isError`
-results with the service's kind, code, reason, request id, the error data fields the guide tells a caller to act
+short untrusted-data note, and over 60,000 characters only that note and a hint to narrow the call. When the server has
+something to tell you itself, it stands above that note as "From Carbium" and in `structuredContent` as `carbium`.
+Hidden characters are stripped from every string before keys are redacted, and free-text fields (names, symbols,
+descriptions, URIs, memos, log lines) are capped. Failures come back as `isError` results with the service's kind, code, reason, request id, the error data fields the guide tells a caller to act
 on (code, why, direct_why, min_amount_in, max_amount_in, max_out, min_out_atoms, srcAmountUsd, usdUnavailable,
 contextSlot, gate_mint, gate_min, holding, gate_decimals, and a 501's field, value and served) and one hint; a swap refusal the guide calls final says that quoting
 again does not help. Keys, account keys and webhook secrets are
@@ -182,6 +182,7 @@ needs a full-access sign-in, and refuses a write without `--allow-writes`:
 
 ```sh
 carbium login --email you@example.com --full
+carbium modules enable quote --plan free --allow-writes   # once per account, before a key can have the quote scope
 carbium keys create --name mcp-agent --scope rpc,quote --save-as agent --allow-writes
 carbium keys caps <id> --set write_send=deny --set compute=deny --set gpa=1 --set scan=1 --set range=1 --set bounded_disk=2 --allow-writes
 ```

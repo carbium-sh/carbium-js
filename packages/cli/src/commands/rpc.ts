@@ -113,7 +113,7 @@ const rpcCommands: Command[] = [
       if (user !== undefined && !isPublicKey(user)) throw new CliError(EXIT.usage, '--user-pubkey must be a base58 32-byte public key')
       if (xmm !== undefined && xmm !== '0' && xmm !== '1') throw new CliError(EXIT.usage, '--xmm must be 0 or 1')
       const asked: QuoteParams = { src_mint: src, dst_mint: dst, amount_in: amount, slippage_bps: Number(ctx.str('slippage-bps') ?? 50), ...(dex ? { dex: dex.split(',') } : {}), ...(txv ? { txVersion: Number(txv) as 0 | 1 } : {}), ...(user ? { user_pubkey: user } : {}), ...(xmm ? { xmm: Number(xmm) as 0 | 1 } : {}), ...(ctx.bool('usd') ? { usd: true } : {}) }
-      const quote = await ctx.carbium().quote.quote(asked)
+      const quote = await ctx.quotes.ask((c) => c.quote.quote(asked))
       const why = quoteRefusals(quote, asked)
       if (why.length) throw new CliError(EXIT.service, `not used: the service answered ${why.join('; ')}`)
       return quote
@@ -128,7 +128,7 @@ const rpcCommands: Command[] = [
       const cu = ctx.str('cu-price')
       const payer = ctx.str('fee-payer')
       if (payer !== undefined && !isPublicKey(payer)) throw new CliError(EXIT.usage, '--fee-payer must be a base58 32-byte public key')
-      const built = await ctx.carbium().quote.swap({ quote_id, user_pubkey, ...(cu ? { compute_unit_price_micro_lamports: Number(cu) } : {}), ...(payer ? { fee_payer: payer } : {}) })
+      const built = await ctx.quotes.ask((c) => c.quote.swap({ quote_id, user_pubkey, ...(cu ? { compute_unit_price_micro_lamports: Number(cu) } : {}), ...(payer ? { fee_payer: payer } : {}) }))
       const out = ctx.str('out')
       if (out) {
         const { writeFileSync } = await import('node:fs')
@@ -138,7 +138,7 @@ const rpcCommands: Command[] = [
       return built
     },
   },
-  { path: ['prices'], summary: 'USD prices and TVL for up to 64 mints', usage: '<mint...>', access: 'public', run: async (ctx) => { if (!ctx.positionals.length) throw new CliError(EXIT.usage, 'usage: carbium prices <mint...>'); return ctx.carbium().quote.prices({ mints: ctx.positionals }) } },
+  { path: ['prices'], summary: 'USD prices and TVL for up to 64 mints', usage: '<mint...>', access: 'public', run: async (ctx) => { if (!ctx.positionals.length) throw new CliError(EXIT.usage, 'usage: carbium prices <mint...>'); return ctx.quotes.ask((c) => c.quote.prices({ mints: ctx.positionals })) } },
   {
     path: ['health'], summary: 'the door (getHealth) and the quote plane (health) in one answer', access: 'public',
     run: async (ctx) => {
@@ -146,7 +146,10 @@ const rpcCommands: Command[] = [
       const t0 = Date.now()
       const rpc = await c.rpc.getHealth()
       const rpcMs = Date.now() - t0
-      const quote = await c.quote.health().catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }))
+      const quote = await ctx.quotes.ask((q) => q.quote.health()).catch((e: unknown) => {
+        ctx.noteNoQuotes() // the answer below holds only the last error, the one of the call without the key
+        return { error: e instanceof Error ? e.message : String(e) }
+      })
       return { rpc, rpcMs, quote }
     },
   },

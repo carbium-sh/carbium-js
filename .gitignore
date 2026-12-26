@@ -20,6 +20,7 @@
 !/packages/*/package.json
 !/packages/*/README.md
 !/packages/*/LICENSE
+!/packages/*/THIRD-PARTY.txt
 !/packages/*/tsconfig*.json
 !/packages/*/tsdown.config.ts
 !/packages/*/server.json

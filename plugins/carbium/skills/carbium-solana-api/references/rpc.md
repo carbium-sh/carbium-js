@@ -86,7 +86,7 @@ Credits: 1 per call, except:
 | getSignatureStatuses | 1 per call (up to 256 signatures); with `searchTransactionHistory: true`, 1 per signature |
 | getTokenAccountsByOwner, getTokenAccountsByDelegate | 1 for up to 20 rows, then +1 per row (10,000 rows = 9,981) |
 | getTransactionsForAddress | 1 for one descending page of signatures with no filter; any other call is a walk (see History) |
-| quote, swap, prices, health | 0 (the quote plan meters them; see [Quote and router](https://carbium.sh/skill/quote.md)) |
+| quote, swap, prices, health | 0 (the quote plan meters them; only the live price stream, `priceSubscribe` on WebSocket, costs credits: free to open, 20 per MiB sent; see [Quote and router](https://carbium.sh/skill/quote.md)) |
 
 ### Not served, refused or absent
 

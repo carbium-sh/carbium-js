@@ -53,12 +53,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/assets" && cd "$RUNNER_TEMP/assets"
           gh release download "$TAG"
-          want=(SHA256SUMS install.sh Carbium.CLI.yaml Carbium.CLI.installer.yaml Carbium.CLI.locale.en-US.yaml carbium-darwin-arm64 carbium-darwin-x64 carbium-linux-arm64 carbium-linux-arm64-musl carbium-linux-x64 carbium-linux-x64-musl carbium-windows-arm64.exe carbium-windows-x64.exe)
+          want=(SHA256SUMS THIRD-PARTY.txt install.sh Carbium.CLI.yaml Carbium.CLI.installer.yaml Carbium.CLI.locale.en-US.yaml carbium-darwin-arm64 carbium-darwin-x64 carbium-linux-arm64 carbium-linux-arm64-musl carbium-linux-x64 carbium-linux-x64-musl carbium-windows-arm64.exe carbium-windows-x64.exe)
           have=(*)
           [ "${#have[@]}" -eq "${#want[@]}" ] || { echo "the release holds ${#have[@]} files: ${have[*]}"; exit 1; }
           for f in "${want[@]}"; do [ -f "$f" ] || { echo "the release lacks $f"; exit 1; }; done
           sha256sum -c SHA256SUMS
-          for f in carbium-* install.sh; do gh attestation verify "$f" -R "$GH_REPO" --signer-workflow "$GH_REPO/.github/workflows/release.yml" --source-ref "refs/tags/$TAG" --source-digest "$GITHUB_SHA"; done
+          for f in carbium-* install.sh THIRD-PARTY.txt; do gh attestation verify "$f" -R "$GH_REPO" --signer-workflow "$GH_REPO/.github/workflows/release.yml" --source-ref "refs/tags/$TAG" --source-digest "$GITHUB_SHA"; done
       - run: pnpm install --frozen-lockfile
       - run: pnpm build && pnpm typecheck && pnpm test && pnpm lint && pnpm served-count
       - run: pnpm pack --pack-destination "$RUNNER_TEMP/pack"

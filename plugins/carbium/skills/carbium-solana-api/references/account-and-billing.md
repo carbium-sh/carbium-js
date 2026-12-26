@@ -10,10 +10,10 @@ Contents, with the line each part starts on in this file:
 - Per-method caps: line 285
 - Plans and prices: line 304
 - Adding credits: line 321
-- Paying by card or in USDC or USDT: line 341
-- Renewals, low balance and invoices: line 351
-- Cancel a renewal: line 358
-- Delete the account: line 368
+- Paying by card or in USDC or USDT: line 340
+- Renewals, low balance and invoices: line 350
+- Cancel a renewal: line 357
+- Delete the account: line 367
 
 Accounts, keys and payments live on the dashboard at `https://carbium.sh` (pages KEYS, MODULES and ACCOUNT); its keys work on `services.carbium.sh`. Every call below is its API on `https://carbium.sh`, and an agent can make them all with only a Solana keypair (Agents, below). A call takes the session (`Authorization: Bearer <session token>`) or, where the Calls table allows, an account API key (`Authorization: Bearer c_acct_...`); a service key (`c_serv_...`) is refused. A JSON body needs `Content-Type: application/json`, else the call answers 415 with the plain-text body `` Expected request with `Content-Type: application/json` ``; a call with no body needs no header. Errors come back as `{"error": "<code>", "message": "<text>"}`:
 
@@ -37,7 +37,7 @@ A free key, on `https://carbium.sh`:
    - 401: a wrong, expired or used `nonce_token`, or a bad signature. 400 `invalid proof of work`. 400 `terms acceptance required`: the Terms changed after your challenge, so start again.
 5. Your first sign-in makes one starter key and gives the account its 500,000 free credits, once. `GET /v1/keys` with `Authorization: Bearer <session_token>` lists the key. A wallet account has no email address, so nothing is mailed: read the key with `POST /v1/keys/{key_id}/secret`, no body, which answers `{"available": true, "raw_key": "c_serv_…"}`. That `raw_key` is your API key.
 6. Call `https://services.carbium.sh` with the header `x-api-key: <raw_key>` and a JSON-RPC body. A new account's first call can answer 429 `-32005` `CREDITS_PENDING`: wait `Retry-After` and send it again.
-7. For quotes, add the free Quote plan: `POST /v1/modules/quote` with the session and the body `{"plan": "free"}`. It answers the module with `enabled: true`, and every active key gains `quote` in its `scope`; `quote`, `swap`, `prices` and `health` then answer on `https://services.carbium.sh` and cost no credits (without the module: 403 `-32050`).
+7. For quotes, add the free Quote plan: `POST /v1/modules/quote` with the session and the body `{"plan": "free"}`. It answers the module with `enabled: true`, and every active key gains `quote` in its `scope`; `quote`, `swap`, `prices` and `health` then answer on `https://services.carbium.sh` and cost no credits (without the module: 403 `-32050`). In the Quote module only the live price stream, `priceSubscribe`, costs credits: free to open, 20 credits per MiB sent.
 
 A plan, paid in USDC or USDT on Solana, on `https://carbium.sh` only: a dashboard that does not sell answers 403 `purchases are not offered here`. A session works only on the dashboard that issued it, so to buy, sign in on carbium.sh with the same wallet (steps 1 to 4); it opens the same account, with no second sign-up challenge.
 
@@ -320,7 +320,7 @@ Never hard-code a price: read this endpoint. Per-plan rates and limits are in ea
 
 ### Adding credits
 
-While a paid plan runs, a credits purchase adds that plan's monthly credits (`credit_grant` in `GET /v1/plans`) 1, 2 or 5 times (`credit_blocks`), for the same multiple of the plan's monthly price, paid once. The plan, its term and its renewal do not change.
+While a paid plan runs, including one set by an agreement with Carbium, a credits purchase adds that plan's monthly credits (`credit_grant` in `GET /v1/plans`) 1, 2 or 5 times (`credit_blocks`), for the same multiple of the plan's monthly price, paid once. The plan, its term and its renewal do not change.
 
 - By card: `POST /v1/billing/checkout` with `{"credits": "<your paid plan>", "blocks": 2}`; `blocks` is 1, 2 or 5 and defaults to 1.
 - In USDC or USDT: the same `credits` and `blocks` to `POST /v1/billing/crypto-intent`, with `mint` and `payer` as for a plan, from a session or a Full control account API key.
@@ -335,7 +335,6 @@ While a paid plan runs, a credits purchase adds that plan's monthly credits (`cr
 | 400 | `your plan is <plan>, not <plan>: reload the page` | Name the plan the account runs. |
 | 400 | `'<name>' credits are not for sale` | Name a paid plan (`free` has no credits for sale). |
 | 403 | `an account API key buys credits only: plans and modules are bought in the dashboard` | A key sent a plan or module body: send credits only, or use a session. |
-| 409 | `your plan is set by contract until <date>; contact us to add credits` | Contact us. |
 | 429 | `too many payment intents` | More than 10 from one key in 10 minutes: wait. |
 
 ### Paying by card or in USDC or USDT
@@ -353,7 +352,7 @@ While a paid plan runs, a credits purchase adds that plan's monthly credits (`cr
 - **Manage billing** (`POST /v1/billing/portal` answers a `url`; `?module=quote` for the Quote plan) opens Stripe's portal for an auto-renewing card plan: change the card, cancel, get invoices. A one-month card plan has none (400 `no auto-renewing subscription on this account`).
 - `GET /v1/payments/{id}/document` answers a card payment's Stripe `pdf` and `page`. A USDC or USDT payment answers 404; its row in `GET /v1/payments` is the receipt.
 - The Billing card on ACCOUNT exports payments and invoices as CSV.
-- The account's email gets a receipt for each payment, a monthly usage statement, one low-balance notice a month while the balance is under 50,000 credits, a reminder 3 days before a term that does not renew ends, and a notice when a card renewal fails (Stripe retries the card; update it in Manage billing).
+- The account's email gets a receipt for each payment, a monthly usage statement, a low-balance notice when your credits last under 3 days at your last 24 hours' use and another under 24 hours, each once per top-up (an account with no use in 24 hours gets one under 50,000 credits; none is sent when a renewal adds credits before they run out), a reminder 3 days before a term that does not renew ends, and a notice when a card renewal fails (Stripe retries the card; update it in Manage billing).
 
 ### Cancel a renewal
 
