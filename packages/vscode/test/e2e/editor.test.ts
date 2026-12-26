@@ -12,7 +12,7 @@ import { Editor, install, until } from '../helpers/editor.ts'
 import { ACCOUNT, fake, FULL_ACCOUNT, NO_MODULE, SENTINEL, SERVICE, SERVICE_2, SOL, UNKNOWN, USDC } from '../helpers/fake.ts'
 import { account, certificate, refuse, slot, streamDoor, type Seen, type StreamDoor } from '../helpers/stream-door.ts'
 
-const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { engines: { vscode: string }; contributes: { commands: Array<{ command: string }> } }
+const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { engines: { vscode: string }; contributes: { commands: Array<{ command: string }>; walkthroughs: Array<{ title: string; steps: Array<{ id: string; title: string; media: { altText: string } }> }> } }
 const VERSIONS = (process.env['VSCODE_VERSIONS'] ?? `${manifest.engines.vscode.replace('^', '')} stable`).split(' ')
 console.log(`carbium.vsix sha256 ${createHash('sha256').update(readFileSync(new URL('../../carbium.vsix', import.meta.url))).digest('hex')}`)
 
@@ -121,6 +121,17 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await ed.run(3)
     await ed.sees(/Quotes are ready, 11155 tokens priced/)
     assert.deepEqual(new Set(door.calls.map((c) => c.key)), new Set([undefined]))
+  })
+  step('Ctrl+Enter and the button in the title bar run the request under the cursor', async () => {
+    const asked = (): number => door.calls.filter((c) => c.method === 'getSlot').length
+    const before = asked()
+    const line = ed.page.locator('.view-line').getByText('"getSlot"', { exact: true }).first()
+    await line.click()
+    await ed.page.keyboard.press('Control+Enter')
+    await until('getSlot by the keys', () => asked() === before + 1 || undefined)
+    await line.click()
+    await ed.page.locator('.editor-actions a[aria-label^="Run Current Request"]').first().click()
+    await until('getSlot by the button', () => asked() === before + 2 || undefined)
   })
   step('with no key: a live view and Inspect give one line and Set Keys', async () => {
     await ed.run(4)
@@ -255,7 +266,7 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await ed.sees(/carbonStream: stopped/)
     const byCommand = await stream(0)
     byCommand.call.write(slot(1))
-    await ed.sees(/carbonStream: live[^]*\b1 messages/)
+    await ed.sees(/carbonStream: live[^]*\b1 message\b/)
     await carbium('stopLiveView', 'Stop Live View')
     await cancelled(byCommand, 'the command')
     const byTab = await stream(0)
@@ -275,7 +286,7 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await cancelled(big, 'the byte cap')
     const huge = await stream(0)
     huge.call.write(account(41 * 1024 * 1024))
-    await ed.sees(/carbonStream: stopped at 5 MiB received\n[^]*\b1 messages[^]*too large to show here/)
+    await ed.sees(/carbonStream: stopped at 5 MiB received\n[^]*\b1 message\b[^]*too large to show here/)
     await cancelled(huge, 'the byte cap')
     await ed.tab('carbonStream.jsonc').click({ button: 'middle' })
   })
@@ -451,5 +462,21 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     await links(5)
     await ed.run(4)
     await ed.told(/slotSubscribe needs a service key/)
+  })
+  step('the tour opens, and each of its steps shows its picture', async () => {
+    const [tour] = manifest.contributes.walkthroughs
+    await ed.command('View: Join All Editor Groups') // in a narrow column the editor leaves the pictures out
+    await ed.quick('F1', '>Open Walkthrough')
+    await ed.page.locator('.quick-input-list .monaco-list-row', { hasText: 'Open Walkthrough' }).first().click()
+    await ed.page.locator('.quick-input-list .monaco-list-row', { hasText: tour!.title }).first().click()
+    const page = ed.page.locator('.gettingStartedContainer')
+    await page.locator('.getting-started-step').first().waitFor()
+    assert.equal(await page.locator('.getting-started-step').count(), tour!.steps.length)
+    for (const { id, title, media } of tour!.steps) {
+      await page.locator('.getting-started-step', { hasText: title }).locator('.step-title').first().click()
+      const picture = page.locator(`img[alt="${media.altText}"]`)
+      await until(`the picture of the step ${id}`, async () => (await picture.evaluateAll((all) => all.some((i) => (i as HTMLImageElement).naturalWidth > 0 && (i as HTMLElement).offsetWidth > 300))) || undefined)
+      await shot(`tour-${id}`)
+    }
   })
 })

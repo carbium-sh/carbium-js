@@ -14,14 +14,18 @@
   },
   "homepage": "https://carbium.sh/sdk/vscode",
   "bugs": "https://github.com/carbium-sh/carbium-js/issues",
+  "qna": "https://github.com/carbium-sh/carbium-js/issues",
+  "pricing": "Free",
   "icon": "media/icon.png",
   "galleryBanner": {
     "color": "#0F1217",
     "theme": "dark"
   },
   "categories": [
-    "Other",
-    "AI"
+    "AI",
+    "Chat",
+    "Testing",
+    "Other"
   ],
   "keywords": [
     "solana",
@@ -73,7 +77,8 @@
       {
         "command": "carbium.runRequest",
         "title": "Run Current Request",
-        "category": "Carbium"
+        "category": "Carbium",
+        "icon": "$(play)"
       },
       {
         "command": "carbium.inspect",
@@ -90,7 +95,8 @@
       {
         "command": "carbium.newStreamClient",
         "title": "New Carbon Stream Client",
-        "category": "Carbium"
+        "category": "Carbium",
+        "icon": "$(radio-tower)"
       },
       {
         "command": "carbium.setKeys",
@@ -101,13 +107,22 @@
       {
         "command": "carbium.stopLiveView",
         "title": "Stop Live View",
-        "category": "Carbium"
+        "category": "Carbium",
+        "icon": "$(debug-stop)"
       },
       {
         "command": "carbium.refresh",
         "title": "Refresh Panel",
         "category": "Carbium",
         "icon": "$(refresh)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "carbium.runRequest",
+        "key": "ctrl+enter",
+        "mac": "cmd+enter",
+        "when": "editorTextFocus && resourceFilename =~ /\\.carbium\\.jsonc$/"
       }
     ],
     "viewsContainers": {
@@ -129,6 +144,20 @@
       ]
     },
     "menus": {
+      "editor/title/run": [
+        {
+          "command": "carbium.runRequest",
+          "when": "resourceFilename =~ /\\.carbium\\.jsonc$/",
+          "group": "navigation@1"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "carbium.inspect",
+          "when": "editorHasSelection || resourceFilename =~ /\\.carbium\\.jsonc$/",
+          "group": "1_carbium"
+        }
+      ],
       "view/title": [
         {
           "command": "carbium.newRequestFile",
@@ -174,6 +203,51 @@
         }
       }
     },
+    "walkthroughs": [
+      {
+        "id": "start",
+        "title": "Get started with Carbium",
+        "description": "Ask Solana from a file, read a quote in plain words and watch live data. The first two steps need no key.",
+        "icon": "media/icon.png",
+        "steps": [
+          {
+            "id": "run",
+            "title": "Run your first request",
+            "description": "A request file is a list of calls. Open the sample, then click **Run** above a request or press Ctrl+Enter (Cmd+Enter on a Mac) inside it.\n[Open a sample request file](command:carbium.newRequestFile)\nNo key needed.",
+            "media": { "image": "media/start-run.png", "altText": "A request file, with a Run link above each request." },
+            "completionEvents": ["onCommand:carbium.runRequest"]
+          },
+          {
+            "id": "quote",
+            "title": "Read a quote in plain words",
+            "description": "Run the `quote` request of the sample. The amount out, the minimum, the route and the fee stand above the JSON.",
+            "media": { "image": "media/start-quote.png", "altText": "A quote for 1 SOL to USDC, with its amount out, minimum out, route, price impact and router fee." },
+            "completionEvents": ["onStepSelected"]
+          },
+          {
+            "id": "key",
+            "title": "Add a free key",
+            "description": "Accounts, DAS and live views need one. It stays in the editor's secret storage, never in a file.\n[Set a key](command:carbium.setKeys)\nGet it free at [carbium.sh](https://carbium.sh).",
+            "media": { "image": "media/start-key.png", "altText": "The Carbium panel with its key set and the service ready." },
+            "completionEvents": ["onCommand:carbium.setKeys"]
+          },
+          {
+            "id": "live",
+            "title": "Watch it live",
+            "description": "Click **Run live** above `slotSubscribe` in the sample. Messages, bytes and credits count up until you click **Stop**.",
+            "media": { "image": "media/start-live.png", "altText": "A live view of slots, with its counters above the newest messages." },
+            "completionEvents": ["onCommand:carbium.stopLiveView"]
+          },
+          {
+            "id": "inspect",
+            "title": "Take a transaction apart",
+            "description": "Paste a signature or an address, or select one in any file and choose this from the menu of the right mouse button.\n[Inspect an address or signature](command:carbium.inspect)",
+            "media": { "image": "media/start-inspect.png", "altText": "A transaction, decoded: its slot, result, fee and balances." },
+            "completionEvents": ["onCommand:carbium.inspect"]
+          }
+        ]
+      }
+    ],
     "mcpServerDefinitionProviders": [
       {
         "id": "carbium",

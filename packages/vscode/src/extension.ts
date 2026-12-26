@@ -79,7 +79,8 @@ export function activate(context: vscode.ExtensionContext): void {
       timer = undefined
       if (uri && view && views.get(key) === view) put(uri, liveText(view))
       const open = [...views.values()].filter((v) => v.ended === undefined)
-      status.text = `$(circle-slash) ${open.length === 1 ? open[0]!.method : `${open.length} live views`}: ${open.reduce((sum, v) => sum + v.messages, 0)} messages`
+      const count = open.reduce((sum, v) => sum + v.messages, 0)
+      status.text = `$(circle-slash) ${open.length === 1 ? open[0]!.method : `${open.length} live views`}: ${count} ${count === 1 ? 'message' : 'messages'}`
       status.tooltip = 'Carbium: stop the live view'
       if (open.length) status.show()
       else status.hide()
@@ -118,13 +119,14 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   }
 
-  async function runAt(uri?: vscode.Uri, start?: number): Promise<void> {
-    const editor = vscode.window.activeTextEditor
+  /** Run links give the request's start. The button in the title bar gives its group instead: then the cursor says which. */
+  async function runAt(uri?: vscode.Uri, start?: unknown): Promise<void> {
+    const editor = (uri && vscode.window.visibleTextEditors.find((e) => e.document.uri.toString() === uri.toString())) ?? vscode.window.activeTextEditor
     const document = uri ? await vscode.workspace.openTextDocument(uri) : editor?.document
     if (!document || !vscode.languages.match(FILES, document)) return void vscode.window.showInformationMessage('Open a .carbium.jsonc file and put the cursor in a request. New Request File makes one.')
     const { requests, errorAt } = parseRequests(document.getText())
     if (errorAt !== undefined) return refuse({ text: `Not run: fix the JSON on line ${document.positionAt(errorAt).line + 1} first.`, actions: [] })
-    const at = start ?? (editor ? document.offsetAt(editor.selection.active) : 0)
+    const at = typeof start === 'number' ? start : editor ? document.offsetAt(editor.selection.active) : 0
     const index = requests.findIndex((r) => at >= r.start && at <= r.end)
     if (index < 0) return void vscode.window.showInformationMessage('Put the cursor in a request first.')
     await run(requests[index]!, `${index + 1} ${document.uri.toString()}`)
