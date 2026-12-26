@@ -20,10 +20,7 @@ interface DcaOpenBase {
   minOutE6?: U64Input
   /** A maximum price, as a decimal string: the most whole input tokens per whole output token ("150.5"); exclusive with minOutE6. */
   maxPrice?: string
-  /**
-   * true gives the DCA a signer of its own, with a small SOL deposit on it; left out, Carbium's keeper sends the buys. Send it
-   * once your check verifies the answer's signer (keeperOf in the DCA guide's check.mjs).
-   */
+  /** Accepted and changes nothing: every new DCA has a signer of its own, with a small SOL deposit on it. */
   certified?: boolean
 }
 export type DcaOpenRequest = DcaOpenBase & ({ amountPerCycle: U64Input } | { totalAmount: U64Input }) & ({ intervalSecs: number } | { frequency: DcaFrequency })
@@ -59,9 +56,9 @@ export interface DcaQuoteRequest {
   amount: U64Input
   slippageBps?: number
   owner?: string
-  /** true, with cycles and owner: cost includes the deposit on the DCA's own signer. Without either of them the API leaves the deposit out and says nothing; with SOL as the input it answers no cost. */
+  /** Accepted and changes nothing. */
   certified?: boolean
-  /** The number of buys, read with certified only. */
+  /** The number of buys. With owner, cost then includes the deposit on the DCA's own signer; without either of them the API leaves the deposit out and says nothing. With SOL as the input it answers no cost. */
   cycles?: number
 }
 
@@ -73,7 +70,7 @@ export interface DcaSigner {
 }
 /** Lamports as decimal strings. */
 export interface DcaCost {
-  /** On an open with certified: the SOL the opening puts on the DCA's own signer. */
+  /** On an open: the SOL the opening puts on the DCA's own signer. */
   signerDeposit?: string
   [extra: string]: unknown
 }
@@ -87,7 +84,7 @@ export interface DcaBuild<Summary = Record<string, unknown>> {
   last_valid_block_height: string
   position: string
   cost: DcaCost
-  /** On an open with certified, and on an update that leaves such a DCA running. */
+  /** On an open, and on an update that leaves a DCA with a signer of its own running. */
   signer?: DcaSigner
   summary: Summary & { kind: string; owner: string; feePayer: string; instructions: string[] }
   [extra: string]: unknown

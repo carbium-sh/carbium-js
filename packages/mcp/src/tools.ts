@@ -144,19 +144,19 @@ export function createServer(options: ServerOptions = {}): McpServer {
   const u64 = z.union([z.string(), z.number()])
   if (io) server.registerTool('carbium_dca', {
     title: 'DCA (dollar-cost averaging) on the Carbium dex',
-    description: 'Reads and unsigned transaction builds for the DCA API at dex.carbium.io. Keyless. Actions: quote, positions (owner), history (owner), position (address), health, build_open, build_update, build_withdraw, build_close. A build returns one unsigned v0 transaction (txn_base64) for the owner\'s own wallet to sign and send; this tool never signs or sends. With certified, build_open answers signer { address, certificate }: verify it with keeperOf in the DCA guide\'s check.mjs before the owner signs.',
+    description: 'Reads and unsigned transaction builds for the DCA API at dex.carbium.io. Keyless. Actions: quote, positions (owner), history (owner), position (address), health, build_open, build_update, build_withdraw, build_close. A build returns one unsigned v0 transaction (txn_base64) for the owner\'s own wallet to sign and send; this tool never signs or sends. build_open answers signer { address, certificate }, the DCA\'s own signer: verify it with keeperOf in the DCA guide\'s check.mjs before the owner signs.',
     inputSchema: z.object({
       action: z.enum(['quote', 'positions', 'history', 'position', 'health', 'build_open', 'build_update', 'build_withdraw', 'build_close']),
       owner: z.string().optional(), inputMint: z.string().optional(), outputMint: z.string().optional(), amount: u64.optional(), slippageBps: z.number().int().optional(),
       address: z.string().optional(), after: z.string().optional(), openedSlot: z.number().int().optional(), position: z.string().optional(),
-      cycles: z.number().int().optional(), amountPerCycle: u64.optional(), totalAmount: u64.optional(), intervalSecs: z.number().int().optional(), frequency: z.enum(['hourly', 'daily', 'weekly', 'biweekly', 'monthly']).optional(),
+      cycles: z.number().int().optional().describe('number of buys; at quote, with owner, the cost then counts the SOL deposit on the DCA\'s own signer'), amountPerCycle: u64.optional(), totalAmount: u64.optional(), intervalSecs: z.number().int().optional(), frequency: z.enum(['hourly', 'daily', 'weekly', 'biweekly', 'monthly']).optional(),
       minOutE6: u64.optional(), maxPrice: z.string().nullable().optional().describe('a decimal string: the most whole input tokens per whole output token, for example "150.5"; null clears it at build_update'), maxSlippageBps: z.number().int().optional(), startAt: z.number().int().optional(), index: z.number().int().optional(), paused: z.boolean().optional(),
-      certified: z.boolean().optional().describe('only when the user asks for it: build_open gives the DCA a signer of its own, with a small SOL deposit on it; at quote, with cycles and owner, the cost counts that deposit'),
+      certified: z.boolean().optional().describe('accepted and changes nothing: every new DCA has a signer of its own'),
     }),
     annotations: BUILD,
   }, guard(async (a) => {
     switch (a.action) {
-      case 'quote': return dca.quote({ inputMint: need(a.inputMint, 'inputMint'), outputMint: need(a.outputMint, 'outputMint'), amount: need(a.amount, 'amount'), ...(a.slippageBps === undefined ? {} : { slippageBps: a.slippageBps }), ...(a.owner ? { owner: a.owner } : {}), ...(a.certified ? { certified: true, owner: need(a.owner, 'owner (with certified)'), cycles: need(a.cycles, 'cycles (with certified)') } : {}) })
+      case 'quote': return dca.quote({ inputMint: need(a.inputMint, 'inputMint'), outputMint: need(a.outputMint, 'outputMint'), amount: need(a.amount, 'amount'), ...(a.slippageBps === undefined ? {} : { slippageBps: a.slippageBps }), ...(a.owner ? { owner: a.owner } : {}), ...(a.cycles === undefined ? {} : { cycles: a.cycles }), ...(a.certified ? { certified: true } : {}) })
       case 'positions': return dca.positions(need(a.owner, 'owner'), a.after ? { after: a.after } : {})
       case 'history': return dca.history(need(a.owner, 'owner'), a.after ? { after: a.after } : {})
       case 'position': return dca.position(need(a.address, 'address'), a.openedSlot === undefined ? {} : { openedSlot: a.openedSlot })
