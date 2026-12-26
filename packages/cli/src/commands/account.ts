@@ -72,14 +72,14 @@ function secretPlace(ctx: Ctx): { path: string; file: ReturnType<typeof reserve>
 }
 
 /** The names a key has in this profile: by its id, or by its value when `keys save` stored it again without the id. */
-function savedKeyAliases(ctx: Ctx, keyId: number): string[] {
+export function savedKeyAliases(ctx: Ctx, keyId: number): string[] {
   const all = Object.entries(ctx.profile.serviceKeys ?? {})
   const values = all.filter(([, k]) => k.keyId === keyId).map(([, k]) => k.value)
   return all.filter(([, k]) => k.keyId === keyId || (k.keyId === undefined && values.includes(k.value))).map(([name]) => name)
 }
 
 /** Forget names whose key the service has ended. The caller persists the profile. */
-function removeSavedKeyAliases(ctx: Ctx, names: string[]): void {
+export function removeSavedKeyAliases(ctx: Ctx, names: string[]): void {
   for (const name of names) {
     delete ctx.profile.serviceKeys?.[name]
     if (ctx.profile.defaultServiceKey === name) delete ctx.profile.defaultServiceKey
@@ -94,13 +94,16 @@ function noteKeysWithoutId(ctx: Ctx, keyId: number): void {
 
 /** After a revoke or delete: the profile forgets the key and keeps a valid default. The service has acted, so a profile that cannot be written is a line on stderr. */
 function forget(ctx: Ctx, keyId: number): void {
-  const names = savedKeyAliases(ctx, keyId)
+  ctx.store.refresh()
+  let names = savedKeyAliases(ctx, keyId)
   if (names.length) {
-    removeSavedKeyAliases(ctx, names)
-    const next = Object.keys(ctx.profile.serviceKeys ?? {})[0]
-    if (next) ctx.profile.defaultServiceKey ??= next
     try {
-      ctx.store.save()
+      ctx.store.update(() => {
+        names = savedKeyAliases(ctx, keyId)
+        removeSavedKeyAliases(ctx, names)
+        const next = Object.keys(ctx.profile.serviceKeys ?? {})[0]
+        if (next) ctx.profile.defaultServiceKey ??= next
+      })
     } catch (e) {
       ctx.io.stderr(ctx.redact(`carbium: the profile could not be written (${(e as Error).message}); it still holds key ${keyId} as ${names.join(', ')}, which no longer works\n`)) // a failure, so --quiet keeps it
     }
@@ -112,7 +115,7 @@ register([
   // service keys
   { path: ['keys', 'list'], summary: 'the service keys: id, prefix, name, scope, status, caps (never a value)', access: 'account', run: async (ctx) => (await ctx.account().keys.list()).map((k) => ({ ...k, prefix: k.prefix === null ? null : prefix(k.prefix) })) },
   {
-    path: ['keys', 'create'], summary: 'make a service key; the value is stored in the profile or a 0600 file, never printed', access: 'write', scope: 'keys:write',
+    path: ['keys', 'create'], summary: 'make a service key; the value is stored in the profile or a 0600 file, never printed', access: 'write', scope: 'keys:write', saves: (ctx) => !ctx.str('secret-file') || ctx.str('save-as') !== undefined,
     options: { name: { type: 'string', value: '<name>', help: 'a label, up to 48 characters' }, scope: { type: 'string', value: '<list>', help: 'a comma list of rpc, ws, grpc, quote, das (left out, the service picks)' }, ...secretOpts },
     run: async (ctx) => {
       const scope = ctx.str('scope') ? scopes(ctx.str('scope') as string) : undefined
@@ -125,11 +128,11 @@ register([
         secret?.file.discard()
         throw e
       }
-      return { keyId: made.key_id, name: made.name, ...storeServiceKey(ctx, made.raw_key, made.key_id, scope, name ? [name] : [], secret) }
+      return { keyId: made.key_id, name: made.name, ...storeServiceKey(ctx, made.raw_key, made.key_id, { scope, saveAs: name, secret }) }
     },
   },
   {
-    path: ['keys', 'rotate'], summary: 'a new value for a service key (the old one stops working); stored, never printed', usage: '<id>', access: 'destructive', scope: 'keys:write',
+    path: ['keys', 'rotate'], summary: 'a new value for a service key (the old one stops working); stored, never printed', usage: '<id>', access: 'destructive', scope: 'keys:write', saves: () => true,
     options: { ...secretOpts, 'save-as': { ...secretOpts['save-as'], help: 'keep the key under this one profile name (default: every name it has there, else key-<id>)' } },
     run: async (ctx) => {
       const keyId = id(ctx, 'usage: carbium keys rotate <id>')
@@ -143,17 +146,13 @@ register([
         secret?.file.discard()
         throw e
       }
-      const names = savedKeyAliases(ctx, keyId)
-      const gone = name ? names.filter((n) => n !== name) : [] // --save-as renames the key here; without it every name keeps the new value
-      removeSavedKeyAliases(ctx, gone)
-      const where = storeServiceKey(ctx, r.raw_key, keyId, undefined, name ? [name] : names, secret)
-      if (gone.length && where['savedAs']) ctx.err(`note: key ${keyId} is stored as ${name} now, no longer as ${gone.join(', ')}`)
+      const where = storeServiceKey(ctx, r.raw_key, keyId, { saveAs: name, rotated: true, secret })
       noteKeysWithoutId(ctx, keyId)
       return { keyId, ...where }
     },
   },
   {
-    path: ['keys', 'revoke'], summary: 'revoke a service key', usage: '<id>', access: 'destructive', scope: 'keys:write',
+    path: ['keys', 'revoke'], summary: 'revoke a service key', usage: '<id>', access: 'destructive', scope: 'keys:write', saves: () => true,
     run: async (ctx) => {
       const keyId = id(ctx, 'usage: carbium keys revoke <id>')
       await ctx.confirm(`revoke key ${keyId}?`)
@@ -163,7 +162,7 @@ register([
     },
   },
   {
-    path: ['keys', 'delete'], summary: 'delete a service key record', usage: '<id>', access: 'destructive', scope: 'keys:write',
+    path: ['keys', 'delete'], summary: 'delete a service key record', usage: '<id>', access: 'destructive', scope: 'keys:write', saves: () => true,
     run: async (ctx) => {
       const keyId = id(ctx, 'usage: carbium keys delete <id>')
       await ctx.confirm(`delete key ${keyId}?`)

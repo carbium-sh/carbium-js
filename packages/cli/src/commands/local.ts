@@ -45,50 +45,48 @@ register([
     },
   },
   {
-    path: ['config', 'set'], summary: 'set endpoint, dashboard, dcaUrl, tokensUrl, streamUrl, writes (true|false) or defaultServiceKey', usage: '<key> <value>', access: 'local',
+    path: ['config', 'set'], summary: 'set endpoint, dashboard, dcaUrl, tokensUrl, streamUrl, writes (true|false) or defaultServiceKey', usage: '<key> <value>', access: 'local', saves: () => true,
     run: async (ctx) => {
       const [k, val] = ctx.positionals as [ConfigKey | undefined, string | undefined]
       if (!k || !CONFIG_KEYS.includes(k) || val === undefined) throw new CliError(EXIT.usage, `usage: carbium config set <${CONFIG_KEYS.join('|')}> <value>`)
-      if (k === 'writes') ctx.profile.writes = val === 'true'
-      else if (k === 'defaultServiceKey') {
-        if (!ctx.profile.serviceKeys?.[val]) throw new CliError(EXIT.usage, `no stored service key named ${val}`)
-        ctx.profile.defaultServiceKey = val
-      } else {
+      if (k !== 'writes' && k !== 'defaultServiceKey') {
         try {
           checkEndpoint(val, k)
         } catch (e) {
           throw new CliError(EXIT.usage, (e as Error).message)
         }
-        ;(ctx.profile as Record<string, unknown>)[k] = val
       }
-      ctx.store.save()
+      ctx.store.update(() => {
+        if (k === 'defaultServiceKey' && !Object.hasOwn(ctx.profile.serviceKeys ?? {}, val)) throw new CliError(EXIT.usage, `no stored service key named ${val}`)
+        ;(ctx.profile as Record<string, unknown>)[k] = k === 'writes' ? val === 'true' : val
+      })
       return { [k]: k === 'writes' ? ctx.profile.writes : val }
     },
   },
   {
-    path: ['config', 'reset'], summary: 'remove one setting, or the whole profile with --all', usage: '[key]', access: 'local', options: { all: { type: 'boolean', help: 'delete every setting and key of this profile' } },
+    path: ['config', 'reset'], summary: 'remove one setting, or the whole profile with --all', usage: '[key]', access: 'local', saves: () => true, options: { all: { type: 'boolean', help: 'delete every setting and key of this profile' } },
     run: async (ctx) => {
       if (ctx.bool('all')) {
         await ctx.confirm(`delete profile ${ctx.flags.profile} and its stored keys?`)
-        ctx.store.deleteProfile(ctx.flags.profile)
+        ctx.store.update(() => ctx.store.deleteProfile(ctx.flags.profile))
       } else {
         const k = ctx.positionals[0] as ConfigKey | undefined
         if (!k || !CONFIG_KEYS.includes(k)) throw new CliError(EXIT.usage, `config key must be one of ${CONFIG_KEYS.join(', ')}`)
-        delete (ctx.profile as Record<string, unknown>)[k]
+        ctx.store.update(() => void delete (ctx.profile as Record<string, unknown>)[k])
       }
-      ctx.store.save()
       return { ok: true }
     },
   },
   { path: ['config', 'profiles'], summary: 'list the stored profiles', access: 'local', run: async (ctx) => ctx.store.profileNames.map((name) => ({ name, current: name === ctx.store.profileName })) },
   {
-    path: ['config', 'use'], summary: 'make a profile the default', usage: '<name>', access: 'local',
+    path: ['config', 'use'], summary: 'make a profile the default', usage: '<name>', access: 'local', saves: () => true,
     run: async (ctx) => {
       const name = ctx.positionals[0]
       if (!name) throw new CliError(EXIT.usage, 'usage: carbium config use <name>')
-      ctx.store.profile(name)
-      ctx.store.profileName = name
-      ctx.store.save()
+      ctx.store.update(() => {
+        ctx.store.profile(name)
+        ctx.store.profileName = name
+      })
       return { profile: name }
     },
   },

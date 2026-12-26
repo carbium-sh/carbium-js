@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto'
-import { chmodSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir, platform } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { CliError, EXIT } from './main.ts'
 
 export interface StoredAccountKey {
   value: string
@@ -38,6 +39,9 @@ export interface Credentials {
 
 export const KEY_PREFIX_LEN = 11
 
+/** The saved service keys of a profile, to change in place inside Store.update(). */
+export const serviceKeysOf = (p: Profile): Record<string, StoredServiceKey> => (p.serviceKeys ??= own({}))
+
 export function configDir(env: Record<string, string | undefined>): string {
   if (env['CARBIUM_CONFIG_DIR']) return env['CARBIUM_CONFIG_DIR']
   if (env['XDG_CONFIG_HOME']) return join(env['XDG_CONFIG_HOME'], 'carbium')
@@ -45,65 +49,140 @@ export function configDir(env: Record<string, string | undefined>): string {
   return join(env['HOME'] ?? homedir(), '.config', 'carbium')
 }
 
+/** An object read from the file: no name in it, not even __proto__ or constructor, is anything but its own. */
+const own = <T extends object>(o: T): T => Object.assign(Object.create(null) as T, o)
+const isMap = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+/** What every reader here relies on: version 1, and an object for each profile, its serviceKeys and each key. */
+const isCredentials = (v: unknown): v is Credentials =>
+  isMap(v) && v['version'] === 1 && isMap(v['profiles']) && Object.values(v['profiles']).every((p) => isMap(p) && ((p['serviceKeys'] ?? undefined) === undefined || (isMap(p['serviceKeys']) && Object.values(p['serviceKeys']).every(isMap))))
+
+/**
+ * One carbium command at a time between reading the credentials file and replacing it, a few milliseconds: without this, two
+ * that save at the same moment still lose one key. A lock that stays the same for five seconds was left by a command that was
+ * killed, and is removed.
+ */
+function lock(path: string): () => void {
+  let seen = ''
+  let since = 0
+  for (;;) {
+    try {
+      closeSync(openSync(path, 'wx', 0o600))
+      return () => rmSync(path, { force: true })
+    } catch (e) {
+      const { code } = e as NodeJS.ErrnoException
+      if (code !== 'EEXIST' && !(code === 'EPERM' && platform() === 'win32')) throw e // Windows says EPERM for a file being removed
+      const now = lstatSync(path, { throwIfNoEntry: false })
+      const id = `${now?.ino} ${now?.mtimeMs}`
+      if (id !== seen) [seen, since] = [id, Date.now()]
+      else if (Date.now() - since > 5000) {
+        if (!now) throw e
+        rmSync(path, { force: true })
+      }
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2 + Math.random() * 10)
+  }
+}
+
 /** The credentials file: 0600 in a 0700 directory, written atomically; keys as plain text, as the docs' own script does. */
 export class Store {
   readonly dir: string
   readonly file: string
-  #data: Credentials
-  #warn: (line: string) => void
+  /** Why the file that is there cannot be read; it is never overwritten then. */
+  problem: { why: string; error: Error } | undefined
+  #data: Credentials = { version: 1, profile: 'default', profiles: own({}) }
+  /** The profile of this run. */
+  #name: string | undefined
 
   constructor(env: Record<string, string | undefined>, warn: (line: string) => void = () => undefined) {
     this.dir = configDir(env)
     this.file = join(this.dir, 'credentials.json')
-    this.#warn = warn
-    this.#data = this.#load()
-  }
-
-  #load(): Credentials {
-    const empty: Credentials = { version: 1, profile: 'default', profiles: {} }
-    if (!existsSync(this.file)) return empty
-    if (platform() !== 'win32') {
+    if (platform() !== 'win32' && existsSync(this.file)) {
       const mode = statSync(this.file).mode & 0o777
       if (mode & 0o077) {
         chmodSync(this.file, 0o600)
-        this.#warn(`${this.file} was readable by others (mode ${mode.toString(8)}); set back to 600`)
+        warn(`${this.file} was readable by others (mode ${mode.toString(8)}); set back to 600`)
       }
     }
-    try {
-      const parsed = JSON.parse(readFileSync(this.file, 'utf8')) as Credentials
-      return parsed.version === 1 && parsed.profiles ? parsed : empty
-    } catch {
-      this.#warn(`${this.file} is not readable JSON; starting empty`)
-      return empty
-    }
+    this.refresh()
   }
 
-  save(): void {
-    this.#write(JSON.stringify(this.#data, null, 2) + '\n', (tmp) => renameSync(tmp, this.file))
+  /** Reads the file again: another carbium command may have written it since. One that cannot be read leaves the data as it was and is the problem. */
+  refresh(): void {
+    this.#read()
+    if (this.#name !== undefined) this.profile(this.#name)
   }
-  /** Throws when the profile cannot be written now: the steps of save(), the last one too, with the bytes the file has. */
+  #read(): void {
+    this.problem = undefined
+    if (!existsSync(this.file)) {
+      this.#data = { version: 1, profile: 'default', profiles: own({}) }
+      return
+    }
+    let why = 'is not readable JSON'
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(this.file, 'utf8'), (_k, v: unknown) => (isMap(v) ? own(v) : v))
+      if (isCredentials(parsed)) {
+        this.#data = parsed
+        return
+      }
+      why = 'is not a version 1 credentials file'
+    } catch (e) {
+      const { code, message } = e as NodeJS.ErrnoException
+      if (code) why = `cannot be read (${message})`
+      if (code === 'EISDIR') {
+        this.problem = { why, error: e as Error } // a folder in its place: nothing there to overwrite, and no save can
+        return
+      }
+    }
+    this.problem = { why, error: new CliError(EXIT.usage, `${this.file} ${why}, so it is not overwritten`, 'what to do: repair it, or move it away, then run the command again') }
+  }
+
+  /** The one way to save: reads the file again, applies this command's change to what it holds now, and replaces it. */
+  update(change: () => void): void {
+    this.#replace(() => {
+      this.refresh()
+      if (this.problem) throw this.problem.error
+      change()
+      return JSON.stringify(this.#data, null, 2) + '\n'
+    })
+  }
+  /** Throws when the profile cannot be written now: the steps of update(), the last one too, with the bytes the file has. */
   check(): void {
-    const now = existsSync(this.file) ? readFileSync(this.file) : undefined
-    this.#write(now ?? '', (tmp) => (now ? renameSync(tmp, this.file) : rmSync(tmp)))
+    this.#replace(() => (existsSync(this.file) ? readFileSync(this.file) : undefined))
   }
-  #write(text: string | Buffer, then: (tmp: string) => void): void {
+  /** Writes a temporary file beside the credentials file and renames it over that; with undefined it only tries the writing. */
+  #replace(text: () => string | Buffer | undefined): void {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 })
     if (platform() !== 'win32') chmodSync(this.dir, 0o700)
-    const tmp = `${this.file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+    const file = this.#target()
+    const unlock = lock(`${file}.lock`)
+    const tmp = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
     let made = false
     try {
+      const now = text()
       const fd = openSync(tmp, 'wx', 0o600)
       made = true
       try {
-        writeFileSync(fd, text)
+        writeFileSync(fd, now ?? '')
       } finally {
         closeSync(fd)
       }
-      then(tmp)
+      if (now === undefined) rmSync(tmp)
+      else renameSync(tmp, file)
     } catch (e) {
       if (made) rmSync(tmp, { force: true }) // the temp file this call made, never another
       throw e
+    } finally {
+      unlock()
     }
+  }
+  /** The file itself, or the one behind it when credentials.json is a link: the link stays, also one to a file not made yet. */
+  #target(): string {
+    let file = this.file
+    for (let i = 0; lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink(); i++) {
+      if (i === 40) throw new Error(`${this.file} is a link that leads nowhere`)
+      file = resolve(realpathSync(dirname(file)), readlinkSync(file))
+    }
+    return file
   }
 
   get profileName(): string {
@@ -114,6 +193,12 @@ export class Store {
   }
   get profileNames(): string[] {
     return Object.keys(this.#data.profiles)
+  }
+  /** Names the profile of this run: --profile, or the stored default. */
+  use(name: string): string {
+    this.#name = name || this.#data.profile
+    this.profile(this.#name)
+    return this.#name
   }
   profile(name: string): Profile {
     return (this.#data.profiles[name] ??= {})

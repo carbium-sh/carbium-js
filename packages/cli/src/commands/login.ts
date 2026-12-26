@@ -1,8 +1,9 @@
 import { createPublicKey, verify } from 'node:crypto'
 import { CarbiumAccount, CarbiumSession, isCarbiumError, type ProofOfWork, type SessionResult } from '@carbium/sdk'
 import { base58Decode, decodeSignature } from '../base58.ts'
-import { KEY_PREFIX_LEN } from '../config.ts'
+import { KEY_PREFIX_LEN, serviceKeysOf, type StoredAccountKey, type StoredServiceKey } from '../config.ts'
 import { CliError, EXIT, register, type Ctx } from '../main.ts'
+import { removeSavedKeyAliases, savedKeyAliases } from './account.ts'
 
 const PREFIX = (k: string): string => k.slice(0, KEY_PREFIX_LEN)
 
@@ -33,9 +34,8 @@ async function finishLogin(ctx: Ctx, session: SessionResult): Promise<Record<str
   if (previous?.madeByCli && previous.apiKeyId !== undefined) await s.revokeAccountApiKey(previous.apiKeyId).catch(() => undefined)
   const made = await s.createAccountApiKey({ name: 'carbium-cli', access: full ? 'full' : 'read', expires_in_days: 90 })
   ctx.rememberSecret(made.raw_key)
-  ctx.profile.accountKey = { value: made.raw_key, prefix: PREFIX(made.raw_key), access: made.access, apiKeyId: made.api_key_id, expiresAt: made.expires_at, madeByCli: true }
-  ctx.profile.writes = full
-  let serviceKey: string | null = null
+  const accountKey: StoredAccountKey = { value: made.raw_key, prefix: PREFIX(made.raw_key), access: made.access, apiKeyId: made.api_key_id, expiresAt: made.expires_at, madeByCli: true }
+  let serviceKey: StoredServiceKey | undefined
   try {
     const keys = await s.listKeys()
     const live = keys.find((k) => k.revoked_at === null && k.status === 'active')
@@ -43,21 +43,25 @@ async function finishLogin(ctx: Ctx, session: SessionResult): Promise<Record<str
       const secret = await s.revealKeySecret(live.key_id)
       if (secret.available && secret.raw_key) {
         ctx.rememberSecret(secret.raw_key)
-        ctx.profile.serviceKeys = { ...ctx.profile.serviceKeys, default: { value: secret.raw_key, prefix: PREFIX(secret.raw_key), keyId: live.key_id, scope: live.scope } }
-        ctx.profile.defaultServiceKey ??= 'default'
-        serviceKey = PREFIX(secret.raw_key)
+        serviceKey = { value: secret.raw_key, prefix: PREFIX(secret.raw_key), keyId: live.key_id, scope: live.scope }
       }
     }
   } catch (e) {
     ctx.err(`service key not stored: ${e instanceof Error ? e.message : String(e)}`)
   }
-  ctx.store.save()
-  return { account: session.account.account_id, tier: session.account.tier, accountKey: { prefix: ctx.profile.accountKey.prefix, access: made.access, expiresAt: made.expires_at }, serviceKey, writes: full, stored: ctx.store.file }
+  ctx.store.update(() => {
+    ctx.profile.accountKey = accountKey
+    ctx.profile.writes = full
+    if (!serviceKey) return
+    serviceKeysOf(ctx.profile)['default'] = serviceKey
+    ctx.profile.defaultServiceKey ??= 'default'
+  })
+  return { account: session.account.account_id, tier: session.account.tier, accountKey: { prefix: accountKey.prefix, access: made.access, expiresAt: made.expires_at }, serviceKey: serviceKey?.prefix ?? null, writes: full, stored: ctx.store.file }
 }
 
 register([
   {
-    path: ['login'], summary: 'sign in: --key (paste an account key), --email <address> (PIN by mail) or --wallet <pubkey> (sign a message with your own wallet)', access: 'keyless',
+    path: ['login'], summary: 'sign in: --key (paste an account key), --email <address> (PIN by mail) or --wallet <pubkey> (sign a message with your own wallet)', access: 'keyless', saves: () => true,
     options: {
       key: { type: 'boolean', help: 'paste an account API key (c_acct_…) at a hidden prompt, or pipe it on stdin' },
       email: { type: 'string', value: '<address>', help: 'sign in or sign up by emailed 6-digit code' },
@@ -75,9 +79,10 @@ register([
         const acct = new CarbiumAccount({ apiKey: key, baseUrl: ctx.dashboard(), ...(ctx.io.fetch ? { fetch: ctx.io.fetch } : {}) })
         const me = await acct.self()
         if (ctx.bool('full') && me.access !== 'full') throw new CliError(EXIT.auth, `this key has access ${me.access}; --full needs a full-access key`)
-        ctx.profile.accountKey = { value: key, prefix: PREFIX(key), access: me.access, apiKeyId: me.api_key_id, expiresAt: me.expires_at, madeByCli: false }
-        ctx.profile.writes = ctx.bool('full') && me.access === 'full'
-        ctx.store.save()
+        ctx.store.update(() => {
+          ctx.profile.accountKey = { value: key, prefix: PREFIX(key), access: me.access, apiKeyId: me.api_key_id, expiresAt: me.expires_at, madeByCli: false }
+          ctx.profile.writes = ctx.bool('full') && me.access === 'full'
+        })
         return { accountKey: { prefix: me.prefix.slice(0, KEY_PREFIX_LEN), access: me.access, scopes: me.scopes, expiresAt: me.expires_at }, writes: ctx.profile.writes, stored: ctx.store.file }
       }
       if (email) {
@@ -142,14 +147,16 @@ register([
     },
   },
   {
-    path: ['logout'], summary: 'forget the stored keys of this profile (an account key made by the CLI is revoked at the next login or on the ACCOUNT page)', access: 'local',
+    path: ['logout'], summary: 'forget the stored keys of this profile (an account key made by the CLI is revoked at the next login or on the ACCOUNT page)', access: 'local', saves: () => true,
     run: async (ctx) => {
-      const had = { accountKey: ctx.profile.accountKey?.prefix ?? null, apiKeyId: ctx.profile.accountKey?.apiKeyId ?? null, serviceKeys: Object.keys(ctx.profile.serviceKeys ?? {}) }
-      delete ctx.profile.accountKey
-      delete ctx.profile.serviceKeys
-      delete ctx.profile.defaultServiceKey
-      ctx.profile.writes = false
-      ctx.store.save()
+      let had = {} as { accountKey: string | null; apiKeyId: number | null; serviceKeys: string[] }
+      ctx.store.update(() => {
+        had = { accountKey: ctx.profile.accountKey?.prefix ?? null, apiKeyId: ctx.profile.accountKey?.apiKeyId ?? null, serviceKeys: Object.keys(ctx.profile.serviceKeys ?? {}) }
+        delete ctx.profile.accountKey
+        delete ctx.profile.serviceKeys
+        delete ctx.profile.defaultServiceKey
+        ctx.profile.writes = false
+      })
       return { forgot: had, note: had.apiKeyId ? 'the account API key still exists on the account: revoke it on the carbium.sh ACCOUNT page, or sign in again and it is replaced' : undefined }
     },
   },
@@ -166,39 +173,50 @@ register([
     },
   },
   {
-    path: ['keys', 'save'], summary: 'store a service key you already have (pasted at a hidden prompt or piped on stdin) under a name', usage: '<name>', access: 'local', options: { default: { type: 'boolean', help: 'make it the default service key' } },
+    path: ['keys', 'save'], summary: 'store a service key you already have (pasted at a hidden prompt or piped on stdin) under a name', usage: '<name>', access: 'local', saves: () => true, options: { default: { type: 'boolean', help: 'make it the default service key' } },
     run: async (ctx) => {
       const name = ctx.positionals[0]
       if (!name) throw new CliError(EXIT.usage, 'usage: carbium keys save <name>')
       const key = (await ctx.prompt('Service key (c_serv_…, not shown): ', true)).trim()
       ctx.rememberSecret(key)
       if (!/^c_serv_[A-Za-z0-9]{5,}$/.test(key)) throw new CliError(EXIT.usage, 'that is not a service key (c_serv_…)')
-      ctx.profile.serviceKeys = { ...ctx.profile.serviceKeys, [name]: { value: key, prefix: PREFIX(key) } }
-      if (ctx.bool('default') || !ctx.profile.defaultServiceKey) ctx.profile.defaultServiceKey = name
-      ctx.store.save()
+      ctx.store.update(() => {
+        serviceKeysOf(ctx.profile)[name] = { value: key, prefix: PREFIX(key) }
+        if (ctx.bool('default') || !ctx.profile.defaultServiceKey) ctx.profile.defaultServiceKey = name
+      })
       return { name, prefix: PREFIX(key), default: ctx.profile.defaultServiceKey === name }
     },
   },
 ])
 
 /**
- * Stores a raw service key under the names given (key-<id> with none and no file), and into the 0600 file reserved before
- * the service call; never prints it. The service has acted, so one place that fails is a line on stderr; both is the error.
+ * Stores a raw service key under --save-as, else under the names a rotated key has here, else (with no file) under key-<id>,
+ * and into the 0600 file reserved before the service call; never prints it. The service has acted, so one place that fails
+ * is a line on stderr; both is the error.
  */
-export function storeServiceKey(ctx: Ctx, raw: string, keyId: number, scope: string[] | undefined, saveAs: string[], secret: { path: string; file: { write(value: string): void } } | undefined): Record<string, unknown> {
+export function storeServiceKey(ctx: Ctx, raw: string, keyId: number, o: { scope?: string[] | undefined; saveAs?: string | undefined; rotated?: boolean; secret?: { path: string; file: { write(value: string): void } } | undefined }): Record<string, unknown> {
+  const { scope, saveAs, secret } = o
   ctx.rememberSecret(raw)
   const where: Record<string, unknown> = { prefix: PREFIX(raw), keyId }
-  const names = saveAs.length || secret ? saveAs : [`key-${keyId}`]
+  const held = (): string[] => (o.rotated ? savedKeyAliases(ctx, keyId) : [])
+  const wanted = (): string[] => (saveAs ? [saveAs] : held().length || secret ? held() : [`key-${keyId}`])
+  ctx.store.refresh()
+  let names = wanted()
+  let gone: string[] = []
   const failed: string[] = []
   if (names.length) {
-    const held = ctx.profile.serviceKeys
-    ctx.profile.serviceKeys = { ...held, ...Object.fromEntries(names.map((n) => [n, { ...(held?.[n]?.keyId === keyId ? held?.[n] : {}), value: raw, prefix: PREFIX(raw), keyId, ...(scope ? { scope } : {}) }])) }
-    ctx.profile.defaultServiceKey ??= names[0] as string
     try {
-      ctx.store.save()
+      ctx.store.update(() => {
+        names = wanted()
+        gone = saveAs ? held().filter((n) => n !== saveAs) : [] // --save-as renames the key here; without it every name keeps the new value
+        const keys = serviceKeysOf(ctx.profile)
+        for (const n of names) keys[n] = { ...(keys[n]?.keyId === keyId ? keys[n] : {}), value: raw, prefix: PREFIX(raw), keyId, ...(scope ? { scope } : {}) }
+        removeSavedKeyAliases(ctx, gone)
+        if (names[0] !== undefined) ctx.profile.defaultServiceKey ??= names[0]
+      })
       where['savedAs'] = names[0]
       if (names.length > 1) where['alsoSavedAs'] = names.slice(1)
-      where['default'] = names.includes(ctx.profile.defaultServiceKey)
+      where['default'] = names.includes(ctx.profile.defaultServiceKey ?? '')
     } catch (e) {
       failed.push(`the profile could not be written (${(e as Error).message}) and does not hold the new value`)
     }
@@ -214,5 +232,6 @@ export function storeServiceKey(ctx: Ctx, raw: string, keyId: number, scope: str
   const kept = where['secretFile'] ? `in ${secret?.path}` : where['savedAs'] ? `in the profile as ${names.join(', ')}` : undefined
   if (!kept) throw new CliError(EXIT.service, `key ${keyId}: its new value is lost and is not shown: ${failed.join('; ')}`, `make a new value: carbium keys rotate ${keyId} --secret-file <new path>`)
   for (const f of failed) ctx.io.stderr(ctx.redact(`carbium: ${f}; the key is stored ${kept}\n`)) // a failure, so --quiet keeps it
+  if (gone.length && where['savedAs']) ctx.err(`note: key ${keyId} is stored as ${where['savedAs']} now, no longer as ${gone.join(', ')}`)
   return where
 }

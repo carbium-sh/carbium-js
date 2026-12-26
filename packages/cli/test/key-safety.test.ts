@@ -1,0 +1,212 @@
+// What the command line does with saved keys when something goes wrong: two commands at once, a name already in use, a
+// credentials file it cannot read or that is a link, an answer that proves nothing. Made up keys, no network.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
+import { fileURLToPath } from 'node:url'
+import { main } from '../dist/main.mjs'
+
+const OLD = 'c_serv_' + 'OLDPLANTED00000000000000'
+const FRESH = 'c_serv_' + 'FRESHPLANTED000000000000'
+const GOOD = 'c_serv_' + 'GOODPLANTED0000000000000'
+const ACCOUNT = 'c_acct_' + 'PLANTED0000000000000000'
+const BIN = fileURLToPath(new URL('../dist/bin.mjs', import.meta.url))
+const RUNTIME = process.env['CARBIUM_TEST_RUNTIME'] || process.execPath
+const POSIX = process.platform !== 'win32'
+
+interface SavedKey { value: string; prefix: string; keyId?: number }
+interface Saved { endpoint?: string; dashboard?: string; writes?: boolean; accountKey?: { value: string; prefix: string; access: string }; serviceKeys: Record<string, SavedKey>; defaultServiceKey?: string }
+type Answer = (path: string, method: string) => Response | undefined | Promise<Response | undefined>
+
+const key = (value: string, keyId?: number): SavedKey => ({ value, prefix: value.slice(0, 11), ...(keyId === undefined ? {} : { keyId }) })
+const saved = (serviceKeys: Record<string, SavedKey>, defaultServiceKey?: string): Saved & Record<string, unknown> => ({ endpoint: 'http://127.0.0.1/rpc', dashboard: 'http://127.0.0.1', accountKey: { value: ACCOUNT, prefix: ACCOUNT.slice(0, 11), access: 'full' }, writes: true, serviceKeys, ...(defaultServiceKey ? { defaultServiceKey } : {}) })
+const file1 = (profile: unknown): string => JSON.stringify({ version: 1, profile: 'default', profiles: { default: profile } }, null, 2) + '\n'
+
+interface Run { code: number; stdout: string; stderr: string }
+/** A profile folder of its own, and a service that knows key 17 and makes key 19; `answer` replaces its answer to one call. */
+function setup(t: { after(fn: () => void): void }, text: string, answer: Answer = () => undefined) {
+  const dir = mkdtempSync(join(tmpdir(), 'carbium-key-safety-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'credentials.json')
+  writeFileSync(file, text, { mode: 0o600 })
+  const calls: string[] = []
+  const sent: Array<string | null> = []
+  const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const path = new URL(String(input)).pathname
+    const method = init?.method ?? 'GET'
+    calls.push(`${method} ${path}`)
+    const own = await answer(path, method)
+    if (own) return own
+    if (path === '/v1/api-key') return Response.json({ access: 'full', scopes: ['keys:write'] })
+    if (path === '/v1/keys' && method === 'POST') return Response.json({ key_id: 19, name: 'ci', prefix: FRESH.slice(0, 11), raw_key: FRESH })
+    if (path === '/v1/keys/17/rotate') return Response.json({ raw_key: FRESH, prefix: FRESH.slice(0, 11) })
+    if (path === '/v1/keys/17/revoke') return Response.json({ applied: true })
+    if (path === '/v1/keys/17') return Response.json({ deleted: true })
+    if (path === '/rpc') {
+      sent.push(new Headers(init?.headers).get('x-api-key'))
+      return Response.json({ jsonrpc: '2.0', id: (JSON.parse(String(init?.body)) as { id: number }).id, result: 321 })
+    }
+    throw new Error(`unexpected call: ${method} ${path}`)
+  }
+  /** With `typed`, the lines go in as from a pipe; with `tty`, one after the other as on a terminal that is asked. */
+  const run = async (args: string[], o: { env?: Record<string, string>; typed?: string; tty?: boolean } = {}): Promise<Run> => {
+    let stdout = ''
+    let stderr = ''
+    const stdin = Object.assign(new PassThrough(), { isTTY: Boolean(o.tty) })
+    const lines = (o.typed ?? '').split('\n')
+    if (!o.tty) stdin.end(o.typed ?? '')
+    const code = await main(args, {
+      stdout: (s) => void (stdout += s),
+      stderr: (s) => {
+        stderr += s
+        if (o.tty && /(: |\[y\/N\] )$/.test(s)) setImmediate(() => stdin.write(lines.shift() + '\n'))
+      },
+      env: { CARBIUM_CONFIG_DIR: dir, CARBIUM_NO_UPDATE_NOTIFIER: '1', ...o.env },
+      fetch: fetch as typeof globalThis.fetch,
+      stdin,
+    })
+    assert.doesNotMatch(stdout + stderr, /PLANTED/, 'no key value is printed')
+    return { code, stdout, stderr }
+  }
+  const read = (): Saved => (JSON.parse(readFileSync(file, 'utf8')) as { profiles: { default: Saved } }).profiles.default
+  const names = (): Record<string, string> => Object.fromEntries(Object.entries(read().serviceKeys).map(([n, k]) => [n, k.value]))
+  return { dir, file, run, read, names, calls, sent }
+}
+
+test('eight commands that save a key at the same moment lose none', async (t) => {
+  const N = 8
+  const dir = mkdtempSync(join(tmpdir(), 'carbium-key-safety-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let id = 100
+  const waiting: Array<() => void> = []
+  const server = createServer((req, res) => {
+    res.setHeader('content-type', 'application/json')
+    if (req.url === '/v1/api-key') return void res.end(JSON.stringify({ access: 'full', scopes: ['keys:write'] }))
+    const n = id++
+    waiting.push(() => res.end(JSON.stringify({ key_id: n, name: 'x', prefix: 'c_serv_RACE', raw_key: `c_serv_${'RACE'}${n}` })))
+    if (waiting.length === N) for (const go of waiting) go() // every command has asked: all are answered at once
+  })
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  t.after(() => server.close())
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const runs = await Promise.all(Array.from({ length: N }, (_, i) => new Promise<[number | null, string]>((done) => {
+    const child = spawn(RUNTIME, [BIN, 'keys', 'create', '--save-as', `n${i}`, '--dashboard', base, '--allow-writes'], { env: { PATH: process.env['PATH'] ?? '', CARBIUM_CONFIG_DIR: dir, CARBIUM_ACCOUNT_KEY: ACCOUNT, CARBIUM_NO_UPDATE_NOTIFIER: '1' }, stdio: ['ignore', 'ignore', 'pipe'] })
+    let stderr = ''
+    child.stderr.on('data', (d) => (stderr += String(d)))
+    child.on('close', (code) => done([code, stderr]))
+  })))
+  assert.deepEqual(runs.map(([code, stderr]) => (code === 0 ? 0 : stderr)), Array(N).fill(0))
+  const made = JSON.parse(readFileSync(join(dir, 'credentials.json'), 'utf8')) as { profiles: { default: Saved } }
+  assert.deepEqual(Object.keys(made.profiles.default.serviceKeys).sort(), Array.from({ length: N }, (_, i) => `n${i}`))
+  assert.deepEqual(Object.values(made.profiles.default.serviceKeys).map((k) => k.value).sort(), Array.from({ length: N }, (_, i) => `c_serv_${'RACE'}${100 + i}`))
+  assert.deepEqual(readdirSync(dir), ['credentials.json'], 'no lock and no temporary file stays')
+})
+
+for (const [action, left] of [['delete', { good: GOOD, 'key-19': FRESH }], ['revoke', { good: GOOD, 'key-19': FRESH }], ['rotate', { old: FRESH, good: GOOD, 'key-19': FRESH }]] as const) {
+  test(`a key and a setting saved while keys ${action} waits for the service are kept`, async (t) => {
+    const s = setup(t, file1(saved({ old: key(OLD, 17), good: key(GOOD, 18) }, 'old')), async (path) => {
+      if (!path.startsWith('/v1/keys/17')) return undefined
+      assert.equal((await s.run(['keys', 'create'])).code, 0)
+      assert.equal((await s.run(['config', 'set', 'streamUrl', 'https://stream.example.test'])).code, 0)
+      return undefined
+    })
+    const r = await s.run(['keys', action, '17', '-y'])
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(s.names(), left)
+    assert.equal((s.read() as { streamUrl?: string }).streamUrl, 'https://stream.example.test')
+  })
+}
+
+test('a lock left by a command that was killed holds the next one up for some seconds only', async (t) => {
+  const s = setup(t, file1(saved({})))
+  writeFileSync(join(s.dir, 'credentials.json.lock'), '')
+  assert.equal((await s.run(['config', 'set', 'streamUrl', 'https://stream.example.test'])).code, 0)
+  assert.deepEqual(readdirSync(s.dir), ['credentials.json'])
+})
+
+const WRITERS: ReadonlyArray<string[]> = [['keys', 'create'], ['login', '--key'], ['login', '--email', 'a@b.c', '--accept-terms'], ['login', '--wallet', 'x'], ['logout'], ['keys', 'save', 'mine'], ['keys', 'create', '--save-as', 'x', '--secret-file', 'never-made'], ['keys', 'rotate', '17'], ['keys', 'revoke', '17'], ['keys', 'delete', '17'], ['config', 'set', 'writes', 'true'], ['config', 'reset', 'writes'], ['config', 'reset', '--all'], ['config', 'use', 'other']]
+for (const [what, text, why] of [
+  ['with a stray character', file1(saved({ good: key(GOOD, 18) })) + '}', 'is not readable JSON'],
+  ['of a later version', file1(saved({ good: key(GOOD, 18) })).replace('"version": 1', '"version": 2'), 'is not a version 1 credentials file'],
+  ['without profiles', '{"version":1}', 'is not a version 1 credentials file'],
+  ['that is empty', '', 'is not readable JSON'],
+] as const) {
+  test(`a credentials file ${what} is never overwritten: a command that would write stops before the service is asked, one that reads goes on`, async (t) => {
+    const s = setup(t, text)
+    const env = { CARBIUM_ACCOUNT_KEY: ACCOUNT, CARBIUM_KEY: GOOD }
+    for (const args of WRITERS) {
+      const r = await s.run([...args, '-y', '--allow-writes', '--dashboard', 'http://127.0.0.1'], { env, typed: GOOD + '\n' })
+      assert.equal(readFileSync(s.file, 'utf8'), text, args.join(' '))
+      assert.equal(r.code, 2, `${args.join(' ')}: ${r.stderr}`)
+      assert.equal(r.stderr, `carbium: ${s.file} ${why}, so it is not overwritten\n  what to do: repair it, or move it away, then run the command again\n`, args.join(' '))
+    }
+    assert.deepEqual(s.calls, [])
+    const rpc = await s.run(['rpc', 'getSlot', '--endpoint', 'http://127.0.0.1/rpc'], { env })
+    assert.deepEqual([rpc.code, rpc.stdout, rpc.stderr], [0, '321\n', `carbium: ${s.file} ${why}; starting empty\n`])
+    const out = join(s.dir, 'new.key')
+    assert.equal((await s.run(['keys', 'create', '--secret-file', out, '--allow-writes', '--dashboard', 'http://127.0.0.1'], { env })).code, 0, 'this one writes no profile')
+    assert.equal(readFileSync(out, 'utf8'), FRESH + '\n')
+    assert.equal(readFileSync(s.file, 'utf8'), text)
+  })
+}
+
+test('a credentials file that goes bad while the service is asked is not overwritten either', async (t) => {
+  const s = setup(t, file1(saved({ old: key(OLD, 17) }, 'old')), (path) => (path.endsWith('/rotate') && writeFileSync(s.file, 'not json'), undefined))
+  const r = await s.run(['keys', 'rotate', '17', '-y'])
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /key 17: its new value is lost and is not shown: the profile could not be written .*is not readable JSON/)
+  assert.equal(readFileSync(s.file, 'utf8'), 'not json')
+})
+
+test('a credentials file that is a link stays a link, and the file behind it is written', { skip: !POSIX }, async (t) => {
+  let refuse = false
+  const s = setup(t, '', (path) => (refuse && path.endsWith('/rotate') ? Response.json({ error: 'not_found', message: 'no such key' }, { status: 404 }) : undefined))
+  const real = join(s.dir, 'dotfiles')
+  mkdirSync(real)
+  const target = join(real, 'carbium.json')
+  rmSync(s.file)
+  symlinkSync('dotfiles/carbium.json', s.file)
+  // first to a file that is not there yet, then to the one made
+  for (const [args, names] of [[['keys', 'create'], ['key-19']], [['keys', 'rotate', '17', '--save-as', 'new'], ['key-19', 'new']], [['keys', 'delete', '17'], ['key-19']]] as const) {
+    const r = await s.run([...args, '-y', '--allow-writes', '--dashboard', 'http://127.0.0.1'], { env: { CARBIUM_ACCOUNT_KEY: ACCOUNT } })
+    assert.equal(r.code, 0, r.stderr)
+    assert.ok(lstatSync(s.file).isSymbolicLink(), args.join(' '))
+    assert.deepEqual(Object.keys(s.names()), names)
+    assert.equal(statSync(target).mode & 0o777, 0o600)
+    assert.deepEqual(readdirSync(real), ['carbium.json'])
+  }
+  const before = readFileSync(target, 'utf8')
+  refuse = true
+  assert.equal((await s.run(['keys', 'rotate', '19', '-y', '--allow-writes', '--dashboard', 'http://127.0.0.1'], { env: { CARBIUM_ACCOUNT_KEY: ACCOUNT } })).code, 1)
+  assert.ok(lstatSync(s.file).isSymbolicLink(), 'after a refused rotate too')
+  assert.equal(readFileSync(target, 'utf8'), before)
+})
+
+test('__proto__, constructor and toString are names like any other, for a profile and for a key', async (t) => {
+  for (const name of ['__proto__', 'constructor', 'toString']) {
+    const s = setup(t, file1(saved({ good: key(GOOD, 18) }, 'good')))
+    const none = await s.run(['config', 'set', 'defaultServiceKey', name])
+    assert.deepEqual([none.code, none.stderr], [2, `carbium: no stored service key named ${name}\n`])
+    assert.equal((await s.run(['keys', 'create', '--save-as', name])).code, 0)
+    assert.equal(s.names()['good'], GOOD)
+    assert.deepEqual(Object.keys(s.read().serviceKeys), ['good', name])
+    assert.equal((await s.run(['rpc', 'getSlot', '--service-key', name])).code, 0)
+    assert.equal((await s.run(['config', 'set', 'defaultServiceKey', name])).code, 0)
+    assert.equal((await s.run(['rpc', 'getSlot'])).code, 0)
+    assert.deepEqual(s.sent, [FRESH, FRESH])
+
+    const env = { CARBIUM_ACCOUNT_KEY: ACCOUNT }
+    const other = ['--profile', name, '--allow-writes', '--dashboard', 'http://127.0.0.1', '--json']
+    const rotated = await s.run(['keys', 'rotate', '17', '-y', ...other], { env })
+    assert.equal(rotated.code, 0, rotated.stderr)
+    const list = JSON.parse((await s.run(['config', 'list', '--profile', name, '--json'])).stdout) as { serviceKeys: Array<{ name: string }> }
+    assert.deepEqual(list.serviceKeys.map((k) => k.name), ['key-17'])
+    assert.deepEqual((JSON.parse((await s.run(['config', 'profiles', '--json'])).stdout) as Array<{ name: string }>).map((p) => p.name), ['default', name])
+  }
+})
