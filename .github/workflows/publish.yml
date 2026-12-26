@@ -92,7 +92,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     environment: npm
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
       id-token: write
@@ -107,7 +107,14 @@ jobs:
           name: package
           path: pack
       - run: |
-          if npm view "$PKG@$VER" version >/dev/null 2>&1; then echo "$PKG@$VER is on npm already"; else npm publish ./pack/*.tgz --access public ${NPM_TAG:+--tag "$NPM_TAG"}; fi
+          if npm view "$PKG@$VER" version >/dev/null 2>&1; then echo "$PKG@$VER is on npm already"; exit; fi
+          npm publish ./pack/*.tgz --access public ${NPM_TAG:+--tag "$NPM_TAG"}
+          # npm serves a version a minute or more after its publish; the jobs after this one install it by its tag
+          for i in {1..60}; do
+            [ "$(curl -fsS "https://registry.npmjs.org/-/package/$PKG/dist-tags" | jq -r --arg t "${NPM_TAG:-latest}" '.[$t]')" != "$VER" ] || { echo "npm serves $PKG@$VER"; exit; }
+            sleep 10
+          done
+          echo "$PKG@$VER is published, but npm does not serve it after 10 minutes"; exit 1
         env:
           PKG: ${{ needs.build.outputs.npm }}
           VER: ${{ needs.build.outputs.version }}

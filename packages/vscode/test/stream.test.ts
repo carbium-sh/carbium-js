@@ -191,9 +191,7 @@ describe('Carbon Stream', { concurrency: true, timeout: 120_000 }, () => {
   })
 
   test('a port that nothing answers on names the port and HTTP/2', async (t) => {
-    const { target, close } = await streamDoor()
-    close()
-    const w = view(t, target)
+    const w = view(t, '127.0.0.1:1') // never a port just given back: a test beside this one may be handed it
     await ended(w)
     assert.match(w.v.ended!, PORT)
     assert.equal(w.refusals.length, 1)
