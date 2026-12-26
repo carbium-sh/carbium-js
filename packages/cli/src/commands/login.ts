@@ -1,9 +1,9 @@
 import { createPublicKey, verify } from 'node:crypto'
 import { CarbiumAccount, CarbiumSession, isCarbiumError, type ProofOfWork, type SessionResult } from '@carbium/sdk'
 import { base58Decode, decodeSignature } from '../base58.ts'
-import { KEY_PREFIX_LEN, serviceKeysOf, type StoredAccountKey, type StoredServiceKey } from '../config.ts'
+import { KEY_PREFIX_LEN, serviceKeysOf, usedServiceKey, type StoredAccountKey, type StoredServiceKey } from '../config.ts'
 import { CliError, EXIT, register, type Ctx } from '../main.ts'
-import { removeSavedKeyAliases, savedKeyAliases } from './account.ts'
+import { noteNewDefault, removeSavedKeyAliases, savedKeyAliases } from './account.ts'
 
 const PREFIX = (k: string): string => k.slice(0, KEY_PREFIX_LEN)
 
@@ -35,7 +35,7 @@ async function finishLogin(ctx: Ctx, session: SessionResult): Promise<Record<str
   const made = await s.createAccountApiKey({ name: 'carbium-cli', access: full ? 'full' : 'read', expires_in_days: 90 })
   ctx.rememberSecret(made.raw_key)
   const accountKey: StoredAccountKey = { value: made.raw_key, prefix: PREFIX(made.raw_key), access: made.access, apiKeyId: made.api_key_id, expiresAt: made.expires_at, madeByCli: true }
-  let serviceKey: StoredServiceKey | undefined
+  let serviceKey: (StoredServiceKey & { keyId: number }) | undefined
   try {
     const keys = await s.listKeys()
     const live = keys.find((k) => k.revoked_at === null && k.status === 'active')
@@ -49,13 +49,22 @@ async function finishLogin(ctx: Ctx, session: SessionResult): Promise<Record<str
   } catch (e) {
     ctx.err(`service key not stored: ${e instanceof Error ? e.message : String(e)}`)
   }
+  let name = 'default'
+  let other: string | undefined
+  let before: string | undefined
   ctx.store.update(() => {
     ctx.profile.accountKey = accountKey
     ctx.profile.writes = full
     if (!serviceKey) return
-    serviceKeysOf(ctx.profile)['default'] = serviceKey
-    ctx.profile.defaultServiceKey ??= 'default'
+    before = usedServiceKey(ctx.profile)
+    const keys = serviceKeysOf(ctx.profile)
+    name = freeName(ctx, 'default', serviceKey.keyId, serviceKey.value)
+    other = keys['default']?.prefix
+    keys[name] = serviceKey
+    if (name === 'default') ctx.profile.defaultServiceKey ??= name
   })
+  if (name !== 'default') ctx.err(`note: the name default holds another key (${other}), so the service key of this sign-in is stored as ${name}\n  to use it: carbium config set defaultServiceKey ${name}`)
+  noteNewDefault(ctx, before)
   return { account: session.account.account_id, tier: session.account.tier, accountKey: { prefix: accountKey.prefix, access: made.access, expiresAt: made.expires_at }, serviceKey: serviceKey?.prefix ?? null, writes: full, stored: ctx.store.file }
 }
 
@@ -180,14 +189,34 @@ register([
       const key = (await ctx.prompt('Service key (c_serv_…, not shown): ', true)).trim()
       ctx.rememberSecret(key)
       if (!/^c_serv_[A-Za-z0-9]{5,}$/.test(key)) throw new CliError(EXIT.usage, 'that is not a service key (c_serv_…)')
+      const other = (): StoredServiceKey | undefined => {
+        const held = ctx.profile.serviceKeys?.[name]
+        return held?.value === key ? undefined : held
+      }
+      const asked = other()
+      if (asked) await ctx.confirm(`${name} holds another key (${asked.prefix}); replace it?`)
+      let before: string | undefined
       ctx.store.update(() => {
+        const held = other()
+        if (held && held.value !== asked?.value) throw new CliError(EXIT.usage, `another command has just saved a key as ${name} (${held.prefix}), so nothing was changed`, 'what to do: use another name, or run this again to replace it')
+        before = usedServiceKey(ctx.profile)
         serviceKeysOf(ctx.profile)[name] = { value: key, prefix: PREFIX(key) }
         if (ctx.bool('default') || !ctx.profile.defaultServiceKey) ctx.profile.defaultServiceKey = name
       })
+      if (!ctx.bool('default')) noteNewDefault(ctx, before)
       return { name, prefix: PREFIX(key), default: ctx.profile.defaultServiceKey === name }
     },
   },
 ])
+
+/** The name when it is free or holds this same key, else key-<id>, key-<id>-2 and so on: a new key never takes the place of another. */
+function freeName(ctx: Ctx, name: string, keyId: number, value: string): string {
+  const keys = serviceKeysOf(ctx.profile)
+  const free = (n: string): boolean => !keys[n] || keys[n].value === value || keys[n].keyId === keyId
+  let found = name
+  for (let i = 1; !free(found); i++) found = i === 1 ? `key-${keyId}` : `key-${keyId}-${i}`
+  return found
+}
 
 /**
  * Stores a raw service key under --save-as, else under the names a rotated key has here, else (with no file) under key-<id>,
@@ -203,16 +232,20 @@ export function storeServiceKey(ctx: Ctx, raw: string, keyId: number, o: { scope
   ctx.store.refresh()
   let names = wanted()
   let gone: string[] = []
+  let before: string | undefined
   const failed: string[] = []
   if (names.length) {
     try {
       ctx.store.update(() => {
-        names = wanted()
-        gone = saveAs ? held().filter((n) => n !== saveAs) : [] // --save-as renames the key here; without it every name keeps the new value
+        const own = held()
+        before = usedServiceKey(ctx.profile)
+        names = wanted().map((n) => (own.includes(n) ? n : freeName(ctx, n, keyId, raw)))
+        gone = saveAs ? own.filter((n) => !names.includes(n)) : [] // --save-as renames the key here; without it every name keeps the new value
         const keys = serviceKeysOf(ctx.profile)
         for (const n of names) keys[n] = { ...(keys[n]?.keyId === keyId ? keys[n] : {}), value: raw, prefix: PREFIX(raw), keyId, ...(scope ? { scope } : {}) }
         removeSavedKeyAliases(ctx, gone)
         if (names[0] !== undefined) ctx.profile.defaultServiceKey ??= names[0]
+        if (before !== undefined && gone.includes(before)) before = names[0] // the same key under its new name
       })
       where['savedAs'] = names[0]
       if (names.length > 1) where['alsoSavedAs'] = names.slice(1)
@@ -232,6 +265,9 @@ export function storeServiceKey(ctx: Ctx, raw: string, keyId: number, o: { scope
   const kept = where['secretFile'] ? `in ${secret?.path}` : where['savedAs'] ? `in the profile as ${names.join(', ')}` : undefined
   if (!kept) throw new CliError(EXIT.service, `key ${keyId}: its new value is lost and is not shown: ${failed.join('; ')}`, `make a new value: carbium keys rotate ${keyId} --secret-file <new path>`)
   for (const f of failed) ctx.io.stderr(ctx.redact(`carbium: ${f}; the key is stored ${kept}\n`)) // a failure, so --quiet keeps it
-  if (gone.length && where['savedAs']) ctx.err(`note: key ${keyId} is stored as ${where['savedAs']} now, no longer as ${gone.join(', ')}`)
+  if (!where['savedAs']) return where
+  if (saveAs && saveAs !== names[0]) ctx.err(`note: another command has just saved a key as ${saveAs}, so key ${keyId} is stored as ${names[0]}`)
+  noteNewDefault(ctx, before)
+  if (gone.length) ctx.err(`note: key ${keyId} is stored as ${where['savedAs']} now, no longer as ${gone.join(', ')}`)
   return where
 }

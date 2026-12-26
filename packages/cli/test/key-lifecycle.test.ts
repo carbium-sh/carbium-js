@@ -410,7 +410,7 @@ for (const [action, extra] of ENDS) {
     assert.equal(r.code, 0, r.stderr)
     assert.deepEqual(f.readProfile().serviceKeys['near'], near)
     assert.equal(f.readProfile().serviceKeys['old'], undefined)
-    assert.match(r.stderr, /stored without a key id: near \(/)
+    assert.doesNotMatch(r.stderr, /without a key id/, 'the ended key was found, so near is not in question')
   })
 
   test(`${action} of a key that is not the default leaves the default alone`, async (t) => {

@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline'
 import { createCarbium, CarbiumAccount, CarbiumDca, CarbiumTokens, isCarbiumError, redactSecrets, type Carbium, type SessionOptions, type AccountApiKey } from '@carbium/sdk'
 import { quotePlane, type NoQuotes, type QuotePlane } from '../../mcp/src/quotes.ts'
 import { routerHint } from '../../mcp/src/refusal.ts'
-import { Store, type Profile } from './config.ts'
+import { Store, usedServiceKey, type Profile } from './config.ts'
 import { updateCheck } from './update.ts'
 import { VERSION } from './version.ts'
 
@@ -340,7 +340,7 @@ export async function main(argv: string[], ioIn: Partial<Io> = {}): Promise<numb
   let selfCache: Promise<AccountApiKey> | undefined
   const heldServiceKey = (): string | undefined => {
     if (fileKey?.startsWith('c_serv_')) return fileKey
-    const name = flags.serviceKey ?? ctx.profile.defaultServiceKey ?? Object.keys(ctx.profile.serviceKeys ?? {})[0]
+    const name = flags.serviceKey ?? usedServiceKey(ctx.profile)
     return io.env['CARBIUM_KEY'] || (name ? ctx.profile.serviceKeys?.[name]?.value : undefined)
   }
 
@@ -424,6 +424,10 @@ export async function main(argv: string[], ioIn: Partial<Io> = {}): Promise<numb
     if (store.problem) {
       if (cmd.saves?.(ctx) && store.problem.error instanceof CliError) throw store.problem.error
       err(`carbium: ${store.file} ${store.problem.why}; starting empty`)
+    }
+    if (flags.serviceKey !== undefined && !Object.hasOwn(ctx.profile.serviceKeys ?? {}, flags.serviceKey)) {
+      const names = Object.keys(ctx.profile.serviceKeys ?? {})
+      throw new CliError(EXIT.usage, `no stored service key named ${flags.serviceKey || '""'} in profile ${flags.profile}`, names.length ? `what to do: use one that is saved: ${names.join(', ')}` : `what to do: none is saved there; ${KEY_HINT}`)
     }
     if (cmd.access === 'write' || cmd.access === 'destructive') await ctx.requireWrite(cmd.scope)
     const data = await cmd.run(ctx)

@@ -1,5 +1,5 @@
 import { CarbiumSession, type KeyScope, type MethodCap } from '@carbium/sdk'
-import { KEY_PREFIX_LEN, reserveSecretFile } from '../config.ts'
+import { KEY_PREFIX_LEN, reserveSecretFile, usedServiceKey } from '../config.ts'
 import { CliError, EXIT, register, type Ctx } from '../main.ts'
 import { storeServiceKey } from './login.ts'
 
@@ -54,9 +54,12 @@ async function withSecretFile<T extends { secret: string }>(ctx: Ctx, path: stri
 }
 const secretOpts = { 'save-as': { type: 'string' as const, value: '<name>', help: 'store the new key under this profile name (default key-<id>)' }, 'secret-file': { type: 'string' as const, value: '<path>', help: 'write the raw key to this new 0600 file instead of, or as well as, the profile' } }
 
-const saveAs = (ctx: Ctx): string | undefined => {
+/** --save-as, refused when that name holds another key: keyId is the one about to be rotated. */
+const saveAs = (ctx: Ctx, keyId?: number): string | undefined => {
   const name = ctx.str('save-as')
   if (name === '') throw new CliError(EXIT.usage, '--save-as needs a nonempty name')
+  const held = name === undefined ? undefined : ctx.profile.serviceKeys?.[name]
+  if (held && !(keyId !== undefined && savedKeyAliases(ctx, keyId).includes(name as string))) throw new CliError(EXIT.usage, `the name ${name} holds another key (${held.prefix}), so no key was changed`, 'what to do: give --save-as a name that is not in use; carbium config list shows them')
   return name
 }
 /** A place for the new key, made sure of before the service acts: the new --secret-file, or a profile that can be written. */
@@ -92,23 +95,30 @@ function noteKeysWithoutId(ctx: Ctx, keyId: number): void {
   if (names.length) ctx.err(`note: stored without a key id: ${names.join(', ')}; if that is key ${keyId}, its stored value no longer works\n  what to do: carbium config set defaultServiceKey <another name>, or carbium keys save <name> with a key that works`)
 }
 
+/** The default changes by itself when its key is gone, or when a key is stored and none was set: `before` is the one calls used until now. */
+export function noteNewDefault(ctx: Ctx, before: string | undefined): void {
+  const now = usedServiceKey(ctx.profile)
+  if (before !== undefined && now !== undefined && now !== before) ctx.err(`note: the default service key is now ${now} (${ctx.profile.serviceKeys?.[now]?.prefix})`)
+}
+
 /** After a revoke or delete: the profile forgets the key and keeps a valid default. The service has acted, so a profile that cannot be written is a line on stderr. */
 function forget(ctx: Ctx, keyId: number): void {
   ctx.store.refresh()
   let names = savedKeyAliases(ctx, keyId)
-  if (names.length) {
-    try {
-      ctx.store.update(() => {
-        names = savedKeyAliases(ctx, keyId)
-        removeSavedKeyAliases(ctx, names)
-        const next = Object.keys(ctx.profile.serviceKeys ?? {})[0]
-        if (next) ctx.profile.defaultServiceKey ??= next
-      })
-    } catch (e) {
-      ctx.io.stderr(ctx.redact(`carbium: the profile could not be written (${(e as Error).message}); it still holds key ${keyId} as ${names.join(', ')}, which no longer works\n`)) // a failure, so --quiet keeps it
-    }
+  if (!names.length) return noteKeysWithoutId(ctx, keyId)
+  let before: string | undefined
+  try {
+    ctx.store.update(() => {
+      names = savedKeyAliases(ctx, keyId)
+      before = usedServiceKey(ctx.profile)
+      removeSavedKeyAliases(ctx, names)
+      const next = Object.keys(ctx.profile.serviceKeys ?? {})[0]
+      if (next) ctx.profile.defaultServiceKey ??= next
+    })
+    noteNewDefault(ctx, before)
+  } catch (e) {
+    ctx.io.stderr(ctx.redact(`carbium: the profile could not be written (${(e as Error).message}); it still holds key ${keyId} as ${names.join(', ')}, which no longer works\n`)) // a failure, so --quiet keeps it
   }
-  noteKeysWithoutId(ctx, keyId)
 }
 
 register([
@@ -136,7 +146,7 @@ register([
     options: { ...secretOpts, 'save-as': { ...secretOpts['save-as'], help: 'keep the key under this one profile name (default: every name it has there, else key-<id>)' } },
     run: async (ctx) => {
       const keyId = id(ctx, 'usage: carbium keys rotate <id>')
-      const name = saveAs(ctx)
+      const name = saveAs(ctx, keyId)
       await ctx.confirm(`rotate key ${keyId}? the current value stops working`)
       const secret = secretPlace(ctx)
       let r
@@ -146,8 +156,10 @@ register([
         secret?.file.discard()
         throw e
       }
+      ctx.store.refresh()
+      const found = savedKeyAliases(ctx, keyId).length
       const where = storeServiceKey(ctx, r.raw_key, keyId, { saveAs: name, rotated: true, secret })
-      noteKeysWithoutId(ctx, keyId)
+      if (!found) noteKeysWithoutId(ctx, keyId)
       return { keyId, ...where }
     },
   },

@@ -41,6 +41,8 @@ export const KEY_PREFIX_LEN = 11
 
 /** The saved service keys of a profile, to change in place inside Store.update(). */
 export const serviceKeysOf = (p: Profile): Record<string, StoredServiceKey> => (p.serviceKeys ??= own({}))
+/** The name of the saved service key that calls use: the default, else the first one saved. */
+export const usedServiceKey = (p: Profile): string | undefined => p.defaultServiceKey ?? Object.keys(p.serviceKeys ?? {})[0]
 
 export function configDir(env: Record<string, string | undefined>): string {
   if (env['CARBIUM_CONFIG_DIR']) return env['CARBIUM_CONFIG_DIR']

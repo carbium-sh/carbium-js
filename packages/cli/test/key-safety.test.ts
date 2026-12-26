@@ -210,3 +210,127 @@ test('__proto__, constructor and toString are names like any other, for a profil
     assert.deepEqual((JSON.parse((await s.run(['config', 'profiles', '--json'])).stdout) as Array<{ name: string }>).map((p) => p.name), ['default', name])
   }
 })
+
+test('--save-as with a name that holds another key stops before the service is asked, also with --yes, and names the holder', async (t) => {
+  for (const args of [['keys', 'create'], ['keys', 'rotate', '17'], ['keys', 'rotate', '17', '--secret-file', 'never-made']]) {
+    for (const [name, holder] of [['good', GOOD], ['mine', 'c_serv_' + 'MINEPLANTED0000000000000']] as const) {
+      const text = file1(saved({ old: key(OLD, 17), good: key(GOOD, 18), mine: key('c_serv_' + 'MINEPLANTED0000000000000') }, 'old'))
+      const s = setup(t, text)
+      const r = await s.run([...args, '--save-as', name, '--yes'])
+      assert.equal(r.code, 2, r.stderr)
+      assert.equal(r.stderr, `carbium: the name ${name} holds another key (${holder.slice(0, 11)}), so no key was changed\n  what to do: give --save-as a name that is not in use; carbium config list shows them\n`)
+      assert.deepEqual(s.calls, ['GET /v1/api-key'], 'the read of the account key only')
+      assert.equal(readFileSync(s.file, 'utf8'), text)
+    }
+  }
+  const s = setup(t, file1(saved({ old: key(OLD, 17), copy: key(OLD) }, 'old')))
+  assert.equal((await s.run(['keys', 'rotate', '17', '--save-as', 'copy', '-y'])).code, 0, 'a name of the same key is no other key')
+  assert.deepEqual(s.names(), { copy: FRESH })
+})
+
+test('a name that is taken while the service is asked keeps its key, and the new key gets a name of its own', async (t) => {
+  for (const [args, names] of [[['--save-as', 'ci'], { ci: GOOD, 'key-19': FRESH }], [[], { 'key-19': GOOD, 'key-19-2': FRESH }]] as const) {
+    const s = setup(t, file1(saved({})), async (path, method) => {
+      if (path !== '/v1/keys' || method !== 'POST') return undefined
+      assert.equal((await s.run(['keys', 'save', args.length ? 'ci' : 'key-19'], { typed: GOOD + '\n' })).code, 0)
+      return undefined
+    })
+    const r = await s.run(['keys', 'create', ...args, '--json'])
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(s.names(), names)
+    assert.equal((JSON.parse(r.stdout) as { savedAs: string }).savedAs, Object.keys(names)[1])
+    if (args.length) assert.match(r.stderr, /^note: another command has just saved a key as ci, so key 19 is stored as key-19\n/)
+  }
+})
+
+test('keys save asks before it puts a key in the place of another one, and --yes answers', async (t) => {
+  const text = file1(saved({ good: key(GOOD, 18) }, 'good'))
+  const s = setup(t, text)
+  const piped = await s.run(['keys', 'save', 'good'], { typed: OLD + '\n' })
+  assert.equal(piped.code, 5, piped.stderr)
+  assert.match(piped.stderr, /good holds another key \(c_serv_GOOD\); replace it\?: confirmation needed; pass -y/)
+  for (const [answer, code] of [['n', 5], ['y', 0]] as const) {
+    const u = setup(t, text)
+    const r = await u.run(['keys', 'save', 'good'], { typed: `${OLD}\n${answer}`, tty: true })
+    assert.equal(r.code, code, r.stderr)
+    assert.deepEqual(u.names(), { good: code ? GOOD : OLD })
+  }
+  assert.equal(readFileSync(s.file, 'utf8'), text)
+  assert.equal((await s.run(['keys', 'save', 'good'], { typed: GOOD + '\n' })).code, 0, 'the same key again is no question')
+  const yes = await s.run(['keys', 'save', 'good', '--yes', '--json'], { typed: OLD + '\n' })
+  assert.deepEqual([yes.code, JSON.parse(yes.stdout)], [0, { name: 'good', prefix: 'c_serv_OLDP', default: true }])
+  assert.deepEqual(s.names(), { good: OLD })
+})
+
+/** The sign-in by emailed code of an account whose key 1 has this value. */
+const signIn = (value: unknown): Answer => (path, method) => {
+  const answers: Record<string, unknown> = {
+    'GET /v1/terms': { version: '' },
+    'GET /v1/signup/challenge': { challenge: 'chal', difficulty: 1 },
+    'POST /v1/login/pin': { pin_token: 'p' },
+    'POST /v1/login/pin/verify': { session_token: 'made-up-session', account: { account_id: 1, tier: 'free' } },
+    'POST /v1/account/api-keys': { api_key_id: 5, raw_key: ACCOUNT, access: 'read', expires_at: null },
+    'GET /v1/keys': [{ key_id: 1, status: 'active', revoked_at: null, scope: ['rpc'] }],
+    'POST /v1/keys/1/secret': { available: true, raw_key: value },
+  }
+  const answer = answers[`${method} ${path}`]
+  return answer ? Response.json(answer) : undefined
+}
+const LOGIN = ['login', '--email', 'a@b.c', '--json']
+
+test('a sign-in stores its service key under key-<id> when the name default holds another key', async (t) => {
+  const s = setup(t, file1(saved({ default: key(GOOD) }, 'default')), signIn(FRESH))
+  for (const _again of [1, 2]) {
+    const r = await s.run(LOGIN, { typed: '123456\n' })
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(s.names(), { default: GOOD, 'key-1': FRESH })
+    assert.equal(s.read().defaultServiceKey, 'default', 'calls go on with the key they used')
+    assert.match(r.stderr, /note: the name default holds another key \(c_serv_GOOD\), so the service key of this sign-in is stored as key-1\n {2}to use it: carbium config set defaultServiceKey key-1\n$/)
+    assert.equal((JSON.parse(r.stdout) as { serviceKey: string }).serviceKey, 'c_serv_FRES')
+  }
+  // the same key, by its id or by its value, takes its own place
+  for (const held of [key(OLD, 1), key(FRESH)]) {
+    const own = setup(t, file1(saved({ default: held }, 'default')), signIn(FRESH))
+    assert.equal((await own.run(LOGIN, { typed: '123456\n' })).code, 0)
+    assert.deepEqual(own.names(), { default: FRESH })
+  }
+})
+
+test('a --service-key name that is not saved stops with the saved names, and no call goes out', async (t) => {
+  const s = setup(t, file1(saved({ dev: key(OLD, 17), prod: key(GOOD, 18) }, 'dev')))
+  for (const env of [{}, { CARBIUM_KEY: FRESH }]) for (const name of ['prdo', '']) {
+    const r = await s.run(['rpc', 'getSlot', '--service-key', name], { env })
+    assert.deepEqual([r.code, r.stdout, r.stderr], [2, '', `carbium: no stored service key named ${name || '""'} in profile default\n  what to do: use one that is saved: dev, prod\n`])
+  }
+  const none = await s.run(['prices', 'a', '--service-key', 'prod', '--profile', 'empty'])
+  assert.equal(none.code, 2)
+  assert.match(none.stderr, /no stored service key named prod in profile empty\n {2}what to do: none is saved there; run carbium login/)
+  assert.deepEqual(s.calls, [])
+  assert.equal((await s.run(['rpc', 'getSlot', '--service-key', 'prod'])).code, 0)
+  assert.deepEqual(s.sent, [GOOD])
+})
+
+test('one line names the new default key when it changes by itself', async (t) => {
+  for (const action of ['delete', 'revoke']) {
+    const s = setup(t, file1(saved({ dev: key(OLD, 17), prod: key(GOOD, 18) }, 'dev')))
+    assert.equal((await s.run(['keys', action, '17', '-y'])).stderr, 'note: the default service key is now prod (c_serv_GOOD)\n')
+    assert.equal((await s.run(['keys', action, '17', '-y'])).stderr, '', 'nothing changed the second time')
+  }
+  // no default was set, so calls used the first saved key until a new one became the default
+  const s = setup(t, file1(saved({ prod: key(GOOD, 18) })))
+  assert.equal((await s.run(['keys', 'create'])).stderr, 'note: the default service key is now key-19 (c_serv_FRES)\n')
+  const u = setup(t, file1(saved({ prod: key(GOOD, 18) })))
+  assert.match((await u.run(['keys', 'save', 'mine'], { typed: OLD + '\n' })).stderr, /note: the default service key is now mine \(c_serv_OLDP\)\n$/)
+  const last = setup(t, file1(saved({ dev: key(OLD, 17) }, 'dev')))
+  assert.equal((await last.run(['keys', 'delete', '17', '-y'])).stderr, '', 'no key is left to name')
+})
+
+test('keys stored without an id are named only when no saved name was found for the ended key', async (t) => {
+  for (const action of ['rotate', 'delete', 'revoke']) {
+    const found = setup(t, file1(saved({ mine: key(GOOD), dev: key(OLD, 17) }, 'mine')))
+    const r = await found.run(['keys', action, '17', '-y'])
+    assert.deepEqual([r.code, r.stderr], [0, ''], action)
+    const lost = setup(t, file1(saved({ mine: key(GOOD) }, 'mine')))
+    assert.match((await lost.run(['keys', action, '17', '-y'])).stderr, /^note: stored without a key id: mine \(c_serv_GOOD\); if that is key 17/, action)
+  }
+})
