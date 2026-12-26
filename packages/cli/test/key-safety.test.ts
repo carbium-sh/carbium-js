@@ -175,7 +175,9 @@ test('a lock that cannot be taken away ends the wait after a minute with an erro
   const rename = fs.renameSync
   patch(t, fs, { renameSync: (from, to) => { if (String(from).endsWith('.lock')) throw fault('EACCES'); rename(from, to) } })
   writeFileSync(join(s.dir, LOCK), 'left')
+  const start = now()
   const r = await s.run(SET)
+  assert.ok(now() - start < 3000, 'a minute of this clock is a second')
   assert.deepEqual([r.code, r.stderr], [1, `carbium: ${join(s.dir, LOCK)} has been in the way for a minute, so nothing was saved; remove it when no other carbium command runs\n`])
   assert.equal(readFileSync(s.file, 'utf8'), text)
   rmSync(join(s.dir, LOCK))
@@ -229,6 +231,34 @@ test('a command whose lock is taken away again and again says that nothing was s
   assert.deepEqual([set.code, set.stderr], [1, `carbium: other carbium commands took ${join(s.dir, LOCK)} away five times, so nothing was saved; run the command again\n`])
   assert.equal(readFileSync(s.file, 'utf8'), text)
   assert.deepEqual(readdirSync(s.dir), ['credentials.json'])
+})
+
+test('a command removes no lock but its own: neither at its end nor in the place of a stale one', async (t) => {
+  const s = setup(t, file1(saved({})))
+  const lock = join(s.dir, LOCK)
+  const { closeSync, linkSync, openSync, renameSync, rmSync } = fs // the real ones: an imported name is replaced too
+  const now = performance.now.bind(performance)
+  t.after(() => void delete (performance as { now?: unknown }).now)
+  performance.now = () => now() * 20 // stale after a quarter of a second
+  const removed: string[] = []
+  const back: string[] = []
+  let temp: number | undefined
+  let first = true
+  patch(t, fs, {
+    openSync: ((...a: Parameters<typeof openSync>) => { const fd = openSync(...a); if (first && String(a[0]).endsWith('.tmp')) temp = fd; return fd }) as typeof openSync,
+    // its lock is taken away while it writes, and another command has one now
+    closeSync: (fd) => { closeSync(fd); if (first && fd === temp) { first = false; writeFileSync(lock, 'another') } },
+    rmSync: (p, o) => { if (p === lock) removed.push(readFileSync(lock, 'utf8')); rmSync(p, o) },
+    // that one goes stale, but a live one is there by the time it is moved
+    renameSync: (from, to) => { if (from === lock) writeFileSync(lock, 'live'); renameSync(from, to) },
+    linkSync: (from, to) => { linkSync(from, to); back.push(readFileSync(to, 'utf8')); rmSync(lock) },
+  })
+  const r = await s.run(SET)
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(back, ['live'], 'the live one is put back')
+  assert.deepEqual(removed.filter((l) => l === 'another' || l === 'live'), [])
+  assert.equal(removed.length, 1, 'its own')
+  assert.equal((s.read() as { streamUrl?: string }).streamUrl, 'https://stream.example.test')
 })
 
 test('a lock that cannot be removed after the save does not make the save a failure', async (t) => {
