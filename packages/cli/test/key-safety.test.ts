@@ -189,7 +189,7 @@ for (const [when, call] of [['before it writes', "'openSync'"], ['before it repl
     const stall = join(s.dir, 'stall.mjs')
     writeFileSync(stall, `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'
       const real = fs[${call}]; let first = true
-      fs[${call}] = (...a) => { if (first && String(a[0]).endsWith('.tmp')) { first = false; process.stderr.write('stopped'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 7000) } return real(...a) }
+      fs[${call}] = (...a) => { if (first && String(a[0]).endsWith('.tmp')) { first = false; fs.writeSync(2, 'stopped'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 7000) } return real(...a) }
       syncBuiltinESMExports()`)
     const save = (name: string, value: string, preload: string[] = []) => {
       const child = spawn(process.execPath, [...preload, BIN, 'keys', 'save', name], { env: { PATH: process.env['PATH'] ?? '', CARBIUM_CONFIG_DIR: s.dir, CARBIUM_NO_UPDATE_NOTIFIER: '1' }, stdio: ['pipe', 'ignore', 'pipe'] })
@@ -313,11 +313,16 @@ for (const [what, text, why] of [
 }
 
 /** Ends key 17 with a file that cannot be read: nothing of the profile is known, and nothing of it is changed. */
-async function endWithUnreadable(t: { after(fn: () => void): void }, text: string | undefined, why: string): Promise<void> {
+async function endWithUnreadable(t: { after(fn: () => void): void }, text: string | undefined, why = ''): Promise<void> {
   const s = setup(t, text ?? '')
   if (text === undefined) {
     rmSync(s.file)
     mkdirSync(s.file, { mode: 0o700 })
+    try {
+      readFileSync(s.file)
+    } catch (e) {
+      why = `cannot be read (${(e as Error).message})` // each system words it in its own way
+    }
   }
   const keyFile = join(s.dir, 'account.key')
   writeFileSync(keyFile, ACCOUNT)
@@ -345,7 +350,7 @@ async function endWithUnreadable(t: { after(fn: () => void): void }, text: strin
 }
 
 test('keys revoke and keys delete go through with a folder in the place of the credentials file', async (t) => {
-  await endWithUnreadable(t, undefined, 'cannot be read (EISDIR: illegal operation on a directory, read)')
+  await endWithUnreadable(t, undefined)
 })
 
 test('a credentials file that cannot be opened is never overwritten', async (t) => {
