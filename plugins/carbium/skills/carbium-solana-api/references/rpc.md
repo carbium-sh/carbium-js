@@ -11,12 +11,12 @@ Contents, with the line each part starts on in this file:
 - getSupply and getLargestAccounts: line 148
 - Point reads: getAccountInfo, getMultipleAccounts: line 156
 - History: getTransaction, getBlock, getSignaturesForAddress, getTransactionsForAddress: line 162
-- Commitment and minContextSlot: line 188
-- Batching: line 193
-- Sending and simulating: line 200
-- Limits: line 210
-- Error playbook: line 225
-- JavaScript clients: line 288
+- Commitment and minContextSlot: line 189
+- Batching: line 194
+- Sending and simulating: line 201
+- Limits: line 211
+- Error playbook: line 226
+- JavaScript clients: line 289
 
 Endpoint: `POST https://services.carbium.sh` (port 443). One request is one JSON object, or a JSON array of up to 100 objects for a batch. Every answer is JSON-RPC 2.0, and `id` echoes yours.
 
@@ -174,6 +174,7 @@ Token scans are billed by rows (see the Credits table under Method catalogue). T
 - getTransaction config: `commitment`, `encoding`, `maxSupportedTransactionVersion`.
 - getSignaturesForAddress: `[address, {limit ≤1000, before, until, commitment, minContextSlot}]`, standard agave semantics. Page with `before` set to the last signature you received.
 - getTransactionsForAddress (Helius shape). Params: `[address, {limit 1..1000 (default 1000), transactionDetails: "signatures"|"full", sortOrder: "desc"|"asc", paginationToken, commitment, minContextSlot, encoding, maxSupportedTransactionVersion, filters: {slot:{gte,gt,lte,lt,eq}, blockTime:{...}, status:"succeeded"|"failed"|"any", tokenAccounts:"none"|"balanceChanged"|"all", tokenTransfer:{with, mint, direction:"in"|"out"|"any", amount:{gte,...}}}}]`.
+  - An address's history holds the transactions that name it, and a token payment names the recipient's token account. To read what a wallet was paid in a token, take its account from `getTokenAccountsByOwner` (`{"mint":"<mint>"}`) and ask this method, or `getSignaturesForAddress`, with that account. With `transactionDetails: "full"`, `meta.preTokenBalances` and `meta.postTokenBalances` hold the amounts. `tokenAccounts` and `tokenTransfer` choose among the transactions that name the address, and `tokenTransfer` reads that address as the wallet: leave it out when you ask with a token account.
   - Result: `{"data":[...], "paginationToken": <string|null>, "historyFloor": <slot>}`. `historyFloor` is the ledger floor, as `getFirstAvailableBlock` reads it, and is left out when the API has not read it within the last 2 minutes. `paginationToken: null` means done. Pass a non-null token back to get the next page.
   - In `full` mode, rows are `{slot, transactionIndex, blockTime, transaction, meta, version}`, and `droppedRows` counts bodies that could not be fetched.
   - One call examines at most 25,000 signatures (`limit` with a token filter) and stops paging after 45 s (in `full` mode its body fetch can run to 67.5 s), then answers what it found, which can be fewer rows than `limit` or none, with a live `paginationToken`. Keep paging until `paginationToken` is null.

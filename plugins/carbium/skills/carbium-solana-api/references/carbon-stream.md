@@ -79,7 +79,7 @@ Every other shape is light, resumed (`fromSlot`) or not: it opens on every payin
 | `accounts` with `account: [pubkeys]` | `account`, `filters` (`memcmp` {offset, bytes / base58 / base64}, `datasize`, `tokenAccountState`, `lamports` {eq / ne / lt / gt}), `nonemptyTxnSignature`, top-level `accountsDataSlice` | 1 | no |
 | `accounts` with `owner: [programs]` (no `account`) | `owner` plus the same `filters`. Every owner must be in the list of programs below. | 10 | yes |
 | `accounts` with both `account` and `owner` | ANDed, so it narrows the account list. The owner coverage check is skipped. | 10 | no |
-| `transactions`, narrowed | `accountInclude` (any of), `accountRequired` (all of), `accountExclude`, `vote`, `failed`, or a single `signature` | 1 | no |
+| `transactions`, narrowed | `accountInclude` (any of; to follow token payments to a wallet, add its token accounts), `accountRequired` (all of), `accountExclude`, `vote`, `failed`, or a single `signature` | 1 | no |
 | `transactions` firehose | `vote` and/or `failed` set with no include, required or signature: `{vote:false, failed:false}` = all successful transactions; `{failed:true}` = failed; `{vote:true}` delivers nothing: no vote transactions are carried | 10 | yes |
 | `transactionsStatus` | same shape as `transactions`, with an account or a signature named; each frame carries only status (slot, signature, isVote, index, err) | 1 | no |
 | `blocksMeta` | `{}` | 10 | no |

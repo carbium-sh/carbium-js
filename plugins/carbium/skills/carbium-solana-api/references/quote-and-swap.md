@@ -9,16 +9,16 @@ Contents, with the line each part starts on in this file:
 - Integrator fee (`integratorFee`): line 152
 - `quote`: errors: line 164
   - `-32051` `error.data.why`: what an agent can act on: line 188
-- `swap`: params: line 215
-- `swap`: result: line 224
-- Signing, sending and confirming: line 258
-- `swap`: refusals: line 267
-- Moving off `GET /cq1/quote`: line 289
-- `prices`: line 304
-- `priceSubscribe`: line 314
-- `health`: line 332
-- Quote plans and what counts: line 336
-- Agent checklist (quote plane): line 354
+- `swap`: params: line 219
+- `swap`: result: line 228
+- Signing, sending and confirming: line 262
+- `swap`: refusals: line 271
+- Moving off `GET /cq1/quote`: line 302
+- `prices`: line 317
+- `priceSubscribe`: line 327
+- `health`: line 345
+- Quote plans and what counts: line 349
+- Agent checklist (quote plane): line 367
 
 The quote plane uses JSON-RPC 2.0 over HTTPS at `POST https://services.carbium.sh`, on RPC's endpoint with RPC's key carriers, or with no key at 30 calls a minute per IP address. It has four verbs: `quote`, `swap`, `prices` and `health`. `POST /quote` is not an endpoint, so put the method name in the JSON body. `GET /cq1/quote` is the old path: move to `quote` (see Moving off `GET /cq1/quote`).
 
@@ -208,6 +208,10 @@ Send `integrator_fee_bps` with `integrator_fee_account` on `quote`, and the tran
 | `no_route_in_pinned_dex` | No one-hop route from `src_mint` to `dst_mint` in the families you pinned; a pin never falls back to another venue. With one family pinned, `direct_why` may say: `insufficient_liquidity` (ask less), `zero_floor` (ask more), `accounts_over_cap` (raise `maxAccounts`). | Drop the pin, or pin other families. |
 | `dust_gate` | Every pool for this token holds under 0.001 SOL on its SOL side; a route into this token would drain it. `direct_why` names the pool and its reserve (`pool <address> sol_reserve <n> lamports`). | Stop for this token; check again after minutes, not seconds. |
 | `dust_reserve` | The pool for this pair is under the liquidity floor, whatever the size: its SOL, USDC or USDT side, valued twice, is under USD 500 (Meteora DAMM v2, into the token: the paid-out token side at the pool's price, doubled). | Stop for this pair; check again after minutes, not seconds. |
+| `drained` | A pool of this token was emptied or closed, and no other route is left. | Stop for this pair; check again after minutes, not seconds. |
+| `dead_one_sided` | The Manifest order book for this pair has orders on one side only and has not changed for about a day. | Stop for this pair; check again after minutes, not seconds. |
+| `sell_exceeds_real_quote` | The route runs through several pump pools that cannot pay out this amount. | Try a smaller `amount_in` once; if the amount is tiny, try a larger one. Otherwise stop. |
+| `hook_amount_cap` | The token's transfer hook caps how much can move in one transfer, and this amount is over it. `swap` can answer it too, as `error.data.code`. | Quote a smaller `amount_in`. |
 | `t22_unadmitted` | A Token-2022 mint whose extensions the router has not judged yet. | Retry after a few minutes: the mint then quotes, or answers `t22_void` or `t22_fee_over_cutoff`. |
 | `t22_fee_over_cutoff`, `t22_void`, `lpad_t22_drop`, `unregistered_quote_mint`, `quote_mint_on_curve` | The router's safeguards: a Token-2022 mint it does not admit (a transfer fee over the cutoff, or a mint LaunchLab does not support), a pump curve 3 or more curves from SOL, or a bonding curve that is not chainable. | Stop for this pair. |
 | any other value | No path. | Treat it as `pair_unknown`. |
@@ -285,6 +289,15 @@ Without `fee_payer`, the swap costs the wallet: the input amount (if the input i
 | -32057, -32084 … -32092, -32097 | 503 | the builder is temporarily unavailable | Retry with backoff after `Retry-After`; quote again if more than 30 s have passed since the quote. |
 | -32011 | 503 | `swap upstream ` and one of `timed out` (5 s bound), `unreachable`, `response shape`, `status disagrees with its body`, `response too large`, `read failed`, `not configured` | Retry with backoff. Stop after 4 tries. |
 | -32001 / -32050 / -32005 | 401 / 403 / 429 | as for `quote` | as for `quote` |
+
+Wallet codes of `-32093` at HTTP 200. `swap` does not check every wallet, so a transaction it returns is no proof that the wallet can pay: check, or simulate, before you send.
+
+| error.data.code | Meaning | What to do |
+|---|---|---|
+| `token_short` | The wallet's account for the input token holds less than the input amount. | Quote a smaller `amount_in`, or fund the wallet and quote again. |
+| `token_account_absent` | The wallet has no token account of its own for the input token. | Stop for this wallet until it holds the token. |
+| `token_frozen` | The wallet's account for the input token is frozen. | Stop for this wallet and token. |
+| `gasless_payer_is_user` | `fee_payer` is the same wallet as `user_pubkey`. | Leave out `fee_payer`, or name another payer on Carbium's list. |
 
 ### Moving off `GET /cq1/quote`
 

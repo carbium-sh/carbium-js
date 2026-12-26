@@ -36,7 +36,7 @@ Each finalized transaction that touches one of your Solana addresses arrives at 
 |---|---|---|
 | `key_id` | required | One of the account's live API keys. Deliveries are billed under it. |
 | `url` | required | `https://` on port 443, a public host name (an IP address is refused), no user, password or fragment, at most 2,048 characters. |
-| `addresses` | required | base58, 1 up to the plan's cap; a program id counts as an address. On `PATCH`, the whole new list. The System, Token, Token-2022, Associated Token, ComputeBudget and Vote programs are refused. |
+| `addresses` | required | base58, 1 up to the plan's cap; a program id counts as an address. An event is sent when a transaction names one of them. A token payment names the recipient's token account, so list a wallet's token accounts (`getTokenAccountsByOwner`) beside the wallet. On `PATCH`, the whole new list. The System, Token, Token-2022, Associated Token, ComputeBudget and Vote programs are refused. |
 | `name` | optional | At most 48 characters. |
 | `tx_status` | optional | `"all"` (default), `"success"` or `"failed"`. |
 | `auth_header` | optional | At most 512 visible ASCII characters, sent as the `Authorization` header of every delivery. `""` on `PATCH` clears it, and so does a new `url` sent without one. |
