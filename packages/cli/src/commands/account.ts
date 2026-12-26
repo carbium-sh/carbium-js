@@ -54,21 +54,58 @@ async function withSecretFile<T extends { secret: string }>(ctx: Ctx, path: stri
 }
 const secretOpts = { 'save-as': { type: 'string' as const, value: '<name>', help: 'store the new key under this profile name (default key-<id>)' }, 'secret-file': { type: 'string' as const, value: '<path>', help: 'write the raw key to this new 0600 file instead of, or as well as, the profile' } }
 
-/** Forget every local name for a key after the account API has invalidated it. The caller persists the profile. */
-function removeSavedKeyAliases(ctx: Ctx, keyId: number): void {
-  for (const [name, key] of Object.entries(ctx.profile.serviceKeys ?? {})) {
-    if (key.keyId !== keyId) continue
+const saveAs = (ctx: Ctx): string | undefined => {
+  const name = ctx.str('save-as')
+  if (name === '') throw new CliError(EXIT.usage, '--save-as needs a nonempty name')
+  return name
+}
+/** A place for the new key, made sure of before the service acts: the new --secret-file, or a profile that can be written. */
+function secretPlace(ctx: Ctx): { path: string; file: ReturnType<typeof reserve> } | undefined {
+  const path = ctx.str('secret-file')
+  if (path) return { path, file: reserve(path) }
+  try {
+    ctx.store.check()
+  } catch (e) {
+    throw new CliError(EXIT.usage, `cannot write the profile ${ctx.store.file}: ${(e as Error).message}`, 'no key was changed; --secret-file <path> puts the new key in a file instead')
+  }
+  return undefined
+}
+
+/** The names a key has in this profile: by its id, or by its value when `keys save` stored it again without the id. */
+function savedKeyAliases(ctx: Ctx, keyId: number): string[] {
+  const all = Object.entries(ctx.profile.serviceKeys ?? {})
+  const values = all.filter(([, k]) => k.keyId === keyId).map(([, k]) => k.value)
+  return all.filter(([, k]) => k.keyId === keyId || (k.keyId === undefined && values.includes(k.value))).map(([name]) => name)
+}
+
+/** Forget names whose key the service has ended. The caller persists the profile. */
+function removeSavedKeyAliases(ctx: Ctx, names: string[]): void {
+  for (const name of names) {
     delete ctx.profile.serviceKeys?.[name]
     if (ctx.profile.defaultServiceKey === name) delete ctx.profile.defaultServiceKey
   }
 }
 
-/** Keep a valid default, preferring the newly rotated alias when the old default was removed. */
-function chooseDefaultServiceKey(ctx: Ctx, replacement?: string): void {
-  if (ctx.profile.defaultServiceKey && ctx.profile.serviceKeys?.[ctx.profile.defaultServiceKey]) return
-  const name = replacement ?? Object.keys(ctx.profile.serviceKeys ?? {})[0]
-  if (name) ctx.profile.defaultServiceKey = name
-  else delete ctx.profile.defaultServiceKey
+/** `keys save` stores no key id, and the four characters of a prefix can repeat, so a key that may be the ended one is named, never removed. */
+function noteKeysWithoutId(ctx: Ctx, keyId: number): void {
+  const names = Object.entries(ctx.profile.serviceKeys ?? {}).filter(([, k]) => k.keyId === undefined).map(([name, k]) => `${name} (${k.prefix})`)
+  if (names.length) ctx.err(`note: stored without a key id: ${names.join(', ')}; if that is key ${keyId}, its stored value no longer works\n  what to do: carbium config set defaultServiceKey <another name>, or carbium keys save <name> with a key that works`)
+}
+
+/** After a revoke or delete: the profile forgets the key and keeps a valid default. The service has acted, so a profile that cannot be written is a line on stderr. */
+function forget(ctx: Ctx, keyId: number): void {
+  const names = savedKeyAliases(ctx, keyId)
+  if (names.length) {
+    removeSavedKeyAliases(ctx, names)
+    const next = Object.keys(ctx.profile.serviceKeys ?? {})[0]
+    if (next) ctx.profile.defaultServiceKey ??= next
+    try {
+      ctx.store.save()
+    } catch (e) {
+      ctx.io.stderr(ctx.redact(`carbium: the profile could not be written (${(e as Error).message}); it still holds key ${keyId} as ${names.join(', ')}, which no longer works\n`)) // a failure, so --quiet keeps it
+    }
+  }
+  noteKeysWithoutId(ctx, keyId)
 }
 
 register([
@@ -79,40 +116,39 @@ register([
     options: { name: { type: 'string', value: '<name>', help: 'a label, up to 48 characters' }, scope: { type: 'string', value: '<list>', help: 'a comma list of rpc, ws, grpc, quote, das (left out, the service picks)' }, ...secretOpts },
     run: async (ctx) => {
       const scope = ctx.str('scope') ? scopes(ctx.str('scope') as string) : undefined
-      const path = ctx.str('secret-file')
-      const file = path ? reserve(path) : undefined
+      const name = saveAs(ctx)
+      const secret = secretPlace(ctx)
       let made
       try {
         made = await ctx.account().keys.create({ ...(ctx.str('name') ? { name: ctx.str('name') as string } : {}), ...(scope ? { scope } : {}) })
       } catch (e) {
-        file?.discard()
+        secret?.file.discard()
         throw e
       }
-      return { keyId: made.key_id, name: made.name, ...storeServiceKey(ctx, made.raw_key, made.key_id, scope, ctx.str('save-as'), path && file ? { path, file } : undefined) }
+      return { keyId: made.key_id, name: made.name, ...storeServiceKey(ctx, made.raw_key, made.key_id, scope, name ? [name] : [], secret) }
     },
   },
   {
-    path: ['keys', 'rotate'], summary: 'a new value for a service key (the old one stops working); stored, never printed', usage: '<id>', access: 'destructive', scope: 'keys:write', options: secretOpts,
+    path: ['keys', 'rotate'], summary: 'a new value for a service key (the old one stops working); stored, never printed', usage: '<id>', access: 'destructive', scope: 'keys:write',
+    options: { ...secretOpts, 'save-as': { ...secretOpts['save-as'], help: 'keep the key under this one profile name (default: every name it has there, else key-<id>)' } },
     run: async (ctx) => {
       const keyId = id(ctx, 'usage: carbium keys rotate <id>')
-      const saveAs = ctx.str('save-as')
-      if (saveAs === '') throw new CliError(EXIT.usage, '--save-as needs a nonempty name')
+      const name = saveAs(ctx)
       await ctx.confirm(`rotate key ${keyId}? the current value stops working`)
-      const path = ctx.str('secret-file')
-      const file = path ? reserve(path) : undefined
+      const secret = secretPlace(ctx)
       let r
       try {
         r = await ctx.account().keys.rotate(keyId)
       } catch (e) {
-        file?.discard()
+        secret?.file.discard()
         throw e
       }
-      const stored = Object.entries(ctx.profile.serviceKeys ?? {}).find(([, k]) => k.keyId === keyId)?.[0]
-      const name = saveAs ?? stored ?? (file ? undefined : `key-${keyId}`)
-      removeSavedKeyAliases(ctx, keyId)
-      chooseDefaultServiceKey(ctx, name)
-      const where = storeServiceKey(ctx, r.raw_key, keyId, undefined, saveAs ?? stored, path && file ? { path, file } : undefined)
-      if (!name) ctx.store.save() // --secret-file alone still persists any repaired default
+      const names = savedKeyAliases(ctx, keyId)
+      const gone = name ? names.filter((n) => n !== name) : [] // --save-as renames the key here; without it every name keeps the new value
+      removeSavedKeyAliases(ctx, gone)
+      const where = storeServiceKey(ctx, r.raw_key, keyId, undefined, name ? [name] : names, secret)
+      if (gone.length && where['savedAs']) ctx.err(`note: key ${keyId} is stored as ${name} now, no longer as ${gone.join(', ')}`)
+      noteKeysWithoutId(ctx, keyId)
       return { keyId, ...where }
     },
   },
@@ -122,8 +158,7 @@ register([
       const keyId = id(ctx, 'usage: carbium keys revoke <id>')
       await ctx.confirm(`revoke key ${keyId}?`)
       const r = await ctx.account().keys.revoke(keyId)
-      removeSavedKeyAliases(ctx, keyId)
-      ctx.store.save()
+      forget(ctx, keyId)
       return r
     },
   },
@@ -133,9 +168,7 @@ register([
       const keyId = id(ctx, 'usage: carbium keys delete <id>')
       await ctx.confirm(`delete key ${keyId}?`)
       const r = await ctx.account().keys.delete(keyId)
-      removeSavedKeyAliases(ctx, keyId)
-      chooseDefaultServiceKey(ctx)
-      ctx.store.save()
+      forget(ctx, keyId)
       return r
     },
   },

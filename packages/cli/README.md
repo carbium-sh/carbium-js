@@ -110,8 +110,10 @@ to empty it.
 | local | `config list\|get\|set\|reset\|profiles\|use`, `completion bash\|zsh\|fish` | |
 
 New service keys and webhook secrets are stored in the profile or written to a new 0600 file you name
-(`--save-as`, `--secret-file`), never printed. A new `--url` with no header flag clears a webhook's Authorization header, so
-`webhooks update` refuses it when the webhook has one. `swap build` and `dca build ...` return one unsigned transaction as
+(`--save-as`, `--secret-file`), never printed. After `keys rotate` every name the key has in the profile holds the new value
+(`--save-as` leaves that one name), and after `keys revoke` and `keys delete` the profile forgets the key. A new `--url`
+with no header flag clears a webhook's Authorization header, so `webhooks update` refuses it when the webhook has one.
+`swap build` and `dca build ...` return one unsigned transaction as
 base64 for your own wallet to sign and send; the CLI never sends. With `--fee-payer` (a payer on Carbium's list), the
 build is gasless into SOL: the payer signs too, and the answer names it with its advance and repayment. A build the router
 refuses with `-32093` names what to do: stop, change the quote, or quote again. `sendTransaction` and the DCA send route are not

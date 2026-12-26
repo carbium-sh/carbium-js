@@ -182,28 +182,37 @@ register([
 ])
 
 /**
- * Stores a raw service key under a name, and into the 0600 file reserved before the service call; never prints it.
- * The profile is written first, so a failed file write after the service acted never loses the only copy.
+ * Stores a raw service key under the names given (key-<id> with none and no file), and into the 0600 file reserved before
+ * the service call; never prints it. The service has acted, so one place that fails is a line on stderr; both is the error.
  */
-export function storeServiceKey(ctx: Ctx, raw: string, keyId: number, scope: string[] | undefined, saveAs: string | undefined, secret: { path: string; file: { write(value: string): void } } | undefined): Record<string, unknown> {
+export function storeServiceKey(ctx: Ctx, raw: string, keyId: number, scope: string[] | undefined, saveAs: string[], secret: { path: string; file: { write(value: string): void } } | undefined): Record<string, unknown> {
   ctx.rememberSecret(raw)
   const where: Record<string, unknown> = { prefix: PREFIX(raw), keyId }
-  const name = saveAs ?? (secret ? undefined : `key-${keyId}`)
-  if (name) {
-    ctx.profile.serviceKeys = { ...ctx.profile.serviceKeys, [name]: { value: raw, prefix: PREFIX(raw), keyId, ...(scope ? { scope } : {}) } }
-    ctx.profile.defaultServiceKey ??= name
-    ctx.store.save()
-    where['savedAs'] = name
-    where['default'] = ctx.profile.defaultServiceKey === name
+  const names = saveAs.length || secret ? saveAs : [`key-${keyId}`]
+  const failed: string[] = []
+  if (names.length) {
+    const held = ctx.profile.serviceKeys
+    ctx.profile.serviceKeys = { ...held, ...Object.fromEntries(names.map((n) => [n, { ...(held?.[n]?.keyId === keyId ? held?.[n] : {}), value: raw, prefix: PREFIX(raw), keyId, ...(scope ? { scope } : {}) }])) }
+    ctx.profile.defaultServiceKey ??= names[0] as string
+    try {
+      ctx.store.save()
+      where['savedAs'] = names[0]
+      if (names.length > 1) where['alsoSavedAs'] = names.slice(1)
+      where['default'] = names.includes(ctx.profile.defaultServiceKey)
+    } catch (e) {
+      failed.push(`the profile could not be written (${(e as Error).message}) and does not hold the new value`)
+    }
   }
   if (secret) {
     try {
       secret.file.write(raw)
       where['secretFile'] = secret.path
     } catch (e) {
-      if (!name) throw new CliError(EXIT.service, `key ${keyId}: its new value could not be written to ${secret.path} (${(e as Error).message}) and is not shown`, `make a new value: carbium keys rotate ${keyId} --secret-file <new path>`)
-      ctx.err(`carbium: --secret-file ${secret.path} could not be written (${(e as Error).message}); the key is stored in the profile as ${name}`)
+      failed.push(`--secret-file ${secret.path} could not be written (${(e as Error).message})`)
     }
   }
+  const kept = where['secretFile'] ? `in ${secret?.path}` : where['savedAs'] ? `in the profile as ${names.join(', ')}` : undefined
+  if (!kept) throw new CliError(EXIT.service, `key ${keyId}: its new value is lost and is not shown: ${failed.join('; ')}`, `make a new value: carbium keys rotate ${keyId} --secret-file <new path>`)
+  for (const f of failed) ctx.io.stderr(ctx.redact(`carbium: ${f}; the key is stored ${kept}\n`)) // a failure, so --quiet keeps it
   return where
 }

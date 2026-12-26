@@ -79,6 +79,14 @@ export class Store {
   }
 
   save(): void {
+    this.#write(JSON.stringify(this.#data, null, 2) + '\n', (tmp) => renameSync(tmp, this.file))
+  }
+  /** Throws when the profile cannot be written now: the steps of save(), the last one too, with the bytes the file has. */
+  check(): void {
+    const now = existsSync(this.file) ? readFileSync(this.file) : undefined
+    this.#write(now ?? '', (tmp) => (now ? renameSync(tmp, this.file) : rmSync(tmp)))
+  }
+  #write(text: string | Buffer, then: (tmp: string) => void): void {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 })
     if (platform() !== 'win32') chmodSync(this.dir, 0o700)
     const tmp = `${this.file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
@@ -87,11 +95,11 @@ export class Store {
       const fd = openSync(tmp, 'wx', 0o600)
       made = true
       try {
-        writeFileSync(fd, JSON.stringify(this.#data, null, 2) + '\n')
+        writeFileSync(fd, text)
       } finally {
         closeSync(fd)
       }
-      renameSync(tmp, this.file)
+      then(tmp)
     } catch (e) {
       if (made) rmSync(tmp, { force: true }) // the temp file this call made, never another
       throw e
