@@ -49,13 +49,13 @@ The `swap` method builds one unsigned transaction for your own wallet from a quo
 
 Click **Run live** on any of the nine WebSocket subscriptions and see messages, bytes and credits count as they arrive. It stops when you click **Stop**, when you close the tab, and by itself at 1,000 messages or 5 MiB.
 
-## Take any transaction apart
+## Take a transaction apart
 
 <img src="https://raw.githubusercontent.com/carbium-sh/carbium-js/cbb385112d04c3af6f238765a7da49ee090131f6/packages/vscode/images/scene-4-inspect.webp" width="880" alt="The signature of a payment, selected in a log file. A right click, Inspect Address or Signature, and the payment opens beside it: 0.25 USDC, from which wallet, to which wallet.">
 
-Select an address or a signature in any file and choose **Inspect Address or Signature** from the menu of the right mouse button, or paste one into the command of the same name. A transaction opens with who gave and who got, one line for each balance that changed. Wallets, token accounts and mints open decoded too.
+Select an address or a signature in any file and choose **Inspect Address or Signature** from the menu of the right mouse button, or paste one into the command of the same name. A transaction opens with who gave and who got: a line for each balance that changed, up to six, with SOL, USDC and USDT by name and other coins by their address. Recent transactions open; for one the service no longer keeps, it says so. Wallets, token accounts and mints open decoded too.
 
-## The whole chain, streamed
+## Carbon Stream in the editor
 
 Carbon Stream is our Yellowstone gRPC stream. In a request file its method is `carbonStream`, its params are the filters, and there is nothing to install on any system.
 

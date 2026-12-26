@@ -2,8 +2,8 @@
 
 ## 0.2.1
 
-- **Inspect says who gave and who got.** A transaction opens with one line for each balance that changed: the coin by name, the amount, the wallet.
-- **Ctrl+Enter runs the request under the cursor** (Cmd+Enter on a Mac). Request files also have a run button in their title bar.
+- **Inspect says who gave and who got.** A transaction opens with a line for each balance that changed, up to six: the coin, the amount, the wallet.
+- **Ctrl+Enter runs the request at the cursor** (Cmd+Enter on a Mac). Request files also have a run button in their title bar.
 - **Inspect from anywhere:** select an address or a signature in any file and choose it from the menu of the right mouse button.
 - **Get started with Carbium:** a tour in five steps. The first two need no key.
 - The page of the extension shows it at work, in moving pictures.

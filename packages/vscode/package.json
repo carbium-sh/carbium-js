@@ -215,20 +215,20 @@
             "title": "Run your first request",
             "description": "A request file is a list of calls. Open the sample, then click **Run** above a request or press Ctrl+Enter (Cmd+Enter on a Mac) inside it.\n[Open a sample request file](command:carbium.newRequestFile)\nNo key needed.",
             "media": { "image": "media/start-run.png", "altText": "A request file, with a Run link above each request." },
-            "completionEvents": ["onCommand:carbium.runRequest"]
+            "completionEvents": ["onContext:carbium.ran"]
           },
           {
             "id": "quote",
             "title": "Read a quote in plain words",
             "description": "Run the `quote` request of the sample. The amount out, the minimum, the route and the fee stand above the JSON.",
             "media": { "image": "media/start-quote.png", "altText": "A quote for 1 SOL to USDC, with its amount out, minimum out, route, price impact and router fee." },
-            "completionEvents": ["onStepSelected"]
+            "completionEvents": ["onContext:carbium.quoted"]
           },
           {
             "id": "key",
             "title": "Add a free key",
-            "description": "Accounts, DAS and live views need one. It stays in the editor's secret storage, never in a file.\n[Set a key](command:carbium.setKeys)\nGet it free at [carbium.sh](https://carbium.sh).",
-            "media": { "image": "media/start-key.png", "altText": "The Carbium panel with its key set and the service ready." },
+            "description": "Accounts, DAS and live views need one. It stays in the editor's secret storage, never in a file.\n[Set a key](command:carbium.setKeys)\nGet it free at [carbium.sh](https://carbium.sh). A Read only account key adds your plan, credits and webhooks to the panel, as in the picture.",
+            "media": { "image": "media/start-key.png", "altText": "The Carbium panel with sample data: the service, the plan, credits left and used, and a webhook with its latest delivery." },
             "completionEvents": ["onCommand:carbium.setKeys"]
           },
           {
@@ -236,7 +236,7 @@
             "title": "Watch it live",
             "description": "Click **Run live** above `slotSubscribe` in the sample. Messages, bytes and credits count up until you click **Stop**.",
             "media": { "image": "media/start-live.png", "altText": "A live view of slots, with its counters above the newest messages." },
-            "completionEvents": ["onCommand:carbium.stopLiveView"]
+            "completionEvents": ["onContext:carbium.watched"]
           },
           {
             "id": "inspect",

@@ -30,6 +30,15 @@ export function parseRequests(text: string): { requests: Request[]; errorAt?: nu
   return { requests }
 }
 
+/** The request a cursor means: the one it is in, else one that ended on its line, as behind the comma, else the next below, as a comment stands above its request. -1 for none. */
+export function requestAt(text: string, requests: Request[], cursor: number): number {
+  const inside = requests.findIndex((r) => cursor >= r.start && cursor <= r.end)
+  if (inside >= 0) return inside
+  const line = text.lastIndexOf('\n', cursor - 1) + 1
+  const ended = requests.findLastIndex((r) => r.end >= line && r.end < cursor)
+  return ended >= 0 ? ended : requests.findIndex((r) => r.start > cursor)
+}
+
 const SOL = 'So11111111111111111111111111111111111111112'
 const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
 
