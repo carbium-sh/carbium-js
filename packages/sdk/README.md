@@ -102,6 +102,7 @@ Name the wallet that will sign with `user_pubkey`: a wallet on Carbium's fee lis
 (`platformFee` absent, `feeSkipped: 'waived'`) unless you ask an integrator fee, and a buy of a token whose hook admits
 only holders of a gate token this wallet lacks answers `-32098` (`error.data.code` `hook_token_gate`). `usd: true` adds `srcAmountUsd`
 and `dstAmountUsd`, or `usdUnavailable`.
+
 Check the transaction before your wallet signs it. A tampered answer can carry an instruction that takes from your
 wallet, a raised input, a lowered floor, a route leg that spends more than its share, or an output paid to someone else.
 `quoteRefusals` holds the quote to what you asked: the pair, the input and your slippage. `swapRefusals` reads the bytes; `swapBalanceRefusals` simulates the swap on an RPC you trust (not the one that built it)
