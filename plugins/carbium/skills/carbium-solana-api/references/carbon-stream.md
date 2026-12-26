@@ -4,18 +4,18 @@ Contents, with the line each part starts on in this file:
 
 - Endpoint and auth: line 22
 - Who can stream, and how many streams: line 38
-- The Subscribe request: rules an agent must follow: line 58
-- Filters served: line 74
-- What data exists: coverage: line 93
-- Fields that are refused: line 111
-- from_slot replay: line 121
-- Keepalive: ping and pong: line 131
-- Billing (credits): line 139
-- Errors and what to do: line 154
-- Unary helpers: line 204
-- Reading frames in JS (v8): line 218
-- Robust client (Node 20.18+, `@triton-one/yellowstone-grpc` v8): line 227
-- grpcurl (debugging only): line 313
+- The Subscribe request: rules an agent must follow: line 56
+- Filters served: line 72
+- What data exists: coverage: line 91
+- Fields that are refused: line 109
+- from_slot replay: line 119
+- Keepalive: ping and pong: line 129
+- Billing (credits): line 137
+- Errors and what to do: line 152
+- Unary helpers: line 202
+- Reading frames in JS (v8): line 216
+- Robust client (Node 20.18+, `@triton-one/yellowstone-grpc` v8): line 225
+- grpcurl (debugging only): line 311
 
 A Yellowstone/Dragon's Mouth compatible Geyser gRPC stream of slots, accounts, transactions, transaction statuses, blocks, block metadata and entries. Filtering happens on the server. Every stream passes the same key, rate and credit checks as RPC: one key, one domain, TLS on port 9443.
 
@@ -44,8 +44,6 @@ A Yellowstone/Dragon's Mouth compatible Geyser gRPC stream of slots, accounts, t
 | Of those, heavy streams per account (the shapes below; 0 = not on the plan) | 0 / 0 / 1 / 2 (FREE / DEV / BUSINESS / PRO) |
 | Subscribe attempts per account | 500/s, burst 1024, on every plan |
 | Unary helpers (`GetSlot` and the others below) | 5 / 30 / 100 / 500 req/s (FREE / DEV / BUSINESS / PRO) |
-| Heavy streams open at once, all customers together | 128 |
-| Resumes (`fromSlot`) started, all customers together | 128 in any 10 s, light or heavy |
 
 A Subscribe counts as heavy if it has any of the following:
 - a `blocks` filter
@@ -83,7 +81,7 @@ Every other shape is light, resumed (`fromSlot`) or not: it opens on every payin
 | `accounts` with both `account` and `owner` | ANDed, so it narrows the account list. The owner coverage check is skipped. | 10 | no |
 | `transactions`, narrowed | `accountInclude` (any of), `accountRequired` (all of), `accountExclude`, `vote`, `failed`, or a single `signature` | 1 | no |
 | `transactions` firehose | `vote` and/or `failed` set with no include, required or signature: `{vote:false, failed:false}` = all successful transactions; `{failed:true}` = failed; `{vote:true}` delivers nothing: no vote transactions are carried | 10 | yes |
-| `transactionsStatus` | same shape as `transactions`, but each frame carries only status (slot, signature, isVote, index, err) | 1 | no |
+| `transactionsStatus` | same shape as `transactions`, with an account or a signature named; each frame carries only status (slot, signature, isVote, index, err) | 1 | no |
 | `blocksMeta` | `{}` | 10 | no |
 | `blocks` | `accountInclude`, `includeTransactions`. A block frame carries only the transactions of the 9 on-chain liquidity programs listed below. `accounts` and `entries` arrive empty. | 10 | yes |
 | `entry` | `{}`. Very high volume. | 10 | yes |
@@ -179,9 +177,9 @@ How the clients surface a status:
 | INVALID_ARGUMENT (3) | `from_slot is only supported on the initial subscribe request` | `fromSlot` in a later write | none | Reconnect with `fromSlot` in the first request. |
 | RESOURCE_EXHAUSTED (8) | `rate limit exceeded` | more than 500 Subscribes/s per account, or unary calls above the tier rate | ≥1 (from the limiter) | Wait the retry-after, then back off exponentially. |
 | RESOURCE_EXHAUSTED (8) | `max subscription limit exceeded` | account already holds its plan's concurrent streams: 0 / 5 / 25 / 100 concurrent streams (FREE / DEV / BUSINESS / PRO) | 2 | Close idle streams, merge filters into fewer Subscribes, or upgrade. Retry only after a stream closes. |
-| RESOURCE_EXHAUSTED (8) | `overloaded` | the service-wide heavy stream ceiling (128) is full | 2 | Retry with backoff from 2 s to 30 s, or switch to a non-heavy shape (see the heavy-plan row). |
+| RESOURCE_EXHAUSTED (8) | `overloaded` | the heavy stream slots are taken for the moment | 2 | Retry with backoff from 2 s to 30 s, or switch to a non-heavy shape (see the heavy-plan row). |
 | RESOURCE_EXHAUSTED (8) | `this account holds its share of the heavy stream slots; close one of its heavy streams first` | the account already holds its plan's number of heavy streams | 2 | Close one of the account's heavy streams, or use a non-heavy shape. Retry only after one closes. |
-| RESOURCE_EXHAUSTED (8) | `too many streams are resuming from a past slot; retry shortly` | more than 128 resumes (`fromSlot`) started service-wide within 10 s | 2 | Retry with backoff from 2 s, or open a plain Subscribe and re-seed over RPC. |
+| RESOURCE_EXHAUSTED (8) | `too many streams are resuming from a past slot; retry shortly` | many streams are resuming (`fromSlot`) at this moment | 2 | Retry with backoff from 2 s, or open a plain Subscribe and re-seed over RPC. |
 | RESOURCE_EXHAUSTED (8) | `credits exhausted` | the account's remaining credits cannot cover the Subscribe | 1 | Stop: buy a plan or upgrade. Do not loop. |
 | RESOURCE_EXHAUSTED (8) | `credits for this account are still loading on this node; retry after Retry-After` | the account's credits are not loaded on this server yet, at Subscribe or a unary call | 1 | Wait the retry-after, then retry. Not charged; do not buy anything. |
 | UNAVAILABLE (14) | `credits for this account are still loading on this node; retry after Retry-After` | an open stream the server cannot bill yet, though the account has credits; the bytes already sent are billed | 1 | Resubscribe after the retry-after. Do not buy anything. |
@@ -199,7 +197,7 @@ How the clients surface a status:
 | UNIMPLEMENTED (12) | — | method not served (reflection, `SubscribeDeshred`) | none | Stop. Use `Subscribe` and the unary helpers below. |
 | INVALID_ARGUMENT (3) | `invalid commitment N` | unary call with a commitment other than 0, 1 or 2 | none | Fix the request. |
 
-Refusals are checked in this order: key (its state, the GRPC scope, then its IP allowlist), then filter shape, then the subscribe rate, then the FREE bar, then for a heavy shape the plan's bar, the account's heavy number and the service-wide ceiling, then for a resume the resume limit, then the stream cap, then credits. A FREE key with a bad filter therefore sees the filter error first.
+Refusals are checked in this order: key (its state, the GRPC scope, then its IP allowlist), then filter shape, then the subscribe rate, then the FREE bar, then for a heavy shape the plan's bar, the account's heavy number and the heavy stream slots, then for a resume the resume limit, then the stream cap, then credits. A FREE key with a bad filter therefore sees the filter error first.
 
 ### Unary helpers
 

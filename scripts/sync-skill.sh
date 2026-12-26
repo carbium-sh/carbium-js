@@ -4,7 +4,7 @@
 # To take a newer release, change REF and run it.
 set -euo pipefail
 
-REF=v0.1.20
+REF=v0.1.21
 skill=skills/carbium-solana-api
 copy="$(dirname "$0")/../plugins/carbium/$skill"
 

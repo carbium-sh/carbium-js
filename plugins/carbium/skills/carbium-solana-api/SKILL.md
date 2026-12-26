@@ -15,7 +15,7 @@ With no key, a few reads and the quote API answer 30 calls a minute per IP addre
 ## Read this first
 
 1. RPC, DAS and quote calls are JSON-RPC 2.0 over `POST`: put `"method"` before `"params"` ([RPC](https://carbium.sh/skill/rpc.md)).
-2. Send `"maxSupportedTransactionVersion": 1` on `getTransaction`, `getBlock` and `blockSubscribe`: without it, or with 0, version-1 transactions answer `-32015` ([RPC](https://carbium.sh/skill/rpc.md)).
+2. Send `"maxSupportedTransactionVersion": 1` on `getTransaction`, `getBlock` and `blockSubscribe`: without it, version-0 and version-1 transactions answer `-32015`; with 0, version-1 ones do ([RPC](https://carbium.sh/skill/rpc.md)).
 3. Never auto-retry `sendTransaction`: check `getSignatureStatuses`, and resend the same signed bytes until the block height passes `lastValidBlockHeight` ([RPC](https://carbium.sh/skill/rpc.md)).
 4. Read every answer by its HTTP status first, as Errors below says.
 5. Quote amounts are decimal strings in base units: parse them with `BigInt` ([Quote and router](https://carbium.sh/skill/quote.md)).

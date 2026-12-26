@@ -8,15 +8,15 @@ Contents, with the line each part starts on in this file:
 - Not served, refused or absent: line 91
 - Priority fees: getPriorityFeeEstimate, qn_estimatePriorityFees: line 103
 - Scans: getProgramAccounts, getTokenAccountsByOwner, getTokenAccountsByDelegate, getTokenLargestAccounts: line 110
-- getSupply and getLargestAccounts (aggregate cache): line 148
-- Point reads: getAccountInfo, getMultipleAccounts: line 155
-- History: getTransaction, getBlock, getSignaturesForAddress, getTransactionsForAddress: line 161
-- Commitment and minContextSlot: line 187
-- Batching: line 192
-- Sending and simulating: line 199
-- Limits: line 209
-- Error playbook: line 224
-- JavaScript clients: line 287
+- getSupply and getLargestAccounts: line 148
+- Point reads: getAccountInfo, getMultipleAccounts: line 156
+- History: getTransaction, getBlock, getSignaturesForAddress, getTransactionsForAddress: line 162
+- Commitment and minContextSlot: line 188
+- Batching: line 193
+- Sending and simulating: line 200
+- Limits: line 210
+- Error playbook: line 225
+- JavaScript clients: line 288
 
 Endpoint: `POST https://services.carbium.sh` (port 443). One request is one JSON object, or a JSON array of up to 100 objects for a batch. Every answer is JSON-RPC 2.0, and `id` echoes yours.
 
@@ -73,7 +73,7 @@ Cells are the admission charge against your rate bucket; credits are the billing
 
 The getSignaturesForAddress row is for a call the address index answers; a batch, or a page the index does not answer, runs at the getTransaction row's rate.
 
-Cache age: up to 150 ms for getSlot, getBlockHeight, getLatestBlockhash, getEpochInfo, isBlockhashValid, getSlotLeader, getMaxRetransmitSlot, getMaxShredInsertSlot, getHighestSnapshotSlot, getTransactionCount, getFeeForMessage, getRecentPrioritizationFees, getVoteAccounts, getBlockProduction and getAgGenesisCert; up to 1 s for getVersion, getIdentity, getGenesisHash, getEpochSchedule, getInflationGovernor, getInflationRate, getMinimumBalanceForRentExemption, getStakeMinimumDelegation, getBlockCommitment, minimumLedgerSlot, getFirstAvailableBlock and getClusterNodes. The DAS and quote methods have their own files: [DAS](https://carbium.sh/skill/das.md) and [Quote and router](https://carbium.sh/skill/quote.md).
+Cache age: up to 150 ms for getSlot, getBlockHeight, getLatestBlockhash, getEpochInfo, isBlockhashValid, getSlotLeader, getMaxRetransmitSlot, getMaxShredInsertSlot, getHighestSnapshotSlot, getTransactionCount, getFeeForMessage, getRecentPrioritizationFees, getVoteAccounts, getBlockProduction and getAgGenesisCert; up to 1 s for getVersion, getIdentity, getGenesisHash, getEpochSchedule, getInflationGovernor, getInflationRate, getMinimumBalanceForRentExemption, getStakeMinimumDelegation, getBlockCommitment, minimumLedgerSlot, getFirstAvailableBlock and getClusterNodes. getBalance and getHealth are read live on every call. The DAS and quote methods have their own files: [DAS](https://carbium.sh/skill/das.md) and [Quote and router](https://carbium.sh/skill/quote.md).
 
 Bursts: each class bucket holds max(1,024 cells, one second of the plan's rate), 32,000 cells for PRO account reads and 150 cells for the DAS methods on every plan. An empty bucket refills at the class's plan rate. On FREE the shared network budget (see Limits) can stop a burst before the bucket is empty.
 
@@ -115,7 +115,7 @@ Rules:
 - A getProgramAccounts or token account scan result holds at most 10,000 accounts. Over that, the answer is 200 `-32012` `result exceeds this tier's 10000-account cap. 10000 is the page ceiling, not the program's total ...`. Narrow with `dataSize`/`memcmp` filters (gPA) or a `mint` filter (token scans). `dataSlice` does not reduce the row count. There is no paging.
 - Program index lag: 429 `-32010` `scan index temporarily unavailable, retry`, reason `CHOT_INDEX_UNAVAILABLE`, `retryable: true`, `Retry-After` (no `retry-after-ms`). Back off (see the wrapper below) for at most 4 attempts, then surface the error.
 
-Accepted config keys (on the first three, anything else is dropped silently, as agave does):
+Accepted config keys (on the first three, any other key is dropped silently, as agave does, but for `sortResults` on getProgramAccounts, below):
 
 | Method | Config keys |
 |---|---|
@@ -145,11 +145,12 @@ Any other program gets 200 `-32010` `program not provisioned for scan; contact s
 
 Token scans are billed by rows (see the Credits table under Method catalogue). The extra is taken before the body is sent. If the account cannot cover it, the call gets 402 `-32002` `credits exhausted` unserved and the base charge is refunded.
 
-### getSupply and getLargestAccounts (aggregate cache)
+### getSupply and getLargestAccounts
 
-- Served only from a cache, never by a live whole-ledger walk on your request. Send them as single requests; in a batch they get 400 `-32600` `getSupply and getLargestAccounts are not batchable; send them as single requests`.
-- Each `commitment`/`excludeNonCirculatingAccountsList` combination is its own cache entry. A cold entry answers 503 `-32005` with `Retry-After` (up to 30 s) and starts a fill: wait and retry, usually 1 to 3 times. A 200 `-32010` means it is not served here: do not retry, unless the message ends `asked again after the hold` (retry after about 20 s, then contact support).
-- Freshness: an entry is served at any age and refreshes at most once every 600 s. `context.slot` can lag the tip by minutes, so treat the values as approximate. With `minContextSlot` above the cached slot, the call answers 200 `-32016` with `data.contextSlot` and starts a refresh. That answer can repeat for up to about 10 minutes.
+- Send them as single requests; in a batch they get 400 `-32600` `getSupply and getLargestAccounts are not batchable; send them as single requests`.
+- getLargestAccounts answers from our own index: one ranking for every `commitment`, dated by `context.slot`. A 429 `-32010` means ask again after `Retry-After`; with `minContextSlot` above that slot it answers the same 429, so lower it or leave it out.
+- getSupply answers from a stored count of the whole ledger: one copy for each value of `excludeNonCirculatingAccountsList`, the same for every `commitment`. `context.slot` dates it and the `Age` header gives its age in seconds. A copy refreshes at most once every 600 s, when a call asks for it, so treat the values as approximate. A copy not filled yet answers 503 `-32005` with `Retry-After` (up to 30 s): wait and retry.
+- With `minContextSlot` above the slot of getSupply's copy, the call answers 200 `-32016` with `data.contextSlot` and starts a refresh. That answer can repeat for up to about 10 minutes.
 - Accepted keys: getSupply `commitment`, `excludeNonCirculatingAccountsList`, `minContextSlot`. getLargestAccounts `commitment`, `minContextSlot`; `filter` gets the 501 described earlier.
 
 ### Point reads: getAccountInfo, getMultipleAccounts
@@ -161,9 +162,9 @@ Token scans are billed by rows (see the Credits table under Method catalogue). T
 ### History: getTransaction, getBlock, getSignaturesForAddress, getTransactionsForAddress
 
 - Retention: `getSignaturesForAddress` pages come from our own address index, which keeps up to 30 days. A page the index does not hold can get 429 `SLOT_CAP_EXCEEDED` with `Retry-After: 1`. While the index is briefly unavailable a page gets 503 `HISTORY_INDEX_UNAVAILABLE`, never a short list (see Error playbook). In a batch that error sits in the page's own element, at no charge for the page, and the other answers stand.
-- `getTransaction` and `getBlock` end at the validator's ledger floor. Read it live with `getFirstAvailableBlock` or `minimumLedgerSlot` (1 credit each); it moves continuously. There is no archive behind it, so a signature listed from the index can be older than any transaction you can fetch.
+- `getTransaction` and `getBlock` end at the validator's ledger floor. Read it live with `getFirstAvailableBlock` (1 credit); it moves continuously. A signature from the 30-day index can be older than that slot: `getTransaction` then answers `null`.
 - Below the floor, `getBlock` answers 200 `-32001` `Block <slot> cleaned up, does not exist on node. First available block: <slot>`. Do not retry.
-- Always send `"maxSupportedTransactionVersion": 1` on `getTransaction` and `getBlock` (and `blockSubscribe`). Mainnet carries version-1 transactions. With the key absent or 0, the answer is 200 `-32015` `Transaction version (1) is not supported by the requesting client. Please try the request again with the following configuration parameter: "maxSupportedTransactionVersion": 1`.
+- Always send `"maxSupportedTransactionVersion": 1` on `getTransaction` and `getBlock` (and `blockSubscribe`). Mainnet carries version-0 and version-1 transactions. With the key absent both are refused, with 0 version 1 is: 200 `-32015` `Transaction version (1) is not supported by the requesting client. Please try the request again with the following configuration parameter: "maxSupportedTransactionVersion": 1` (the message names the version it met first; 1 takes every version).
 
   ```js
   await rpc("getBlock", [slot, { encoding: "base64", maxSupportedTransactionVersion: 1 }]);
@@ -186,14 +187,14 @@ Token scans are billed by rows (see the Credits table under Method catalogue). T
 
 ### Commitment and minContextSlot
 
-- `processed`, `confirmed` and `finalized` are accepted everywhere. The deprecated aliases (`recent`, `single`, `singleGossip`, `root`, `max`) pass through to the validator on ordinary methods but get 501 on scans. Use `confirmed` for reads and `finalized` for history you will cache.
+- `confirmed` and `finalized` work on every method. `processed` works on reads of current state; `getBlock`, `getBlocks`, `getBlocksWithLimit`, `getTransaction`, `getSignaturesForAddress` and `getTransactionsForAddress` take `confirmed` or `finalized`, as on every Solana node. The deprecated aliases (`recent`, `single`, `singleGossip`, `root`, `max`) pass through to the validator on ordinary methods but get 501 on scans. Use `confirmed` for reads and `finalized` for history you will cache.
 - An unmet `minContextSlot` answers HTTP 200 `-32016` `Minimum context slot has not been reached` with `error.data.contextSlot` (the slot the API is at). Retry after about 220 ms per missing slot, or lower your floor.
 
 ### Batching
 
 - At most 100 elements; the whole batch's cells are charged in one check.
 - Any element that is refused refuses the whole batch: every element comes back with the same error and its own `id`. Upstream method errors and a history page's `HISTORY_INDEX_UNAVAILABLE` stay per element.
-- At most 2 elements per batch may hold a validator permit: `getAccountInfo`, `getMultipleAccounts`, `getTokenAccountBalance`, `getTokenSupply`, `getTransaction`, `getSignaturesForAddress`, `getTransactionsForAddress`, `getBlocks`, `getBlocksWithLimit`, `getLeaderSchedule`, `getSlotLeaders`, `getInflationReward` and a history `getSignatureStatuses`. A batch with a third is refused whole with 400 `-32600` `a batch holds at most 2 calls that need a validator permit; split it` (`BATCH_PERMIT_CAP`, `retryable: false`): split the batch. The same answer, with its own message, meets a batch with more than 1 call that needs a compute permit (`simulateTransaction`, `sendTransaction` with preflight) or more than 2 `getBlock` calls.
+- At most 2 elements per batch may hold a validator permit: `getAccountInfo`, `getMultipleAccounts`, `getTokenAccountBalance`, `getTokenSupply`, `getTransaction`, `getSignaturesForAddress`, `getBlocks`, `getBlocksWithLimit`, `getLeaderSchedule`, `getSlotLeaders`, `getInflationReward` and a history `getSignatureStatuses`. A batch with a third is refused whole with 400 `-32600` `a batch holds at most 2 calls that need a validator permit; split it` (`BATCH_PERMIT_CAP`, `retryable: false`): split the batch. The same answer, with its own message, meets a batch with more than 1 call that needs a compute permit (`simulateTransaction`, `sendTransaction` with preflight) or more than 2 `getBlock` calls.
 - Never batch: `getProgramAccounts`, `getTokenAccountsByOwner`, `getTokenAccountsByDelegate`, `getTokenLargestAccounts`, `getSupply`, `getLargestAccounts`, `getTransactionsForAddress`, `getPriorityFeeEstimate`, `qn_estimatePriorityFees`, `quote`, `swap`, `prices`, `health`.
 
 ### Sending and simulating
@@ -202,7 +203,7 @@ Token scans are billed by rows (see the Credits table under Method catalogue). T
 - `skipPreflight: true` costs 1 credit and has the higher send rate. Preflight also costs 1 credit, allows one in flight per key, and draws on a compute pool shared by all customers. A failed preflight answers 200 `-32002` `Transaction simulation failed: ...` with agave's `data` (`err`, `logs`, `unitsConsumed`) and keeps its 1 credit, as `simulateTransaction` bills the same failure. That `data` has no `reason`, which tells it apart from the 402 refusal.
 - The API forwards a send exactly once, with no retries, and the upstream write deadline is 30 s. On 502, 503 or 504 after a send, the transaction may already have landed. Do not re-sign. Poll `getSignatureStatuses`, and resend the SAME signed bytes (same signature, which cannot execute twice) until `getBlockHeight` passes the blockhash's `lastValidBlockHeight`. Only then build a new transaction with a fresh blockhash.
 - `simulateTransaction [base64Tx, {encoding: "base64", sigVerify, replaceRecentBlockhash, commitment, accounts, innerInstructions}]` costs 1 credit. One is in flight per key, and simulations share a pool with all customers, so 429 `HEAVY_CLASS_LIMITED` can happen at low volume: honor `retry-after-ms`. An undecodable transaction gets 200 `-32602` `failed to deserialize solana_transaction::versioned::VersionedTransaction: ...`.
-- Confirming: `getSignatureStatuses [[sig, ...]]` (1 credit per call, up to 256 signatures; with `searchTransactionHistory: true`, 1 credit per signature) returns `confirmationStatus` `processed`/`confirmed`/`finalized` and `err`. Or use `signatureSubscribe` on WSS. Get a blockhash with `getLatestBlockhash [{commitment: "confirmed"}]` (1 credit, cached 150 ms).
+- Confirming: `getSignatureStatuses [[sig, ...]]` (1 credit per call, up to 256 signatures; with `searchTransactionHistory: true`, 1 credit and 3 cells per signature) returns `confirmationStatus` `processed`/`confirmed`/`finalized` and `err`. Or use `signatureSubscribe` on WSS. Get a blockhash with `getLatestBlockhash [{commitment: "confirmed"}]` (1 credit, cached 150 ms).
 - Fees: `getRecentPrioritizationFees [[writableAccounts]]`, or the two methods under Priority fees. All are in micro-lamports per compute unit.
 - 0-RTT: when a send or simulate arrives as TLS early data, the API answers 425 `-32600` `early data not permitted for non-idempotent method`. Resend after the handshake completes.
 
@@ -215,7 +216,7 @@ Token scans are billed by rows (see the Credits table under Method catalogue). T
 | Simulate / preflight send in flight per key | 1 | 1 | 1 | 1 |
 | getProgramAccounts only the validator can answer, in flight per key | 1 | 1 | 1 | 1 |
 
-Some pools (simulate, preflight sends, scans only the validator can answer, getBlock, uncached history pages) are shared by all customers, so `SLOT_CAP_EXCEEDED` or `HEAVY_CLASS_LIMITED` can come at low volume: honor `retry-after-ms`, else `Retry-After`. Validator-heavy work (simulate, those scans) is capped at 250 cells/s per key, burst 600, and at 300 cells/s for all customers together on a node (about 6 simulations a second).
+Some pools (simulate, preflight sends, scans only the validator can answer, getBlock, uncached history pages) are shared by all customers, so `SLOT_CAP_EXCEEDED` or `HEAVY_CLASS_LIMITED` can come at low volume: honor `retry-after-ms`, else `Retry-After`. Validator-heavy work (simulate, those scans) is capped at 250 cells/s per key, burst 600.
 
 - Rate: a call over its rate that fits within 1 s waits and is served; a longer shortfall gets 429 `RATE_LIMITED`. A request larger than the whole burst always gets 429 with `retry-after-ms` 1000: split it.
 - Credits: 402 `CREDITS_EXHAUSTED` means stop, and buy or renew a plan on the dashboard. Near the end of a balance a 402 can come while the last credits sit reserved elsewhere; they return within minutes. 429 `CREDITS_PENDING` means the account has credits that are still loading (a new account's first calls, a burst, or just after a restart): wait `retry-after-ms` (1000) and resend. It costs 0 credits and is not a 402.
@@ -264,6 +265,7 @@ Transport and API answers (no `data.reason`):
 | 502 | -32603 | `upstream unavailable` / `upstream response error` / `upstream omitted required context` | Retry idempotent reads with backoff. For sends, check status first. |
 | 425 | -32600 | `early data not permitted for non-idempotent method` | Resend after the TLS handshake. |
 | 200 | -32012 | `result exceeds this tier's 10000-account cap. ...` | Narrow the filters. Never retry unchanged. |
+| 200 | -32012 | `scan too large: ...` | The answer is over 32 MiB, or the accounts it matches hold over 128 MiB. Add a filter or a `dataSlice`. Never retry unchanged. |
 | 200 | -32016 | `Minimum context slot has not been reached` + `data.contextSlot` | Wait, or lower minContextSlot. |
 | 200 | -32600 | `Encoded binary (base 58) data should be less than 128 bytes, please use Base64 encoding.` | Use base64. |
 
@@ -273,15 +275,14 @@ Validator answers (HTTP 200, agave's codes, passed through):
 |---|---|---|
 | -32001 | `Block N cleaned up, does not exist on node. First available block: M` | Below the ledger floor. Stop. |
 | -32002 | `Transaction simulation failed: ...` (preflight) | Fix the transaction (read `data.logs`). Do not resend unchanged. |
-| -32003 | signature verification failure | Re-sign. |
 | -32004 | block not available for slot | Not produced or confirmed yet. Retry in 1 to 2 s. |
 | -32005 | node unhealthy / behind | Retry with backoff. |
-| -32007 / -32009 | slot skipped / missing in long-term storage | No block at that slot. Move on. |
+| -32007 | slot skipped | No block at that slot. Move on. |
 | -32010 | `<key> excluded from account secondary indexes; this RPC method unavailable for key` | Program not indexed. Contact support. |
-| -32013 | signature length mismatch | Fix the transaction. |
 | -32014 | block status not yet available | Retry in 1 s. |
-| -32015 | `Transaction version (1) is not supported ...` | Send `maxSupportedTransactionVersion: 1`. |
+| -32015 | `Transaction version (0) is not supported ...`, or `(1)` | Send `maxSupportedTransactionVersion: 1`: it takes every version. |
 | -32016 | min context slot not reached (+`data.contextSlot`) | Wait, or lower the floor. |
+| -32017 | `Epoch rewards period still active at slot N` (`getInflationReward`) | The epoch's rewards are still being paid out. Ask again once they are. |
 | -32602 | invalid params (agave's text) | Fix the params. |
 
 ### JavaScript clients

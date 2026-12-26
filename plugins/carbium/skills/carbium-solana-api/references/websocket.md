@@ -128,7 +128,7 @@ Request and reply framing:
 ```json
 > {"jsonrpc":"2.0","id":1,"method":"slotSubscribe"}
 < {"jsonrpc":"2.0","result":719,"id":1}
-< {"jsonrpc":"2.0","method":"slotNotification","params":{"subscription":719,"result":{"slot":454967396,"parent":454967395,"root":454967363}}}
+< {"jsonrpc":"2.0","method":"slotNotification","params":{"subscription":719,"result":{"slot":485971268,"parent":485971267,"root":485971266}}}
 > {"jsonrpc":"2.0","id":2,"method":"slotUnsubscribe","params":[719]}
 < {"jsonrpc":"2.0","result":true,"id":2}
 ```
@@ -137,7 +137,7 @@ Notification `params.result` shapes (the key order in `params` is `subscription`
 
 | Notification | `params.result` |
 |---|---|
-| `slotNotification` | `{"slot":454967396,"parent":454967395,"root":454967363}`: one per slot, about every 220 ms |
+| `slotNotification` | `{"slot":485971268,"parent":485971267,"root":485971266}`: one per slot, about every 220 ms |
 | `rootNotification` | `454967364` (a bare number) |
 | `slotsUpdatesNotification` | `{"type":"firstShredReceived","slot":454967397,"timestamp":1791572468894}`. `type` is one of agave's slot lifecycle types (`firstShredReceived`, `completed`, `createdBank`, `frozen`, `dead`, `optimisticConfirmation`, `root`), with extra fields per type. |
 | `accountNotification` | `{"context":{"slot":454967398},"value":{"lamports":1169280,"data":["ZkAeGwAAAAA=","base64"],"owner":"Sysvar1111111111111111111111111111111111111","executable":false,"rentEpoch":18446744073709551615,"space":40}}`. With `jsonParsed`, `data` is `{"program":…,"parsed":{…},"space":40}`. |
@@ -217,7 +217,7 @@ Shape: `{"jsonrpc":"2.0","error":{"code":C,"message":"…","data":{…}?},"id":<
 | -32602 | `blockSubscribe ...`, one message per bad params array, filter, config, commitment, encoding, `transactionDetails`, `showRewards`, `maxSupportedTransactionVersion` or option | none | Bad block params | Fix as the message says; `confirmed` or `finalized` only. |
 | -32602 | `Invalid subscription id.` | none | `signatureUnsubscribe` for an ended or unknown id | Ignore: it is already gone. |
 
-`xUnsubscribe` for an id you do not hold (any method except signature) answers `{"result":false}`. `getVersion` answers `{"solana-core":"<version>","feature-set":0,"carbium":"csocket"}`.
+`xUnsubscribe` for an id you do not hold (any method except signature) answers `{"result":false}`. `getVersion` answers the node's own version, as over HTTP: `{"solana-core":"<version>","feature-set":<number>,"carbium":"csocket"}`.
 
 ### Server close codes
 
