@@ -116,6 +116,8 @@ test('the command table: no command signs or sends; every command has a summary 
     for (const o of Object.keys(c.options ?? {})) assert.doesNotMatch(o, /private|keypair|mnemonic|seed|signer|secret-key|api-key/i, `${c.path.join(' ')} --${o}`)
     assert.ok(c.summary.length > 10 && c.access)
   }
+  const groups = [...new Set(cmds.map((c) => c.path[0]))]
+  assert.deepEqual(groups.slice(groups.indexOf('login'), groups.indexOf('login') + 4), ['login', 'logout', 'whoami', 'keys'], 'help shows signing in before the keys')
   assert.ok(cmds.some((c) => c.path.join(' ') === 'rpc'))
   assert.ok(!cmds.some((c) => c.path.includes('sendTransaction')))
 })

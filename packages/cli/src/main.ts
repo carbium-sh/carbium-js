@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline'
 import { createCarbium, CarbiumAccount, CarbiumDca, CarbiumTokens, isCarbiumError, redactSecrets, type Carbium, type SessionOptions, type AccountApiKey } from '@carbium/sdk'
 import { quotePlane, type NoQuotes, type QuotePlane } from '../../mcp/src/quotes.ts'
 import { routerHint } from '../../mcp/src/refusal.ts'
-import { Store, type Profile } from './config.ts'
+import { Store, usedServiceKey, type Profile } from './config.ts'
 import { updateCheck } from './update.ts'
 import { VERSION } from './version.ts'
 
@@ -37,6 +37,8 @@ export interface Command {
   usage?: string
   options?: Record<string, OptSpec>
   access: Access
+  /** This run changes the credentials file, so one that cannot be read stops it before anything else happens. */
+  saves?(ctx: Ctx): boolean
   /** The account scope a write needs, for example keys:write. */
   scope?: string
   run(ctx: Ctx): Promise<unknown>
@@ -312,8 +314,7 @@ export async function main(argv: string[], ioIn: Partial<Io> = {}): Promise<numb
     ...(typeof v['service-key'] === 'string' ? { serviceKey: v['service-key'] } : {}),
   }
   const store = new Store(io.env, (l) => err(`carbium: ${l}`))
-  flags.profile ||= store.profileName // --profile is for this run; only carbium config use changes the stored default
-  const profile = store.profile(flags.profile)
+  flags.profile = store.use(flags.profile) // --profile is for this run; only carbium config use changes the stored default
   for (const s of store.secrets()) secrets.add(s)
   for (const name of ['CARBIUM_KEY', 'CARBIUM_ACCOUNT_KEY']) if (io.env[name]) secrets.add(io.env[name] as string)
   let fileKey: string | undefined
@@ -339,8 +340,14 @@ export async function main(argv: string[], ioIn: Partial<Io> = {}): Promise<numb
   let selfCache: Promise<AccountApiKey> | undefined
   const heldServiceKey = (): string | undefined => {
     if (fileKey?.startsWith('c_serv_')) return fileKey
-    const name = flags.serviceKey ?? profile.defaultServiceKey ?? Object.keys(profile.serviceKeys ?? {})[0]
-    return io.env['CARBIUM_KEY'] || (name ? profile.serviceKeys?.[name]?.value : undefined)
+    if (io.env['CARBIUM_KEY']) return io.env['CARBIUM_KEY']
+    const keys = ctx.profile.serviceKeys ?? {}
+    if (flags.serviceKey !== undefined && !Object.hasOwn(keys, flags.serviceKey)) {
+      const names = Object.keys(keys)
+      throw new CliError(EXIT.usage, `no stored service key named ${flags.serviceKey || '""'} in profile ${flags.profile}`, names.length ? `what to do: use one that is saved: ${names.join(', ')}` : `what to do: none is saved there; ${KEY_HINT}`)
+    }
+    const name = flags.serviceKey ?? usedServiceKey(ctx.profile)
+    return name ? keys[name]?.value : undefined
   }
 
   const client = (apiKey: string): Carbium => createCarbium({ apiKey, endpoint: ctx.endpoint(), ...fetchOpt })
@@ -351,7 +358,9 @@ export async function main(argv: string[], ioIn: Partial<Io> = {}): Promise<numb
     args: v,
     positionals,
     store,
-    profile,
+    get profile() {
+      return store.profile(flags.profile) // the one the store holds now: every save reads the file again
+    },
     str: (n) => (typeof v[n] === 'string' ? (v[n] as string) : undefined),
     bool: (n) => Boolean(v[n]),
     list: (n) => (Array.isArray(v[n]) ? (v[n] as string[]) : typeof v[n] === 'string' ? [v[n] as string] : []),
@@ -382,12 +391,12 @@ export async function main(argv: string[], ioIn: Partial<Io> = {}): Promise<numb
       if (fileKey?.startsWith('c_acct_')) return fileKey
       const env = io.env['CARBIUM_ACCOUNT_KEY']
       if (env) return env
-      if (profile.accountKey) return profile.accountKey.value
+      if (ctx.profile.accountKey) return ctx.profile.accountKey.value
       throw new CliError(EXIT.auth, 'no account key', ACCOUNT_HINT)
     },
-    endpoint: () => flags.endpoint ?? profile.endpoint ?? 'https://services.carbium.sh',
-    streamUrl: () => flags.streamUrl ?? profile.streamUrl ?? `https://${new URL(ctx.endpoint()).hostname}:9443`,
-    dashboard: () => flags.dashboard ?? profile.dashboard ?? 'https://carbium.sh',
+    endpoint: () => flags.endpoint ?? ctx.profile.endpoint ?? 'https://services.carbium.sh',
+    streamUrl: () => flags.streamUrl ?? ctx.profile.streamUrl ?? `https://${new URL(ctx.endpoint()).hostname}:9443`,
+    dashboard: () => flags.dashboard ?? ctx.profile.dashboard ?? 'https://carbium.sh',
     // with no key the call still goes out: the services answer their public methods and refuse the rest (KEY_REQUIRED)
     carbium: () => client(heldServiceKey() ?? ''),
     quotes: {
@@ -405,12 +414,12 @@ export async function main(argv: string[], ioIn: Partial<Io> = {}): Promise<numb
       if (plane?.without) ctx.err(`note: the key has no ${plane.without.lacks}, so this was asked without it, at 30 calls a minute per IP address\n  what to do: ${toAdd(plane.without)}`)
     },
     account: () => new CarbiumAccount({ apiKey: ctx.accountKey(), baseUrl: ctx.dashboard(), ...fetchOpt }),
-    dca: () => new CarbiumDca({ baseUrl: flags.dcaUrl ?? profile.dcaUrl ?? 'https://dex.carbium.io/api/dca', ...fetchOpt }),
-    tokens: () => new CarbiumTokens({ baseUrl: flags.tokensUrl ?? profile.tokensUrl ?? 'https://tokens.carbium.io', ...fetchOpt }),
+    dca: () => new CarbiumDca({ baseUrl: flags.dcaUrl ?? ctx.profile.dcaUrl ?? 'https://dex.carbium.io/api/dca', ...fetchOpt }),
+    tokens: () => new CarbiumTokens({ baseUrl: flags.tokensUrl ?? ctx.profile.tokensUrl ?? 'https://tokens.carbium.io', ...fetchOpt }),
     sessionOptions: () => ({ baseUrl: ctx.dashboard(), ...fetchOpt }),
     self: () => (selfCache ??= ctx.account().self()),
     requireWrite: async (scope) => {
-      if (!(profile.writes || flags.allowWrites)) throw new CliError(EXIT.auth, 'writes are off for this profile', 'sign in with carbium login --full, run carbium config set writes true, or pass --allow-writes')
+      if (!(ctx.profile.writes || flags.allowWrites)) throw new CliError(EXIT.auth, 'writes are off for this profile', 'sign in with carbium login --full, run carbium config set writes true, or pass --allow-writes')
       const me = await ctx.self()
       if (me.access !== 'full') throw new CliError(EXIT.auth, `this account key is read-only (access: ${me.access})`, 'account changes need a key with full access: carbium login --full, or a full key from the carbium.sh ACCOUNT page')
       if (scope && !me.scopes.includes(scope)) throw new CliError(EXIT.auth, `this account key lacks the ${scope} scope`)
@@ -418,6 +427,16 @@ export async function main(argv: string[], ioIn: Partial<Io> = {}): Promise<numb
   }
 
   try {
+    if (store.problem) {
+      if (cmd.saves?.(ctx) && store.problem.error instanceof CliError) throw store.problem.error
+      err(`carbium: ${store.file} ${store.problem.why}; ${store.problem.rest ? 'the rest is used' : 'starting empty'}`)
+      if (!store.problem.rest && (cmd.access === 'write' || cmd.access === 'destructive')) {
+        // the account key, the permission to write and the dashboard are in the file that cannot be read
+        const missing = [...(fileKey?.startsWith('c_acct_') || io.env['CARBIUM_ACCOUNT_KEY'] ? [] : ['the account key in CARBIUM_ACCOUNT_KEY or --key-file']), ...(flags.allowWrites ? [] : ['--allow-writes'])]
+        if (missing.length) throw new CliError(EXIT.auth, `with that file unread, this command needs ${missing.join(' and ')}`, `what to do: give ${missing.length > 1 ? 'both' : 'it'}, and --dashboard <url> when the profile names one of its own`)
+        if (!flags.dashboard) err(`carbium: asking ${ctx.dashboard()}; if the profile names another dashboard, give it with --dashboard <url>`)
+      }
+    }
     if (cmd.access === 'write' || cmd.access === 'destructive') await ctx.requireWrite(cmd.scope)
     const data = await cmd.run(ctx)
     ctx.print(data)

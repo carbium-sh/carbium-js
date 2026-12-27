@@ -75,7 +75,9 @@ carbium usage
 `login` mints a read-only account key for the CLI (90 days), stores it with the first service key's value in
 `~/.config/carbium/credentials.json` (mode 600; `%APPDATA%\carbium` on Windows), and never keeps the session. Writes are
 off until `carbium login --full`, `carbium config set writes true`, or `--allow-writes` for one run. A write with a
-read-only key is refused after one read of the key's own access, before any change.
+read-only key is refused after one read of the key's own access, before any change. When the name `default` holds another
+service key, that one stays and the new one is stored as `key-<id>`. A new sign-in stores its account key first and then
+revokes the one the CLI made before; an account holds five live ones, so with five a new sign-in stops until you revoke one.
 
 ## Commands
 
@@ -111,7 +113,18 @@ to empty it.
 
 New service keys and webhook secrets are stored in the profile or written to a new 0600 file you name
 (`--save-as`, `--secret-file`), never printed. After `keys rotate` every name the key has in the profile holds the new value
-(`--save-as` leaves that one name), and after `keys revoke` and `keys delete` the profile forgets the key. A new `--url`
+(`--save-as` leaves that one name), and after `keys revoke` and `keys delete` the profile forgets the key; when that was the
+default and another one is saved, a line on stderr names the new default. `--save-as` with a name that holds another key stops with exit 2 before
+anything changes; `keys save <name>` asks before it replaces another key, and needs `-y` when not on a terminal. A
+call that would use a `--service-key` name that is not saved stops with exit 2 and lists the saved names.
+
+Commands that run at the same time keep each other's changes. A `credentials.json` that cannot be read, or that a later
+version wrote, is never overwritten: a command that would change it stops with exit 2, so repair the file or move it away.
+`keys revoke` and `keys delete` still go through then, with the account key from `CARBIUM_ACCOUNT_KEY` or `--key-file`, with
+`--allow-writes`, and with `--dashboard` if the profile names one of its own; they leave the file alone. When
+`credentials.json` is a link, the file it points to is written and the link stays.
+
+A new `--url`
 with no header flag clears a webhook's Authorization header, so `webhooks update` refuses it when the webhook has one.
 `swap build` and `dca build ...` return one unsigned transaction as
 base64 for your own wallet to sign and send; the CLI never sends. With `--fee-payer` (a payer on Carbium's list), the

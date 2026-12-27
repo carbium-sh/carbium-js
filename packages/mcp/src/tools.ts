@@ -2,7 +2,7 @@ import { createCarbium, CarbiumAccount, CarbiumDca, CarbiumTokens, LIMITS, METHO
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { DEFAULT_DOCS_URLS, DocsIndex } from './docs.ts'
-import { dataResult, errorResult, failure, Redactor } from './guard.ts'
+import { DEFAULT_LIMIT, dataResult, errorResult, failure, Redactor } from './guard.ts'
 import { quotePlane } from './quotes.ts'
 import { VERSION } from './version.ts'
 
@@ -53,6 +53,9 @@ function obj(v: unknown): Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
 }
 
+/** A limit the service reads as given, at most `most`. Anything but a whole number of 0 or more ("50", -5, 5.5) becomes `other`: some methods refuse it, the others take it for their own 1,000 rows. */
+const rows = (limit: unknown, most: number, other = most): number => (Number.isSafeInteger(limit) && (limit as number) >= 0 ? Math.min(limit as number, most) : other)
+
 /** The cost gate: shapes whose worst case passes about 1,000 credits need confirm_cost: true, and some limits are capped whatever the flag. */
 export function checkCost(method: string, params: unknown[], confirm: boolean): { refused?: string; params: unknown[] } {
   const p = [...params]
@@ -67,7 +70,7 @@ export function checkCost(method: string, params: unknown[], confirm: boolean): 
       // limit is capped (10 full, else 100), so a walk holds at most 101 credits (a token filter at limit 100) and needs no confirm_cost.
       const cfg = obj(p[1])
       const cap = cfg['transactionDetails'] === 'full' ? 10 : 100
-      p[1] = { ...cfg, limit: typeof cfg['limit'] === 'number' ? Math.min(cfg['limit'], cap) : Math.min(20, cap) }
+      p[1] = { ...cfg, limit: rows(cfg['limit'], cap, Math.min(20, cap)) }
       return { params: p }
     }
     case 'getBlock': {
@@ -80,6 +83,14 @@ export function checkCost(method: string, params: unknown[], confirm: boolean): 
       return { params: p }
   }
 }
+
+/** These three DAS methods take ids, no limit. */
+const byIds = (method: string): boolean => /^getAsset(s|Batch)?$/.test(method)
+
+/** The rows a paged list is asked for, when that is not what the caller wrote. */
+const lowered = (config: Record<string, unknown>, asked: unknown): number | undefined => (asked === config['limit'] ? undefined : (asked as number))
+/** Asks a paged list for no more rows than the answer shows, so the service's cursor stands after the last one shown. */
+const asShown = (config: Record<string, unknown>, shown = DEFAULT_LIMIT): Record<string, unknown> => ({ ...config, limit: rows(config['limit'], shown) })
 
 const SCOPE_FOR_WRITE: Record<string, string> = { webhook_pause: 'webhooks:write', webhook_resume: 'webhooks:write', webhook_test: 'webhooks:write', key_caps: 'keys:write', key_limits: 'keys:write', key_scope: 'keys:write', key_allowlist: 'keys:write', module_enable_free: 'modules:write' }
 
@@ -105,12 +116,12 @@ export function createServer(options: ServerOptions = {}): McpServer {
     },
   )
 
-  const guard = <A>(fn: (args: A) => Promise<unknown>, opts: { limit?: (args: A) => number | undefined; notice?: () => string | undefined; more?: () => string | undefined } = {}) =>
+  const guard = <A>(fn: (args: A) => Promise<unknown>, opts: { limit?: (args: A) => number | undefined; asked?: (args: A) => number | undefined; notice?: () => string | undefined; more?: () => string | undefined } = {}) =>
     async (args: A): Promise<CallToolResult> => {
       try {
         const data = await fn(args)
         const limit = opts.limit?.(args)
-        return dataResult(data, redactor, { ...(limit === undefined ? {} : { limit }), notice: opts.notice?.() })
+        return dataResult(data, redactor, { ...(limit === undefined ? {} : { limit }), asked: opts.asked?.(args), notice: opts.notice?.() })
       } catch (e) {
         return failure(redactor, e, opts.more?.())
       }
@@ -190,17 +201,19 @@ export function createServer(options: ServerOptions = {}): McpServer {
     server.registerTool('carbium_rpc', {
       title: 'Solana JSON-RPC read',
       description: options.apiKey
-        ? `Any served Solana JSON-RPC read method on services.carbium.sh, with positional params as in the Solana docs. Methods: ${rpcMethods.join(', ')}. Not offered: sendTransaction. Costly shapes (token scans without a mint, full getBlock) need confirm_cost: true and state their cost; getTransactionsForAddress limit is capped (10 full, else 100). BEST FOR: balances, accounts, blocks, transactions, fees, cluster facts. PREFER carbium_das for NFT and token lists.`
+        ? `Any served Solana JSON-RPC read method on services.carbium.sh, with positional params as in the Solana docs. Methods: ${rpcMethods.join(', ')}. Not offered: sendTransaction. Costly shapes (token scans without a mint, full getBlock) need confirm_cost: true and state their cost; getTransactionsForAddress limit is capped (10 full, else 100) and never above this tool's limit (the rows shown: default 20, at most 100). BEST FOR: balances, accounts, blocks, transactions, fees, cluster facts. PREFER carbium_das for NFT and token lists.`
         : `The Solana JSON-RPC read methods services.carbium.sh answers with no key, with positional params as in the Solana docs. Methods: ${rpcMethods.join(', ')}. No CARBIUM_KEY is set: ${PUBLIC_LIMIT}; set CARBIUM_KEY (a free key from carbium.sh) for every read method. BEST FOR: cluster facts (slot, block height, epoch, latest blockhash, version, health).`,
       inputSchema: z.object({ method: z.enum(rpcMethods as [string, ...string[]]), params: z.array(z.unknown()).max(8).optional(), confirm_cost: z.boolean().optional(), limit: z.number().int().min(1).max(100).optional() }),
       annotations: READ,
     }, async (a) => {
       const gate = checkCost(a.method, a.params ?? [], a.confirm_cost === true)
       if (gate.refused) return errorResult(redactor, gate.refused, { method: a.method })
+      if (a.method === 'getTransactionsForAddress') gate.params[1] = asShown(obj(gate.params[1]), a.limit)
       try {
         const fn = (carbium.rpc as unknown as Record<string, (...p: unknown[]) => Promise<unknown>>)[a.method]
         if (!fn) return errorResult(redactor, `${a.method} is not a served method`)
-        return dataResult(await fn(...gate.params), redactor, a.limit === undefined ? {} : { limit: a.limit })
+        const asked = a.method === 'getTransactionsForAddress' ? lowered(obj(a.params?.[1]), obj(gate.params[1])['limit']) : undefined
+        return dataResult(await fn(...gate.params), redactor, { ...(a.limit === undefined ? {} : { limit: a.limit }), asked })
       } catch (e) {
         return failure(redactor, e)
       }
@@ -208,14 +221,14 @@ export function createServer(options: ServerOptions = {}): McpServer {
 
     if (options.apiKey) server.registerTool('carbium_das', {
       title: 'Digital Asset Standard reads',
-      description: `NFT and token data from Carbium's DAS index (Helius field names), 1 credit per call. Methods: ${DAS_METHODS.join(', ')}. params is one object (for example { id } for getAsset, { ownerAddress, limit } for getAssetsByOwner, { owner, mint } for getTokenAccounts). Page by cursor. BEST FOR: what a wallet holds, an asset's metadata, token holders.${io ? ' PREFER carbium_tokens for names and logos of fungible tokens.' : ''}`,
+      description: `NFT and token data from Carbium's DAS index (Helius field names), 1 credit per call. Methods: ${DAS_METHODS.join(', ')}. params is one object (for example { id } for getAsset, { ownerAddress, limit } for getAssetsByOwner, { owner, mint } for getTokenAccounts). Page by cursor. This tool's limit (default 20, at most 100) is how many rows an answer shows, and no more are asked for. BEST FOR: what a wallet holds, an asset's metadata, token holders.${io ? ' PREFER carbium_tokens for names and logos of fungible tokens.' : ''}`,
       inputSchema: z.object({ method: z.enum(DAS_METHODS as [string, ...string[]]), params: z.record(z.string(), z.unknown()), limit: z.number().int().min(1).max(100).optional() }),
       annotations: READ,
     }, guard(async (a) => {
       const fn = (carbium.das as unknown as Record<string, (p: unknown) => Promise<unknown>>)[a.method]
       if (!fn) throw new Error(`${a.method} is not a served method`)
-      return fn(a.params)
-    }, { limit: (a) => a.limit }))
+      return fn(byIds(a.method) ? a.params : asShown(a.params, a.limit))
+    }, { limit: (a) => a.limit, asked: (a) => (byIds(a.method) ? undefined : lowered(a.params, asShown(a.params, a.limit)['limit'])) }))
 
     server.registerTool('carbium_swap', {
       title: 'Swap quote, prices and unsigned swap build',

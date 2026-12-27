@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/server'
-import { createServer, RPC_METHODS, UNTRUSTED_NOTE, clean, dataResult, errorResult, failure, Redactor, redactingTransport, type ServerOptions } from '../dist/index.mjs'
+import { DAS_METHODS, createServer, RPC_METHODS, UNTRUSTED_NOTE, clean, dataResult, errorResult, failure, Redactor, redactingTransport, type ServerOptions } from '../dist/index.mjs'
 import { plantedDoor, doorUrls, PUBLIC_METHODS } from './helpers/door.ts'
 
 const SERVICE = 'c_serv_' + 'PLANTEDservice00000000'
@@ -815,4 +815,267 @@ test('our own line stands above data that copies it, and in an answer over the s
   const big = dataResult({ data: 'A'.repeat(200_000) }, new Redactor(), { notice: 'ours' })
   assert.equal((big.structuredContent as { carbium: string }).carbium, 'ours')
   assert.ok(JSON.stringify(big).length < 62_000)
+})
+
+// A list cut by this server and the API's cursor beside it: following the cursor must read every record once.
+type Page = { result: Record<string, unknown>; truncated?: Array<{ path: string; kept: number; total: number; note?: string }> }
+/** The structured form of an answer, after checking that the text form says the same. */
+const page = (r: Awaited<ReturnType<Client['callTool']>>): Page => {
+  assert.equal(r.isError, undefined, text(r))
+  const { note: _, ...structured } = r.structuredContent as unknown as Page & { note: string }
+  assert.deepEqual(JSON.parse((r.content as Array<{ text: string }>)[0]!.text.split('<carbium-data>\n')[1]!.split('\n</carbium-data>')[0]!), structured)
+  return structured
+}
+/** An address (44) or a signature (88) of its own for each i. */
+const b58 = (i: number, length = 44): string => String(i + 1111).replaceAll('0', 'z').padStart(length, 'A')
+/** The DCA API's two lists as it pages them: 100 a read, next after the last one read, null at the end. */
+function dcaApi(rows: Array<Record<string, unknown>>, cursorOf: (row: Record<string, unknown>) => string): typeof globalThis.fetch {
+  return (async (input: string | URL | Request) => {
+    const url = new URL(String(input)), after = url.searchParams.get('after')
+    const from = after === null ? 0 : rows.findIndex((r) => cursorOf(r) === after) + 1
+    assert.ok(after === null || from > 0, `the API does not know the cursor ${after}`)
+    const shown = rows.slice(from, from + 100)
+    return Response.json({ ok: true, owner: 'o', [url.pathname.endsWith('/history') ? 'orders' : 'positions']: shown, next: rows.length > from + 100 ? cursorOf(shown.at(-1)!) : null })
+  }) as typeof globalThis.fetch
+}
+const order = (i: number): Record<string, unknown> => ({ address: b58(i), cumIn: '5', openedSlot: 1000 + i, closedSlot: 900_000 - i })
+const orderCursor = (r: Record<string, unknown>): string => `${r['closedSlot']}:${r['openedSlot']}:${r['address']}`
+const position = (i: number): Record<string, unknown> => ({ address: b58(i), escrow: '5', openedSlot: 1000 + i })
+const positionCursor = (r: Record<string, unknown>): string => `${r['openedSlot']}:${r['address']}`
+/** Follows a tool's cursor to its end and answers every page. */
+async function follow(ask: (cursor: string | undefined) => Promise<Page>, field: string): Promise<Page[]> {
+  const pages: Page[] = []
+  for (let cursor: string | undefined; ;) {
+    const p = await ask(cursor)
+    pages.push(p)
+    if (typeof p.result[field] !== 'string') return pages
+    cursor = p.result[field] as string
+    assert.ok(pages.length < 200, 'the walk does not end')
+  }
+}
+async function followDca(action: 'history' | 'positions', rows: Array<Record<string, unknown>>): Promise<Page[]> {
+  const { client, close } = await connect({ fetch: dcaApi(rows, action === 'history' ? orderCursor : positionCursor) })
+  try {
+    const pages = await follow(async (after) => page(await client.callTool({ name: 'carbium_dca', arguments: { action, owner: 'o', ...(after ? { after } : {}) } })), 'next')
+    assert.equal(pages.at(-1)!.result['next'], null, 'the last page ends the walk')
+    return pages
+  } finally {
+    await close()
+  }
+}
+const seen = (pages: Page[], list: string, id: string): unknown[] => pages.flatMap((p) => (p.result[list] as Array<Record<string, unknown>>).map((r) => r[id]))
+
+for (const [action, list, make] of [['history', 'orders', order], ['positions', 'positions', position]] as const) {
+  test(`carbium_dca ${action}: following next reads every record once, in order, to null (the cut kept 20 and next stood after up to 100)`, async () => {
+    for (const n of [0, 20, 25, 35, 101]) {
+      const rows = Array.from({ length: n }, (_, i) => make(i))
+      const pages = await followDca(action, rows)
+      assert.deepEqual(seen(pages, list, 'address'), rows.map((r) => r['address']), `${n} records`)
+      assert.equal(pages.length, Math.max(1, Math.ceil(n / 20)), `${n} records`)
+    }
+  })
+
+  test(`carbium_dca ${action}: a list cut again by the size of the answer goes on after the last record shown`, async () => {
+    const rows = Array.from({ length: 35 }, (_, i) => ({ ...make(i), a: 'x '.repeat(500), b: 'x '.repeat(500), c: 'x '.repeat(500), d: 'x '.repeat(500) }))
+    const pages = await followDca(action, rows)
+    assert.deepEqual(pages[0]!.truncated, [{ path: `$.${list}`, kept: 10, total: 35 }])
+    assert.deepEqual(seen(pages, list, 'address'), rows.map((r) => (r as Record<string, unknown>)['address']))
+  })
+}
+
+test('carbium_dca: an empty after is the first page, and the next of the API itself still reads on', async (t) => {
+  const rows = Array.from({ length: 101 }, (_, i) => order(i))
+  const { client, close } = await connect({ fetch: dcaApi(rows, orderCursor) })
+  t.after(close)
+  const ask = async (after: string): Promise<unknown[]> => seen([page(await client.callTool({ name: 'carbium_dca', arguments: { action: 'history', owner: 'o', after } }))], 'orders', 'address')
+  assert.deepEqual(await ask(''), rows.slice(0, 20).map((r) => r['address']))
+  assert.deepEqual(await ask(orderCursor(rows[99]!)), [rows[100]!['address']])
+})
+
+test('an answer that was not cut is handed on byte for byte; a cut row or a next that is not of the known form keeps the next of the API', () => {
+  const next = `1:2:${b58(7)}`
+  for (const answer of [{ orders: Array.from({ length: 20 }, (_, i) => order(i)), next }, { positions: [position(1)], next: null }, { items: [{ id: b58(1) }], cursor: b58(9) }, { items: [{ id: b58(1) }], page: 2 }]) {
+    const r = dataResult(answer, new Redactor())
+    assert.equal((r.content as Array<{ text: string }>)[0]!.text, `${UNTRUSTED_NOTE}\n<carbium-data>\n${JSON.stringify({ result: answer })}\n</carbium-data>`)
+    assert.deepEqual(page(r as never), { result: answer })
+  }
+  const kept = (list: 'orders' | 'positions', bad: Record<string, unknown>, api: string): void => {
+    const p = page(dataResult({ [list]: Array.from({ length: 25 }, (_, i) => ({ ...(list === 'orders' ? order(i) : position(i)), ...bad })), next: api }, new Redactor()) as never)
+    assert.deepEqual([p.result['next'], p.truncated], [api, [{ path: `$.${list}`, kept: 20, total: 25 }]], JSON.stringify([list, bad, api]))
+  }
+  for (const bad of [{ closedSlot: null }, { closedSlot: '1e5' }, { openedSlot: 1.5 }, { address: 5 }, { address: 'not base58: 0OIl' }]) kept('orders', bad, next)
+  for (const bad of [{ openedSlot: null }, { openedSlot: '1e5' }, { address: 'not base58: 0OIl' }]) kept('positions', bad, `2:${b58(7)}`)
+  for (const list of ['orders', 'positions'] as const) kept(list, {}, 'an-opaque-token')
+  // A cut inside a row, or of a list that is not paged, passes over no record.
+  const inner = page(dataResult({ items: [{ id: b58(1), creators: Array.from({ length: 25 }, (_, i) => i) }], cursor: b58(9) }, new Redactor()) as never)
+  assert.deepEqual([inner.result['cursor'], inner.truncated], [b58(9), [{ path: '$.items[0].creators', kept: 20, total: 25 }]])
+  assert.deepEqual(page(dataResult({ items: Array.from({ length: 25 }, (_, i) => ({ id: b58(i) })) }, new Redactor()) as never).truncated, [{ path: '$.items', kept: 20, total: 25 }])
+})
+
+test('DAS lists and getTransactionsForAddress are asked for no more rows than the answer shows, so following the cursor reads every record once (of 1,000 or 100 a read, 20 were shown and the rest skipped)', async () => {
+  const cases: Array<[string, string, Record<string, unknown>, string, string, string, number, number]> = [
+    ['carbium_das', 'getAssetsByOwner', {}, 'items', 'cursor', 'id', 44, 20],
+    ['carbium_das', 'getAssetsByOwner', { limit: 100 }, 'items', 'cursor', 'id', 44, 20],
+    ['carbium_das', 'getTokenAccounts', { limit: 7 }, 'token_accounts', 'cursor', 'address', 44, 7],
+    ['carbium_rpc', 'getTransactionsForAddress', { limit: 100 }, 'data', 'paginationToken', 'signature', 88, 20],
+    ['carbium_rpc', 'getTransactionsForAddress', { limit: 100, transactionDetails: 'full' }, 'data', 'paginationToken', 'signature', 88, 10],
+    // not a limit to the service: it reads each as its own 1,000 rows
+    ...['50', -5, 5.5].flatMap((limit): Array<[string, string, Record<string, unknown>, string, string, string, number, number]> => [
+      ['carbium_das', 'getTokenAccounts', { limit }, 'token_accounts', 'cursor', 'address', 44, 20],
+      ['carbium_rpc', 'getTransactionsForAddress', { limit }, 'data', 'paginationToken', 'signature', 88, 20],
+      ['carbium_rpc', 'getTransactionsForAddress', { limit, transactionDetails: 'full' }, 'data', 'paginationToken', 'signature', 88, 10],
+    ]),
+  ]
+  const whole = (v: unknown): number | undefined => (Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : undefined)
+  for (const [name, method, config, list, field, id, length, asked] of cases) for (const limit of [undefined, 5, 100]) {
+    const rows = Array.from({ length: 101 }, (_, i) => ({ [id]: b58(i, length) }))
+    const limits: unknown[] = []
+    // The service reads on by the id of the last row it served: 1,000 a read unless asked for fewer.
+    const fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { id: number; params: unknown }
+      const params = (Array.isArray(body.params) ? body.params[1] : body.params) as Record<string, unknown>
+      limits.push(params['limit'])
+      const from = rows.findIndex((r) => r[id] === params[field]) + 1
+      const shown = rows.slice(from, from + (whole(params['limit']) ?? 1000))
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: { [list]: shown, [field]: from + shown.length < rows.length ? shown.at(-1)![id] : null } })
+    }) as typeof globalThis.fetch
+    const { client, close } = await connect({ apiKey: SERVICE, endpoint: 'http://127.0.0.1:9', fetch })
+    try {
+      const pages = await follow(async (cursor) => {
+        const params = { ...config, ...(cursor ? { [field]: cursor } : {}) }
+        return page(await client.callTool({ name, arguments: { method, params: name === 'carbium_rpc' ? ['a', params] : params, ...(limit ? { limit } : {}) } }))
+      }, field)
+      const what = `${method} ${JSON.stringify(config)}, limit ${limit}`
+      assert.deepEqual(seen(pages, list, id), rows.map((r) => r[id]), what)
+      const own = whole(config['limit']) ?? (name === 'carbium_rpc' ? 20 : undefined)
+      const most = limit === undefined ? asked : Math.min(limit, own ?? limit, config['transactionDetails'] ? 10 : 100)
+      assert.deepEqual(new Set(limits), new Set([most]), what)
+    } finally {
+      await close()
+    }
+  }
+  const { client, close } = await connect({ apiKey: SERVICE, endpoint: 'http://127.0.0.1:9', fetch: (async (_input: unknown, init?: RequestInit) => Response.json({ jsonrpc: '2.0', id: (JSON.parse(String(init?.body)) as { id: number }).id, result: { sent: (JSON.parse(String(init?.body)) as { params: unknown }).params } })) as typeof globalThis.fetch })
+  assert.equal(DAS_METHODS.length, 10)
+  for (const method of DAS_METHODS) {
+    const params = method === 'getAsset' ? { id: 'x' } : { ids: ['x'] }, byId = ['getAsset', 'getAssets', 'getAssetBatch'].includes(method)
+    assert.deepEqual(page(await client.callTool({ name: 'carbium_das', arguments: { method, params } })).result, { sent: byId ? params : { ...params, limit: 20 } }, `${method}: a read by id takes no limit, a list is asked for what is shown`)
+  }
+  await close()
+})
+
+test('a DAS list paged by number: pages count by the rows shown, so every record comes once (page 2 of 100 stood 80 records past the 20 shown)', async () => {
+  for (const [method, list, id] of [['getNftEditions', 'editions', 'mint'], ['getAssetsByOwner', 'items', 'id']] as const) {
+    const rows = Array.from({ length: 45 }, (_, i) => ({ [id]: b58(i) })), sent: unknown[] = []
+    const fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { id: number; params: { page: number; limit: number } }, { page: n, limit } = body.params
+      sent.push([n, limit])
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: { total: limit, limit, page: n, [list]: rows.slice((n - 1) * limit, n * limit) } })
+    }) as typeof globalThis.fetch
+    const { client, close } = await connect({ apiKey: SERVICE, endpoint: 'http://127.0.0.1:9', fetch })
+    try {
+      const pages: Page[] = []
+      for (const n of [1, 2, 3]) pages.push(page(await client.callTool({ name: 'carbium_das', arguments: { method, params: { page: n, limit: 100 } } })))
+      assert.deepEqual(seen(pages, list, id), rows.map((r) => r[id]), method)
+      assert.deepEqual(sent, [[1, 20], [2, 20], [3, 20]], method)
+    } finally {
+      await close()
+    }
+  }
+})
+
+const heavy = { a: 'x '.repeat(500), b: 'x '.repeat(500), c: 'x '.repeat(500), d: 'x '.repeat(500) }
+test('a DAS list or an address\'s transactions cut by the size of the answer read on after the last record shown, also from the last page (the cursor stood after records not shown)', async () => {
+  const cases: Array<[string, string, string, string, (i: number) => Record<string, unknown>, (row: any) => string]> = [
+    ['getAssetsByOwner', 'items', 'cursor', 'carbium_das', (i) => ({ id: b58(i), ...heavy }), (r) => r.id],
+    ['getTokenAccounts', 'token_accounts', 'cursor', 'carbium_das', (i) => ({ address: b58(i), ...heavy }), (r) => r.address],
+    ['getTransactionsForAddress', 'data', 'paginationToken', 'carbium_rpc', (i) => ({ signature: b58(i, 88), ...heavy }), (r) => r.signature],
+    ['getTransactionsForAddress', 'data', 'paginationToken', 'carbium_rpc', (i) => ({ transaction: { signatures: [b58(i, 88)] }, meta: heavy }), (r) => r.transaction.signatures[0]],
+  ]
+  for (const [method, list, field, name, make, idOf] of cases) {
+    const rows = Array.from({ length: 130 }, (_, i) => make(i))
+    // The service: the field is the last row's id, and null (the transactions) or left out (DAS, an empty page) at the end.
+    const fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { id: number; params: any }, params = Array.isArray(body.params) ? body.params[1] : body.params
+      const from = rows.findIndex((r) => idOf(r) === params[field]) + 1, shown = rows.slice(from, from + params.limit)
+      const at = field === 'cursor' ? (shown.length ? { cursor: idOf(shown.at(-1)) } : {}) : { paginationToken: from + shown.length < rows.length ? idOf(shown.at(-1)) : null }
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: { [list]: shown, ...at } })
+    }) as typeof globalThis.fetch
+    const { client, close } = await connect({ apiKey: SERVICE, endpoint: 'http://127.0.0.1:9', fetch })
+    try {
+      const pages = await follow(async (at) => {
+        const params = { limit: 100, ...(at ? { [field]: at } : {}) }
+        return page(await client.callTool({ name, arguments: { method, params: name === 'carbium_rpc' ? ['a', params] : params, limit: 100 } }))
+      }, field)
+      assert.deepEqual(pages.flatMap((p) => (p.result[list] as unknown[]).map(idOf)), rows.map(idOf), method)
+      assert.deepEqual(pages[0]!.truncated, [{ path: `$.${list}`, kept: 12, total: 100 }], method)
+    } finally {
+      await close()
+    }
+  }
+})
+
+test('a list asked for fewer rows than the caller wrote says that more may follow, when the page is full (20 of the 100 asked for looked like the end)', async () => {
+  const cases: Array<[string, Record<string, unknown>, number | undefined, number, Record<string, unknown>, boolean]> = [
+    // method, params, the tool's limit, rows the service holds, what stands beside them, said
+    ['getAssetsByOwner', { limit: 100, page: 1 }, undefined, 101, { page: 1 }, true],
+    ['getAssetsByOwner', { limit: 100, after: b58(1) }, undefined, 101, {}, true],
+    ['getAssetsByOwner', {}, 30, 101, { cursor: b58(30) }, true],
+    ['getNftEditions', { limit: '50', page: 1 }, undefined, 101, { page: 1 }, true],
+    ['getAssetsByOwner', { limit: 100, page: 1 }, undefined, 19, { page: 1 }, false], // a short page is the last one
+    ['getAssetsByOwner', { limit: 20 }, undefined, 101, { cursor: b58(20) }, false], // what the caller wrote
+    ['getAssetsByOwner', { limit: 5 }, 100, 101, { cursor: b58(5) }, false],
+    ['getTransactionsForAddress', { limit: 100 }, undefined, 101, { paginationToken: b58(20, 88) }, true],
+    ['getTransactionsForAddress', { limit: 100 }, undefined, 20, { paginationToken: null }, false], // the service says it is the end
+    ['getTransactionsForAddress', { limit: 10 }, undefined, 101, { paginationToken: b58(10, 88) }, false],
+    ['getAssetBatch', { ids: ['x'] }, undefined, 20, {}, false],
+  ]
+  for (const [method, params, limit, n, beside, said] of cases) {
+    const rpc = method === 'getTransactionsForAddress', list = rpc ? 'data' : method === 'getNftEditions' ? 'editions' : 'items'
+    const fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { id: number; params: any }
+      const asked = (Array.isArray(body.params) ? body.params[1] : body.params).limit ?? 1000
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: { [list]: Array.from({ length: Math.min(n, asked) }, (_, i) => ({ id: b58(i), signature: b58(i, 88) })), ...beside } })
+    }) as typeof globalThis.fetch
+    const { client, close } = await connect({ apiKey: SERVICE, endpoint: 'http://127.0.0.1:9', fetch })
+    try {
+      const p = page(await client.callTool({ name: rpc ? 'carbium_rpc' : 'carbium_das', arguments: { method, params: rpc ? ['a', params] : params, ...(limit ? { limit } : {}) } }))
+      const what = `${method} ${JSON.stringify(params)}, limit ${limit}, ${n} rows`
+      if (!said) assert.equal(p.truncated, undefined, what)
+      else {
+        assert.deepEqual([p.truncated?.length, p.truncated?.[0]?.path, p.truncated?.[0]?.kept, p.truncated?.[0]?.total], [1, `$.${list}`, limit ?? 20, undefined], what)
+        assert.match(p.truncated?.[0]?.note ?? '', /asked for no more rows than an answer shows at this limit .*more may follow, with the cursor or the next page/, what)
+      }
+    } finally {
+      await close()
+    }
+  }
+})
+
+test('a page of very large records is cut down to one record if need be, so its text is whole and its cursor right (at a limit of 100 it stopped at six, and the text broke off)', () => {
+  const large = Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`f${i}`, 'x '.repeat(500)]))
+  for (const [n, kept] of [[1, 3], [3, 1]] as const) {
+    const items = Array.from({ length: 30 }, (_, i) => ({ id: b58(i), a: Object.fromEntries(Array.from({ length: n }, (_, j) => [`g${j}`, large])) }))
+    const p = page(dataResult({ cursor: b58(29), items }, new Redactor(), { limit: 100 }) as never)
+    assert.deepEqual([(p.result['items'] as unknown[]).length, p.result['cursor'], p.truncated?.[0]], [kept, b58(kept - 1), { path: '$.items', kept, total: 30 }])
+  }
+})
+
+test('a cut list with no cursor of its own, or one of another form, says that records were passed over (nothing said so)', async (t) => {
+  const items = Array.from({ length: 100 }, (_, i) => ({ mint: b58(i), description: 'x '.repeat(140), external_url: 'x '.repeat(128), extensions: { a: 'x '.repeat(500) } }))
+  const { client, close } = await connect({ fetch: (async () => Response.json({ items, page: 1, limit: 100, total: null })) as unknown as typeof globalThis.fetch })
+  t.after(close)
+  const search = page(await client.callTool({ name: 'carbium_tokens', arguments: { action: 'search', limit: 100 } }))
+  const big = (more: (i: number) => Record<string, unknown>): unknown[] => Array.from({ length: 20 }, (_, i) => ({ ...more(i), ...heavy }))
+  const answers = [
+    { items: big((i) => ({ id: b58(i) })), page: 1 },
+    { items: big((i) => ({ id: b58(i) })), cursor: 'an-opaque-token' },
+    { items: big(() => ({ id: 5 })), cursor: b58(19) },
+    { editions: big((i) => ({ mint: b58(i) })), page: 1 },
+    { data: big(() => ({ transaction: ['AQID', 'base64'] })), paginationToken: b58(19, 88) },
+  ]
+  for (const [p, kept, sent] of [[search, 25, {}], ...answers.map((a) => [page(dataResult(a, new Redactor()) as never), 10, a])] as Array<[Page, number, Record<string, unknown>]>) {
+    assert.equal(p.truncated?.[0]?.kept, kept)
+    assert.match(p.truncated?.[0]?.note ?? '', /stands after records that were not shown: ask again with a smaller limit/)
+    for (const f of ['cursor', 'paginationToken', 'page']) if (f in sent) assert.equal(p.result[f], sent[f], 'the field of the service stays')
+  }
 })

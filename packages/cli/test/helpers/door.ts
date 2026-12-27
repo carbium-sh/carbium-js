@@ -77,6 +77,8 @@ export class CliDoor {
       return { status: 200, body: { webhook_id: 5, url: b.url ?? 'https://h.test/x', note: `stored header ${b.auth_header ?? '(unchanged)'}` } } // a service echoing the header: the CLI must redact it
     }
     if (p === '/v1/keys/42/rotate') return { status: 200, body: { prefix: 'c_serv_ROT4', raw_key: 'c_serv_' + 'ROTATED00000000000000000' } }
+    if (p === '/v1/keys/42/revoke') return { status: 200, body: { applied: true } }
+    if (p === '/v1/keys/42' && req.method === 'DELETE') return { status: 200, body: { deleted: true } }
     if (p === '/v1/webhooks/3/rotate') return { status: 200, body: { secret: 'whsec_' + 'ROTATED000000000000000000', secret_hint: 'whsec_…00', previous_valid_until: '2026-11-23T00:00:00Z' } }
     if (p === '/v1/login/pin' && (JSON.parse(req.body) as { email: string }).email === 'capped@b.c') return { status: 429, body: { error: 'rate_limited', message: 'registration cap (ip)' } }
     if (p === '/v1/webhooks' && req.method === 'POST' && (JSON.parse(req.body) as { url: string }).url.includes('refused.test')) return { status: 400, body: { error: 'invalid_url', message: 'the url must be https on 443 at a public host name' } }

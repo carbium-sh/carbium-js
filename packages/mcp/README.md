@@ -128,7 +128,7 @@ tools. It runs as a non-root user and works with `--read-only`.
   "mcpServers": {
     "carbium": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.14"],
+      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.15"],
       "env": { "CARBIUM_KEY": "${CARBIUM_KEY}" }
     }
   }
@@ -160,7 +160,12 @@ and `carbium_dca` are left out, and no instruction or description names them. Wi
 
 Costly shapes state their cost and need `confirm_cost: true`: `getTokenAccountsByOwner` or `ByDelegate` without a
 mint (up to 9,981 credits) and a full `getBlock`. `getTransactionsForAddress` takes at most 10 rows in `full` and 100
-otherwise, so a walk holds at most 101 credits. The gate refuses; it never rewrites a call. Lists are cut to `limit` (default 20, at most 100) and every answer to 60,000 characters.
+otherwise, so a walk holds at most 101 credits. The gate lowers that row count and refuses the other costly shapes. Lists are cut to `limit` (default 20, at most 100) and every answer to 60,000 characters.
+DAS lists and `getTransactionsForAddress` are asked for no more rows than that, so with `page` the pages count by the rows
+shown; when `params` asked for more, or for no number, a full answer says in `truncated` that more may follow. The `next`, `cursor`
+or `paginationToken` of a cut list stands after the last record shown, so following it reads every record. A list paged by
+number has none, and in a cut answer of full transactions in base64 the `paginationToken` is the service's own: there the
+`truncated` note says that records were passed over, and to ask again with a smaller `limit`.
 
 ### What the model sees
 
