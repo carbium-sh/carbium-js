@@ -22,13 +22,20 @@
     "./dca": { "import": { "types": "./dist/dca.d.mts", "default": "./dist/dca.mjs" }, "require": { "types": "./dist/dca.d.cts", "default": "./dist/dca.cjs" } },
     "./tokens": { "import": { "types": "./dist/tokens.d.mts", "default": "./dist/tokens.mjs" }, "require": { "types": "./dist/tokens.d.cts", "default": "./dist/tokens.cjs" } },
     "./stream": { "node": { "import": { "types": "./dist/stream.d.mts", "default": "./dist/stream.mjs" }, "require": { "types": "./dist/stream.d.cts", "default": "./dist/stream.cjs" } }, "default": { "types": "./dist/stream.d.mts", "default": "./dist/stream-unsupported.mjs" } },
+    "./quotes": { "node": { "import": { "types": "./dist/quotes.d.mts", "default": "./dist/quotes.mjs" }, "require": { "types": "./dist/quotes.d.cts", "default": "./dist/quotes.cjs" } }, "default": { "types": "./dist/quotes.d.mts", "default": "./dist/quotes-unsupported.mjs" } },
     "./package.json": "./package.json"
   },
   "peerDependencies": {
+    "@bufbuild/protobuf": "^2.17.0",
+    "@connectrpc/connect": "^2.4.2",
+    "@connectrpc/connect-node": "^2.4.2",
     "@triton-one/yellowstone-grpc": ">=10.0.0 <11",
     "ws": "^8.18.0"
   },
   "peerDependenciesMeta": {
+    "@bufbuild/protobuf": { "optional": true },
+    "@connectrpc/connect": { "optional": true },
+    "@connectrpc/connect-node": { "optional": true },
     "@triton-one/yellowstone-grpc": { "optional": true },
     "ws": { "optional": true }
   },
@@ -40,6 +47,11 @@
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",
+    "@bufbuild/buf": "1.76.0",
+    "@bufbuild/protobuf": "2.17.0",
+    "@bufbuild/protoc-gen-es": "2.17.0",
+    "@connectrpc/connect": "2.4.2",
+    "@connectrpc/connect-node": "2.4.2",
     "@solana/kit": "8.6.0",
     "@solana/web3.js": "3.2.1",
     "@triton-one/yellowstone-grpc": "10.0.0",

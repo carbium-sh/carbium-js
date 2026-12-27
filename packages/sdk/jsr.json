@@ -8,8 +8,14 @@
     "./account": "./src/account.ts",
     "./dca": "./src/dca.ts",
     "./tokens": "./src/tokens.ts",
-    "./stream": "./src/stream.ts"
+    "./stream": "./src/stream.ts",
+    "./quotes": "./src/quotes.ts"
   },
-  "imports": { "@triton-one/yellowstone-grpc": "npm:@triton-one/yellowstone-grpc@^10.0.0" },
-  "publish": { "include": ["src/**/*.ts", "README.md", "LICENSE"], "exclude": ["src/stream-unsupported.ts"] }
+  "imports": {
+    "@triton-one/yellowstone-grpc": "npm:@triton-one/yellowstone-grpc@^10.0.0",
+    "@bufbuild/protobuf": "npm:@bufbuild/protobuf@^2.17.0",
+    "@connectrpc/connect": "npm:@connectrpc/connect@^2.4.2",
+    "@connectrpc/connect-node": "npm:@connectrpc/connect-node@^2.4.2"
+  },
+  "publish": { "include": ["src/**/*.ts", "README.md", "LICENSE"], "exclude": ["src/stream-unsupported.ts", "src/quotes-unsupported.ts"] }
 }

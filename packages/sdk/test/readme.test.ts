@@ -24,6 +24,7 @@ const DECLARES: Record<string, string> = {
   "import { VersionedTransaction } from '@solana/web3.js'": `${C}; import type { Keypair } from '@solana/web3.js'; declare const swap: ResultOf<'swap'>, keypair: Keypair`,
   'const socket = carbium.socket({ onReseed: ({ gap }) => reloadStateOverRpc() })': `${C}; declare const pubkey: string; declare function reloadStateOverRpc(): void`,
   "import { CarbiumStream } from '@carbium/sdk/stream'": 'declare const apiKey: string, programId: string; declare function handle(tx: unknown): void; declare function reloadOverRpc(): Promise<void>',
+  "import { carbonQuotes } from '@carbium/sdk/quotes'": 'declare const apiKey: string, SOL: string, USDC: string',
   "import { verifyWebhook } from '@carbium/sdk/webhooks'": `import type { IncomingMessage } from 'node:http'; declare const rawBody: Uint8Array, request: IncomingMessage`,
   "import { CarbiumAccount } from '@carbium/sdk/account'": `import type { KeyPairSigner } from '@solana/kit'; declare const wallet: KeyPairSigner`,
   "import { CarbiumAccount, CarbiumSession } from '@carbium/sdk/account'": '',
