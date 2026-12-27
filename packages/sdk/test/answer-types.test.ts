@@ -2,7 +2,7 @@
 // test typecheck (tsc -p test/tsconfig.json): an answer the service really sends must be assignable to its type.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Balance, Payment, Plans, QuoteUsage, QuoteUsageLine, SimulateTransactionResult, AccountDataEncoding, AccountKeySource, AddressHistoryDetails, BlockEncoding, BlockFilter, BlockSubscribeDetails, DasTokenType, LogsFilter, SettledCommitment, BinaryEncoding, DasSort, EncodedData, EncodedTransaction, HistoryStatusFilter, HistoryTokenAccounts, InflationReward, MemcmpEncoding, PriorityLevel, Prices, ProgramAccountsFilter, QuoteHealth, SortOrder, Swap, TransactionDetails, TransferDirection, DcaClosedRecord, DcaHistory, DcaOpenBuild, DcaPositionDetail, DcaPositions, DcaQuote, DcaUpdateRequest, DcaWithdrawRequest, Token, TokenBatch, TokenSearch } from '../dist/index.mjs'
+import type { Balance, SubscriptionMethods, Payment, Plans, QuoteUsage, QuoteUsageLine, SimulateTransactionResult, AccountDataEncoding, AccountKeySource, AddressHistoryDetails, BlockEncoding, BlockFilter, BlockSubscribeDetails, DasTokenType, LogsFilter, SettledCommitment, BinaryEncoding, DasSort, EncodedData, EncodedTransaction, HistoryStatusFilter, HistoryTokenAccounts, InflationReward, MemcmpEncoding, PriorityLevel, Prices, ProgramAccountsFilter, QuoteHealth, SortOrder, Swap, TransactionDetails, TransferDirection, DcaClosedRecord, DcaHistory, DcaOpenBuild, DcaPositionDetail, DcaPositions, DcaQuote, DcaUpdateRequest, DcaWithdrawRequest, Token, TokenBatch, TokenSearch } from '../dist/index.mjs'
 
 test('prices and quote health count their stale rows; an inflation reward may carry commission null', () => {
   const prices: Prices = { solUsd: 69.7, builtUnix: 1795315000, priced: 4418, stale: 0, noroute: 0, total: 4418, rows: [] }
@@ -11,6 +11,17 @@ test('prices and quote health count their stale rows; an inflation reward may ca
   assert.equal(typeof prices.stale, 'number')
   assert.equal(typeof health.stale, 'number')
   assert.equal(reward.commission, null)
+})
+
+// Read 2026-12-27 with the capped key: 345 of a block frame's 348 transactions had returnData null, every reward commission null.
+test('a blockSubscribe frame sends returnData and commission as null where there is none', () => {
+  const frame: SubscriptionMethods['blockSubscribe']['result'] = { context: { slot: 1 }, value: { slot: 1, err: null, block: {
+    blockhash: 'b', previousBlockhash: 'p', parentSlot: 0, blockTime: 1798375092, blockHeight: 1,
+    transactions: [{ transaction: { signatures: ['s'], message: {} }, meta: { err: null, fee: 5000, preBalances: [1], postBalances: [1], innerInstructions: [], preTokenBalances: [], postTokenBalances: [], logMessages: [], loadedAddresses: { writable: [], readonly: [] }, returnData: null, computeUnitsConsumed: 1, rewards: [], status: { Ok: null } }, version: 0 }],
+    rewards: [{ pubkey: 'r', lamports: 1, postBalance: 2, rewardType: 'Fee', commission: null }],
+  } } }
+  assert.equal(frame.value.block?.transactions?.[0]?.meta?.returnData, null)
+  assert.equal(frame.value.block?.rewards?.[0]?.commission, null)
 })
 
 test('account data as the bare base58 string, a getBlock transaction in the accounts shape, a reroute without deadPool, and the named unions', () => {

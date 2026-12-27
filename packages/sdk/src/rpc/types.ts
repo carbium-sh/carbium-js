@@ -96,7 +96,7 @@ export interface TransactionMeta {
   postTokenBalances?: TokenBalance[] | null
   logMessages?: string[] | null
   loadedAddresses?: LoadedAddresses
-  returnData?: { programId: Base58; data: [Base64, 'base64'] }
+  returnData?: { programId: Base58; data: [Base64, 'base64'] } | null
   computeUnitsConsumed?: number
   costUnits?: number
   rewards?: Reward[] | null
@@ -107,7 +107,7 @@ export interface Reward {
   lamports: number
   postBalance: number
   rewardType: string | null
-  commission?: number
+  commission?: number | null
 }
 /** A transaction as json or jsonParsed, or encoded as [data, encoding]. */
 export type AccountKeySource = 'transaction' | 'lookupTable'
