@@ -26,9 +26,9 @@ export class GrpcServer {
   cancelled = 0
   readonly #server: Http2Server = createServer()
   readonly #sessions = new Set<ServerHttp2Session>()
-  readonly #reply: (call: GrpcSeen) => GrpcReply
+  readonly #reply: (call: GrpcSeen) => GrpcReply | Promise<GrpcReply>
 
-  constructor(reply: (call: GrpcSeen) => GrpcReply) {
+  constructor(reply: (call: GrpcSeen) => GrpcReply | Promise<GrpcReply>) {
     this.#reply = reply
     let connections = 0
     this.#server.on('session', (session) => {
@@ -39,10 +39,10 @@ export class GrpcServer {
         const chunks: Buffer[] = []
         stream.on('error', () => undefined)
         stream.on('data', (c: Buffer) => chunks.push(c))
-        stream.on('end', () => {
+        stream.on('end', async () => {
           const call: GrpcSeen = { path: headers[':path'] ?? '', headers, message: new Uint8Array(Buffer.concat(chunks).subarray(5)), connection }
           this.seen.push(call)
-          const r = this.#reply(call)
+          const r = await this.#reply(call)
           const head = { ':status': 200, 'content-type': 'application/grpc+proto' }
           if (r === 'hang') return void stream.on('close', () => this.cancelled++)
           if (r === 'cut') return session.destroy()

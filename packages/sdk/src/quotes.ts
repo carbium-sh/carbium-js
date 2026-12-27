@@ -23,13 +23,14 @@ const whole = (min: number, max: number): Check => (v) => Number.isSafeInteger(v
 const amount: Check = (v) => (typeof v === 'string' ? /^[1-9]\d{0,19}$/.test(v) && BigInt(v) <= 0xffff_ffff_ffff_ffffn : whole(1, Number.MAX_SAFE_INTEGER)(v))
 const bit = whole(0, 1)
 const bps = whole(0, 5000)
+const bpsText: Check = (v) => typeof v === 'string' && /^(0|[1-9]\d{0,3})$/.test(v) && bps(Number(v))
 
 /** The params of the contract by their JSON-RPC names, and the ones a call cannot do without. */
 const FITS: Record<QuoteCall['method'], { needs: string[]; takes: Record<string, Check> }> = {
   quote: {
     needs: ['src_mint', 'dst_mint', 'amount_in', 'slippage_bps'],
     takes: {
-      src_mint: text, dst_mint: text, amount_in: amount, slippage_bps: bps, integrator_fee_bps: bps, integrator_fee_account: text, user_pubkey: text,
+      src_mint: text, dst_mint: text, amount_in: amount, slippage_bps: bps, integrator_fee_bps: (v) => bps(v) || bpsText(v), integrator_fee_account: text, user_pubkey: text,
       txVersion: bit, swapTag: bit, xmm: bit, maxAccounts: whole(0, Number.MAX_SAFE_INTEGER), dex: (v) => text(v) || texts(v), usd: (v) => typeof v === 'boolean',
     },
   },

@@ -1,15 +1,17 @@
 // Carbon Quotes under the client: the shared cases of all four SDKs, and what happens where no row reaches.
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { create, fromBinary, toBinary, toJson, type DescMessage } from '@bufbuild/protobuf'
+import { anyPack, AnySchema } from '@bufbuild/protobuf/wkt'
 import { createCarbium, isCarbiumError, type CarbiumError, type ClientOptions, type MethodName } from '../dist/index.mjs'
 import { carbonQuotes } from '../dist/quotes.mjs'
-import { CarbonQuotes, HealthResponseSchema } from '../src/quotes.gen.ts'
+import { CarbonQuotes, HealthResponseSchema, QuoteErrorSchema } from '../src/quotes.gen.ts'
 import { GrpcServer, type GrpcReply, type GrpcSeen } from './helpers/grpc.ts'
 import { PlantedServer, rpcOk } from './helpers/planted.ts'
 import { until } from './helpers/socket.ts'
@@ -34,7 +36,7 @@ const methodOf = (call: GrpcSeen): Name => (call.path.split('/')[2] ?? '').toLow
 const health = { message: toBinary(HealthResponseSchema, create(HealthResponseSchema, { ok: true })) }
 
 /** A planted gRPC server, a planted HTTP one, and a client on both; each test's own, so what each saw is its calls alone. */
-async function both(t: TestContext, reply: (call: GrpcSeen) => GrpcReply, options: ClientOptions = {}, http = new PlantedServer([rpcOk('http')])) {
+async function both(t: TestContext, reply: (call: GrpcSeen) => GrpcReply | Promise<GrpcReply>, options: ClientOptions = {}, http = new PlantedServer([rpcOk('http')])) {
   const grpc = new GrpcServer(reply)
   const endpoint = await grpc.start()
   t.after(() => Promise.all([grpc.stop(), http.stop()]))
@@ -97,6 +99,30 @@ test('a status with no QuoteError: an HTTP status where one is meant, else no an
     assert.match(e.message, /said so/)
   })))
 })
+
+test('a refusal whose data_json is no JSON is still the refusal, without data, after one call', async (t) => {
+  const any = toBinary(AnySchema, anyPack(QuoteErrorSchema, create(QuoteErrorSchema, { code: -32074, httpStatus: 200, message: 'gone', dataJson: '{"a":' })))
+  assert.ok(any.length < 128) // so its length is one byte
+  const { grpc, carbium } = await both(t, () => ({ status: 10, details: Buffer.from([0x08, 10, 0x1a, any.length, ...any]).toString('base64') })) // google.rpc.Status: its code, that one detail
+  const e = await failure(carbium.call('swap', PARAMS.swap as never))
+  assert.deepEqual([e.kind, e.code, e.httpStatus, e.data, grpc.seen.length], ['route', -32074, 200, undefined, 1])
+})
+
+for (const [name, waitMs] of [['ends by itself soon after its one answer, the server still there', 0], ['stays for an answer that takes a while', 1500]] as const) {
+  test(`a program with nothing else to do ${name}`, async (t) => {
+    const { endpoint } = await both(t, () => new Promise((r) => setTimeout(r, waitMs, { message: empty('quote') })))
+    const code = `import { createCarbium } from '${pathToFileURL(DIST)}index.mjs'
+import { carbonQuotes } from '${pathToFileURL(DIST)}quotes.mjs'
+createCarbium({ fetch: carbonQuotes({ endpoint: '${endpoint}' }) }).quote.quote(${JSON.stringify(QUOTE)}).then((q) => console.log('slippage', q.slippageBps))`
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'], timeout: 20_000 })
+    let out = ''
+    let answeredAt = 0
+    child.stdout.on('data', (c: Buffer) => { out += c; answeredAt = performance.now() })
+    const exit = await new Promise((r) => child.on('close', (status, signal) => r(status ?? signal)))
+    assert.deepEqual([out, exit], ['slippage 0\n', 0])
+    assert.ok(performance.now() - answeredAt < 2000, `ended ${performance.now() - answeredAt} ms after its answer`)
+  })
+}
 
 const ENDS: Array<[string, GrpcReply, ClientOptions?]> = [['a connection cut mid-call', 'cut'], ['a reset with ENHANCE_YOUR_CALM', { reset: 11 }], ['a refused stream', { reset: 7 }], ['a deadline', 'hang', { timeoutMs: 300 }]]
 for (const [name, reply, options] of ENDS) {

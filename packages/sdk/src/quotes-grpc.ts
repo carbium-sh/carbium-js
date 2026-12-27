@@ -49,7 +49,13 @@ function resultOf(call: QuoteCall, a: JsonObject): JsonObject {
 /** The JSON-RPC error of a refusal. With dataCut its data was too large for a trailer: then the parts the contract names, if any. */
 function errorOf(e: QuoteError): Record<string, unknown> {
   const { code, message, reason, why, retryable } = e
-  if (!e.dataCut) return { code, message, ...(e.dataJson && { data: JSON.parse(e.dataJson) as unknown }) }
+  if (!e.dataCut) {
+    try {
+      return { code, message, data: JSON.parse(e.dataJson) as unknown }
+    } catch {
+      return { code, message } // no data, or none that can be read: the refusal stands
+    }
+  }
   const data = { ...(reason && { reason }), ...(why && { why }), ...(retryable !== undefined && { retryable }) }
   return { code, message, ...(Object.keys(data).length > 0 && { data }) }
 }
