@@ -45,6 +45,8 @@ Promise.all([import('@carbium/sdk'), $([ $kind = module ] && echo "import('@carb
   echo "$kind: $out"
   case "$out" in "transport "*ECONNREFUSED*) ;; *) echo "with the packages only the closed port may refuse"; exit 1 ;; esac
 done
+echo "--- in an app that has an older @bufbuild/protobuf"
+mkdir old && (cd old && npm init -y >/dev/null && npm install --no-audit --no-fund --loglevel=error @bufbuild/protobuf@^1.10.0 && npm install --no-audit --no-fund --loglevel=error /pkg/*.tgz) || { echo "the SDK must install beside a package it does not use there"; exit 1; }
 if [ ! -e /etc/ssl/certs/ca-certificates.crt ]; then
   echo "--- Carbon Stream without CA certificates, then with SSL_CERT_FILE"
   test -f /ca.crt || { echo "mount a CA bundle at /ca.crt"; exit 1; }
