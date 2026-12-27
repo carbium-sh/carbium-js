@@ -152,6 +152,10 @@ test('swapSponsored sends the app\'s wallet as a payer that is not repaid and re
   assert.deepEqual(told, [PAYER, false, '11939', '754475', '1520889', [opened]])
   assert.deepEqual(await swapSponsored(c.quote, { ...ask, payer: PAYER, compute_unit_price_micro_lamports: 10_000 }), answers[1])
   assert.deepEqual(sent(1), { method: 'swap', params: { ...ask, compute_unit_price_micro_lamports: 10_000, fee_payer: { key: PAYER, repaid: false } } })
+  // The call's options go along.
+  const options = { signal: new AbortController().signal }, given: unknown[] = []
+  await swapSponsored({ swap: async (_, o) => { given.push(o); return answers[0]! } }, { ...ask, payer: PAYER }, options)
+  assert.equal(given[0], options)
   // Two payers in one ask: refused here, nothing is sent.
   await assert.rejects(swapSponsored(c.quote, { ...ask, payer: PAYER, fee_payer: PAYER } as SwapSponsoredParams), { kind: 'request', message: 'fee_payer is set already: name one payer' })
   assert.equal(s.seen.length, 2)

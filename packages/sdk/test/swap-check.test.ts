@@ -482,9 +482,9 @@ const unpaid = (f: Fixture, extra: Partial<SwapCheck> = {}): SwapCheck => ({ use
 /** The same payer named as one that is repaid. */
 const paidBack = (f: Sponsored): SwapCheck => ({ user: f.user, quote: f.quote, feePayer: f.feePayer, ...asks(f) })
 /** A plain build laid out behind a payer that is not repaid: it funds the creates, and lends to the router, whose accounts end with it. */
-function wrap(f: Fixture, lend = 2_000_000n): Msg {
+function wrap(f: Fixture, lend = 2_000_000n, alone = false): Msg {
   const m = open(f)
-  addSigner(m, FEE_PAYER)
+  if (!alone) addSigner(m, FEE_PAYER)
   for (const ix of creates(m)) ix.accountIndices![0] = 0
   const system = m.staticAccounts.includes(SYSTEM) ? m.staticAccounts.indexOf(SYSTEM) : addKey(m, SYSTEM), ix = routerIx(m)
   const head = new Uint8Array(9)
@@ -509,8 +509,15 @@ test('a swap whose fee payer is not repaid: six that landed and two as served pa
       assert.ok(swapRefusals(f.transaction, nobody).includes('another signer or fee payer'), f.name)
     }
   }
-  // A build that its user pays for is not one that a payer pays for, even when no payer is named.
-  for (const f of swaps.filter((f) => !f.feePayer)) assert.ok(swapRefusals(f.transaction, { user: f.user, quote: f.quote, repaid: false }).includes('another signer or fee payer'), f.name)
+  // A build that its user signs alone is not one that a payer pays for, be nobody named or the user, and not laid out as one either.
+  for (const payer of [{}, { feePayer: meteora.user }]) {
+    const own: SwapCheck = { user: meteora.user, quote: meteora.quote, repaid: false, ...payer }, who = ['another signer or fee payer']
+    assert.deepEqual(swapRefusals(close(wrap(meteora, 2_000_000n, true)), own), who)
+    for (const transaction of [meteora.transaction, close(wrap(meteora, 2_000_000n, true))]) {
+      assert.ok(swapRefusals(transaction, own).includes(who[0]!))
+      assert.deepEqual(await balancesOf(transaction, solOut.simulation, own), who)
+    }
+  }
 })
 
 test('a swap whose fee payer is not repaid: plain builds laid out that way pass in version 0 and 1, and no build of today passes as one', () => {

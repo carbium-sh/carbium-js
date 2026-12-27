@@ -123,12 +123,14 @@ const why = [...quoteRefusals(quote, asked), ...swapRefusals(swap.transaction, c
 if (why.length) throw new Error(`not signed: ${why.join('; ')}`)
 ```
 
-A swap your app pays for, on any pair: `swapSponsored` names your app's own wallet as `payer`. It covers the network fee and
-the rent of every account the swap leaves open, and is not paid back; the user needs no SOL beyond the SOL they sell. The answer
-says what that can cost the payer: `networkFeeLamports`, `lendLamports` (what the router borrows from it inside the swap),
-`payerAccounts` (each account it opens, the user's from then on) and `payerMaxLamports`, all of it together. The payer signs
-key 0, the user key 1. Run both checks before each of them signs, with `feePayer` and `repaid: false`; `maxLamportsSpent` is
-then the most the payer may be out:
+A swap your app pays for, on any pair: `swapSponsored` names your app's own wallet as `payer`. It covers the network
+fee and the rent of every account the swap leaves open, and is not paid back; the user needs no SOL beyond the SOL
+they sell. The answer says what that can cost the payer: `networkFeeLamports`, `lendLamports` (what the router borrows
+from it inside the swap), `payerAccounts` (each token account it opens; that stays its owner's, the user or your
+integrator fee wallet) and `payerMaxLamports`, all of it together. The payer signs key 0, the user key 1. Run both
+checks before each of them signs, with `feePayer` and `repaid: false`; `maxLamportsSpent` is then the most the payer
+may be out in this one swap. A user can close an account you opened and keep its rent, so limit what you pay per user
+too:
 
 ```ts
 import { swapRefusals, swapSponsored } from '@carbium/sdk'
@@ -159,8 +161,10 @@ The SDK never retries `sendTransaction`. Quote again (never re-sign the old mess
 when `swap` answers a code that asks for a new quote (`-32095`, `-32074`, `-32081` to `-32083`, `-32096`, `-32093`).
 A `-32093` at HTTP 200 is final when its `error.data.code` is `lamports_short`, `payer_absent`, `payer_not_system` or a
 `token_*` code (the wallet cannot pay), and with `fee_payer` also `gasless_unsupported`, `gasless_not_to_sol` or a
-`gasless_payer_*` code. With `swapSponsored`, `fee_payer_short` means the payer holds too little SOL (fund it, then swap again)
-and `integrator_fee_invalid` asks for another `integrator_fee_account`; `gasless_out_short` needs a larger amount or less slippage; any other code still asks for a new
+`gasless_payer_*` code; `gasless_out_short` then needs a larger amount or less slippage. With `swapSponsored`,
+`fee_payer_short` means the payer holds less than `payerMaxLamports` and a wallet's rent minimum (fund it), or is no plain
+wallet; `integrator_fee_invalid` asks for another `integrator_fee_account`; and `gasless_out_short` means the user would keep
+some SOL but less than that minimum: on a swap from SOL, sell all of it or leave the minimum. Any other code still asks for a new
 quote. At HTTP 503 it is retried with backoff.
 
 ## Errors and retries
