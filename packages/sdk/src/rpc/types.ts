@@ -580,11 +580,21 @@ export interface SwapParams {
   /**
    * A payer on Carbium's list, for a gasless swap to SOL: it signs key 0, pays the fees and is paid back from your SOL out;
    * null means absent. Some quotes do not qualify (the service answers -32093 with the reason). Give swapRefusals and
-   * swapBalanceRefusals the same payer as feePayer before signing.
-   *
-   * `{ key, repaid: false }` names your own wallet as a payer that is not paid back: it covers the fees and the rents, on any pair.
+   * swapBalanceRefusals the same payer as feePayer before signing. A payer of your own that is not paid back: swapSponsored.
    */
-  fee_payer?: Base58 | { key: Base58; repaid: false } | null
+  fee_payer?: Base58 | null
+}
+/** What swapSponsored takes: swap's params, with your app's own wallet as payer in place of fee_payer. */
+export interface SwapSponsoredParams extends Omit<SwapParams, 'fee_payer'> {
+  /** The wallet that pays the network fee and the rents and is not paid back. It signs key 0, user_pubkey key 1. */
+  payer: Base58
+}
+/** A token account the payer of a sponsored swap opens, and the rent it puts in, a decimal string. It stays its owner's. */
+export interface SwapPayerAccount {
+  address: Base58
+  owner: Base58
+  mint: Base58
+  lamports: string
 }
 /** One unsigned transaction for the user's own wallet to sign and send; with fee_payer, the payer signs key 0 and the wallet key 1. */
 export interface Swap {
@@ -605,12 +615,25 @@ export interface Swap {
    * deadPool is left out when the reroute came from an oversized transaction, the account cap or a gasless build.
    */
   routeRerouted?: { why: string; deadPool?: Base58; quotedOut: string; reroutedOut: string; floor: string }
-  /** Only when fee_payer was sent: the payer, and the lamports it advances and the swap pays it back, as decimal strings. */
+  /** Only when a payer was named. */
   feePayer?: Base58
+  /** Only when fee_payer was sent: the lamports the payer advances and the swap pays it back, as decimal strings. */
   gaslessAdvanceLamports?: string
   gaslessReimburseLamports?: string
+  /**
+   * Only on a sponsored swap (swapSponsored), whose payer is not paid back. In lamports, as decimal strings: the network fee
+   * with its priority part, what the router borrows from the payer inside the swap, and the most the payer can be out, which
+   * is both together with the rent of every account in payerAccounts.
+   */
+  repaid?: false
+  networkFeeLamports?: string
+  lendLamports?: string
+  payerMaxLamports?: string
+  payerAccounts?: SwapPayerAccount[]
   [extra: string]: unknown
 }
+/** The answer of swapSponsored: a swap with every field that says what it can cost the payer. */
+export type SponsoredSwap = Swap & Required<Pick<Swap, 'feePayer' | 'repaid' | 'networkFeeLamports' | 'lendLamports' | 'payerMaxLamports' | 'payerAccounts'>>
 export interface PricesParams {
   mints?: Base58[]
 }

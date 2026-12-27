@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { inspect } from 'node:util'
 import { readFileSync } from 'node:fs'
-import { createCarbium, CarbiumAccount, CarbiumDca, CarbiumError as CarbiumErrorClass, CarbiumTokens, isCarbiumError, redactSecrets, VERSION, type DcaOpenRequest, type DcaPosition, type CarbiumError, type QuoteUsage, type Swap, type SwapParams } from '../dist/index.mjs'
+import { createCarbium, swapSponsored, CarbiumAccount, CarbiumDca, CarbiumError as CarbiumErrorClass, CarbiumTokens, isCarbiumError, redactSecrets, VERSION, type DcaOpenRequest, type DcaPosition, type Carbium, type CarbiumError, type QuoteApi, type QuoteUsage, type SponsoredSwap, type Swap, type SwapCheck, type SwapParams, type SwapPayerAccount, type SwapSponsoredParams, type TypedCall } from '../dist/index.mjs'
 import { PlantedServer, rpcErr, rpcOk } from './helpers/planted.ts'
 
 const KEY = 'c_serv_' + 'clients000000000000000'
@@ -132,16 +132,46 @@ test('swap sends fee_payer as given and types the gasless answer: the payer, and
   assert.deepEqual(swap, answer)
 })
 
-test('swap sends a fee payer that is not repaid as given: the object with its two fields', async (t) => {
-  const s = new PlantedServer([rpcOk({ transaction: 't' })])
+test('swapSponsored sends the app\'s wallet as a payer that is not repaid and reads back what it can cost', async (t) => {
+  const PAYER = 'cqVSBkuQq8HkkY81uuVbSJGMvV2YJ1inQawDdGjC9P8', USER = 'HA7t8N44QvoyGyLMYH7NhgiNFeVeUsYQGhtGgMPoQmKa'
+  // Two recorded answers of the exchange as the service renders them, their transactions cut: one names an account the payer opens, one none.
+  const opened: SwapPayerAccount = { address: 'DUwis9V8SX7rt8qUNQCNX8YNPpjD448XDkDs1Ubuo2zw', owner: USER, mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', lamports: '754475' }
+  const answers: SponsoredSwap[] = [
+    { transaction: 'AQ==', blockhash: 'Cvr8SMJ22TF5WtLCbJ9yHoJkj83gR419RxqCXRuRpU6R', lastValidBlockHeight: 464358718, minAmountOut: '296837', computeUnitLimit: 193889, priorityFeeLamports: '1939', rentLamports: '754475', ataCreates: 1, swapTag: 1,
+      feePayer: PAYER, repaid: false, networkFeeLamports: '11939', lendLamports: '754475', payerMaxLamports: '1520889', payerAccounts: [opened], feeSkipped: 'waived' },
+    { transaction: 'AQ==', blockhash: '7QRzYixq3d2Sw5XD3aHQjuqTE47JDns6FkFLBjMG9a8X', lastValidBlockHeight: 464358655, minAmountOut: '296951', computeUnitLimit: 222639, priorityFeeLamports: '2226', rentLamports: '754475', ataCreates: 1, txVersion: 1,
+      feePayer: PAYER, repaid: false, networkFeeLamports: '12226', lendLamports: '754475', payerMaxLamports: '766701', payerAccounts: [], feeSkipped: 'waived' },
+  ]
+  const s = new PlantedServer(answers.map(rpcOk))
   t.after(() => s.stop())
-  const c = createCarbium({ apiKey: KEY, endpoint: await s.start() })
-  const ask: SwapParams = { quote_id: '0'.repeat(32), user_pubkey: 'HA7t8N44QvoyGyLMYH7NhgiNFeVeUsYQGhtGgMPoQmKa', fee_payer: { key: 'cqVSBkuQq8HkkY81uuVbSJGMvV2YJ1inQawDdGjC9P8', repaid: false } }
-  await c.quote.swap(ask)
-  assert.deepEqual((JSON.parse(s.seen[0]!.body) as { params: unknown }).params, ask)
-  // @ts-expect-error a payer that is repaid is its key alone
-  const repaid: SwapParams = { ...ask, fee_payer: { key: 'a', repaid: true } }
-  assert.ok(repaid)
+  const c = createCarbium({ apiKey: KEY, endpoint: await s.start() }), ask = { quote_id: '0'.repeat(32), user_pubkey: USER }
+  const sent = (n: number): unknown => { const { method, params } = JSON.parse(s.seen[n]!.body) as { method: string; params: unknown }; return { method, params } }
+  const swap = await swapSponsored(c.quote, { ...ask, payer: PAYER })
+  assert.deepEqual(sent(0), { method: 'swap', params: { ...ask, fee_payer: { key: PAYER, repaid: false } } })
+  const told: [string, false, string, string, string, SwapPayerAccount[]] = [swap.feePayer, swap.repaid, swap.networkFeeLamports, swap.lendLamports, swap.payerMaxLamports, swap.payerAccounts]
+  assert.deepEqual(told, [PAYER, false, '11939', '754475', '1520889', [opened]])
+  assert.deepEqual(await swapSponsored(c.quote, { ...ask, payer: PAYER, compute_unit_price_micro_lamports: 10_000 }), answers[1])
+  assert.deepEqual(sent(1), { method: 'swap', params: { ...ask, compute_unit_price_micro_lamports: 10_000, fee_payer: { key: PAYER, repaid: false } } })
+  // Two payers in one ask: refused here, nothing is sent.
+  await assert.rejects(swapSponsored(c.quote, { ...ask, payer: PAYER, fee_payer: PAYER } as SwapSponsoredParams), { kind: 'request', message: 'fee_payer is set already: name one payer' })
+  assert.equal(s.seen.length, 2)
+})
+
+test('code written for swap before swapSponsored still compiles: its params and answer read back from the client\'s types', async () => {
+  const asked: SwapParams[] = [], payers: Array<string | null | undefined> = [], answer = {} as Swap
+  const mock: Pick<QuoteApi, 'swap'> = { swap: async (p) => { asked.push(p); payers.push(p.fee_payer); return answer } }
+  const noted: Pick<QuoteApi, 'swap'> = { swap: async (p: SwapParams) => { asked.push(p); return answer } }
+  const logged: Carbium['quote']['swap'] = async (p, options) => { payers.push(p.fee_payer?.slice(0, 4)); return mock.swap(p, options) }
+  const payerOf = (p: Parameters<Carbium['quote']['swap']>[0]): string | null | undefined => p.fee_payer
+  const paramsOf = (call: TypedCall<'swap'>): SwapParams | undefined => call.params
+  const checkOf = (check: SwapCheck): string | undefined => check.feePayer
+  const plain: (p: SwapParams) => Promise<Swap> = mock.swap
+  const ask: SwapParams = { quote_id: 'q', user_pubkey: 'u', fee_payer: 'payer' }
+  await logged(ask); await noted.swap(ask); await plain(ask)
+  assert.deepEqual([asked.length, payers, payerOf(ask), paramsOf({ method: 'swap', params: ask }), checkOf({ user: 'u', feePayer: 'payer' } as SwapCheck)], [3, ['paye', 'payer', 'payer'], 'payer', ask, 'payer'])
+  // @ts-expect-error swap takes a payer on Carbium's list; one that is not repaid goes through swapSponsored
+  const wide: SwapParams = { ...ask, fee_payer: { key: 'payer', repaid: false } }
+  assert.ok(wide)
 })
 
 test('batch: answers come back in request order, per-element errors as { ok: false }', async (t) => {

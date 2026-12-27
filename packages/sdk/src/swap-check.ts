@@ -35,12 +35,14 @@ export interface SwapCheck {
    * Only for a gasless swap: the fee payer you asked the swap for. It is key 0 and signs first, your wallet key 1. It may appear
    * only in its advance to your wallet and in your repayment, the last instruction, which may return the advance plus the
    * network fee (two signatures) and the priority fee, no more. Without it, a build with another signer is refused.
-   *
-   * For a swap whose payer is not repaid, give the object you sent as fee_payer, `{ key, repaid: false }`. The payer and the
-   * user run the same two checks, each before signing: the payer covers the fees and the rents, up to maxLamportsSpent, and
-   * the user's wallet changes by the trade alone.
    */
-  feePayer?: string | { key: string; repaid: false }
+  feePayer?: string
+  /**
+   * Only for a swap your app pays for (swapSponsored): feePayer is then a payer that is not repaid. The payer and the user run
+   * the same two checks, each before signing: the payer covers the fees and the rents, up to maxLamportsSpent, and the user's
+   * wallet changes by the trade alone.
+   */
+  repaid?: false
 }
 
 /**
@@ -87,14 +89,10 @@ const MAX_RENT = 1_000_000n
 
 /** Your wallet's key: 1 behind the fee payer you named, else 0. */
 const userAt = (check: SwapCheck): number => (check.feePayer !== undefined && check.feePayer !== check.user ? 1 : 0)
-/** The fee payer of a sponsored swap: one that is not repaid. */
-const sponsor = (check: SwapCheck): { key: string; repaid: false } | undefined => (typeof check.feePayer === 'object' ? check.feePayer : undefined)
-/** Your wallet (key u) signs and, when u is 1, the fee payer you named (key 0); both writable, nobody else. */
-const signers = (m: Message, check: SwapCheck, u: number): boolean => {
-  const s = sponsor(check)
-  return m.signatures === u + 1 && m.header[0] === u + 1 && m.header[1] === 0 && same(m.keys[u], fromBase58(check.user)) &&
-    (u === 0 || same(m.keys[0], fromBase58(s ? s.key : (check.feePayer as string)))) && (!s || (s.repaid === false && s.key !== check.user))
-}
+/** Your wallet (key u) signs and, when u is 1, the fee payer you named (key 0); both writable, nobody else. One that is not repaid has to be named. */
+const signers = (m: Message, check: SwapCheck, u: number): boolean =>
+  m.signatures === u + 1 && m.header[0] === u + 1 && m.header[1] === 0 && same(m.keys[u], fromBase58(check.user)) &&
+  (u === 0 ? check.repaid !== false : same(m.keys[0], fromBase58(check.feePayer!)))
 const mostSpent = (check: SwapCheck): bigint => BigInt(check.maxLamportsSpent ?? 10_000_000)
 
 /** A refusal that ends the parse: what follows cannot be read. */
@@ -268,7 +266,7 @@ export function swapRefusals(transaction: string, check: SwapCheck): string[] {
   try {
     const m = message(transaction)
     const key = (i: number): Uint8Array | undefined => m.keys[i] // a loaded account is not known from the bytes
-    const u = userAt(check), last = m.ixs.length - 1, s = sponsor(check), funder = s ? 0 : u, ownFee = s && check.integrator?.account === s.key ? 1 : 0
+    const u = userAt(check), last = m.ixs.length - 1, s = check.repaid === false, funder = s ? 0 : u, ownFee = s && check.integrator?.account === check.feePayer ? 1 : 0
     if (!signers(m, check, u)) why.push('another signer or fee payer')
     let limit = 1_400_000n, price = 0n, limits = 0, prices = 0, routers = 0, integratorCreates = 0, advance = 0n, advances = 0, creates = 0n, lend = 0n
     let repaid: bigint | undefined
@@ -348,7 +346,7 @@ export function swapRefusals(transaction: string, check: SwapCheck): string[] {
  * fall, and every create must name one of the two token programs, for which the RPC has to return loadedAddresses.
  */
 export async function swapBalanceRefusals(rpc: Pick<RpcApi, 'simulateTransaction'>, transaction: string, check: SwapCheck): Promise<string[]> {
-  const u = userAt(check), s = sponsor(check)
+  const u = userAt(check), s = check.repaid === false
   let m: Message
   try {
     m = message(transaction)
@@ -400,7 +398,7 @@ export async function swapBalanceRefusals(rpc: Pick<RpcApi, 'simulateTransaction
   if (inputMint !== SOL && got(inputMint) < -input) why.push(`your ${inputMint} falls by ${-got(inputMint)}, more than ${input}`)
   for (const [mint, d] of change) if (d < 0n && mint !== inputMint && mint !== SOL) why.push(`your ${mint} falls by ${-d}`)
   if (s) {
-    for (const [mint, d] of changes(s.key, BigInt(post[0]!) - BigInt(pre[0]!))) {
+    for (const [mint, d] of changes(check.feePayer!, BigInt(post[0]!) - BigInt(pre[0]!))) {
       if (d < (mint === SOL ? -mostSpent(check) : 0n)) why.push(`the fee payer's ${mint} falls by ${-d}`)
     }
   }

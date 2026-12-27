@@ -478,7 +478,9 @@ const { swaps: sponsored } = JSON.parse(readFileSync(new URL('sponsored.json', i
 const [, solOut, ownFee, coins, , curve, v1served, opens] = sponsored as [Sponsored, Sponsored, Sponsored, Sponsored, Sponsored, Sponsored, Sponsored, Sponsored]
 const asks = (f: Fixture): Partial<SwapCheck> => (f.quote.integratorFee ? { integrator: { account: f.quote.integratorFee.account, bps: f.quote.integratorFee.feeBps } } : {})
 /** The check of a swap whose fee payer is not repaid. */
-const unpaid = (f: Fixture, extra: Partial<SwapCheck> = {}): SwapCheck => ({ user: f.user, quote: f.quote, feePayer: { key: f.feePayer ?? FEE_PAYER, repaid: false }, ...asks(f), ...extra })
+const unpaid = (f: Fixture, extra: Partial<SwapCheck> = {}): SwapCheck => ({ user: f.user, quote: f.quote, feePayer: f.feePayer ?? FEE_PAYER, repaid: false, ...asks(f), ...extra })
+/** The same payer named as one that is repaid. */
+const paidBack = (f: Sponsored): SwapCheck => ({ user: f.user, quote: f.quote, feePayer: f.feePayer, ...asks(f) })
 /** A plain build laid out behind a payer that is not repaid: it funds the creates, and lends to the router, whose accounts end with it. */
 function wrap(f: Fixture, lend = 2_000_000n): Msg {
   const m = open(f)
@@ -502,9 +504,13 @@ test('a swap whose fee payer is not repaid: six that landed and two as served pa
     assert.deepEqual(swapRefusals(f.transaction, unpaid(f)), [], f.name)
     assert.deepEqual(await balancesOf(f.transaction, f.simulation, unpaid(f)), [], f.name)
     // Named as a payer that is repaid, or not named, the same build is refused.
-    assert.ok(swapRefusals(f.transaction, unpaid(f, { feePayer: f.feePayer })).includes('no repayment of the fee payer last'), f.name)
-    assert.ok(swapRefusals(f.transaction, { user: f.user, quote: f.quote }).includes('another signer or fee payer'), f.name)
+    assert.ok(swapRefusals(f.transaction, paidBack(f)).includes('no repayment of the fee payer last'), f.name)
+    for (const nobody of [{ user: f.user, quote: f.quote }, { user: f.user, quote: f.quote, repaid: false as const }]) {
+      assert.ok(swapRefusals(f.transaction, nobody).includes('another signer or fee payer'), f.name)
+    }
   }
+  // A build that its user pays for is not one that a payer pays for, even when no payer is named.
+  for (const f of swaps.filter((f) => !f.feePayer)) assert.ok(swapRefusals(f.transaction, { user: f.user, quote: f.quote, repaid: false }).includes('another signer or fee payer'), f.name)
 })
 
 test('a swap whose fee payer is not repaid: plain builds laid out that way pass in version 0 and 1, and no build of today passes as one', () => {
@@ -521,7 +527,7 @@ test('a tampered swap whose fee payer is not repaid is refused, each change for 
   const PUMP = '62qc2CNXwrYqQScmEdiZFFAnJR262PxWEuNQtxfafNgV' // a fee recipient of pump.fun
   const need = /an instruction a swap does not need/, payerIn = /the fee payer in instruction \d/, who = /another signer or fee payer/, end = /does not end with the fee payer and the System program/
   const put = (m: Msg, key: string, accountIndices: number[], data: number[], at = 0): void => { const programAddressIndex = addKey(m, key); m.instructions.splice(at, 0, { programAddressIndex, accountIndices, data: Uint8Array.from(data) }) }
-  const own = { integrator: { ...integrator, account: opens.feePayer } }, notRepaid = (key: string, repaid: boolean): Partial<SwapCheck> => ({ feePayer: { key, repaid } as { key: string; repaid: false } })
+  const own = { integrator: { ...integrator, account: opens.feePayer } }, userPays = { feePayer: opens.user }
   const owner = (key: string) => (m: Msg): void => { const at = addKey(m, key); creates(m)[0]!.accountIndices![2] = at }
   // The service's own figures for opens: a priority fee of 1,939, a network fee of 11,939 and a lend of 754,475; then 1,000,000 of rent.
   const fee = 1_939n, total = 11_939n + 754_475n + 1_000_000n, v1fee = BigInt(open(v1usdc).configValues![0]!.value)
@@ -532,8 +538,7 @@ test('a tampered swap whose fee payer is not repaid is refused, each change for 
     ['another payer at key 0', opens, (m) => { m.staticAccounts[0] = ATTACKER }, who],
     ['another wallet at key 1', opens, (m) => { m.staticAccounts[1] = ATTACKER }, who],
     ['the user a read-only signer', opens, (m) => { m.header.numReadonlySignerAccounts = 1 }, who],
-    ['a payer said to be repaid', opens, () => {}, who, notRepaid(opens.feePayer, true)],
-    ['the user as the payer', opens, (m) => { m.staticAccounts[0] = opens.user }, who, notRepaid(opens.user, false)],
+    ['the user as the payer', opens, (m) => { m.staticAccounts[0] = opens.user }, who, userPays],
     ['a System transfer from the payer', opens, (m) => { m.instructions.unshift(transfer(m, 0, 1, 1n)) }, payerIn],
     ['a repayment last', opens, (m) => { m.instructions.push(transfer(m, 1, 0, 1n)) }, payerIn],
     ['a System transfer from the user', opens, (m) => { const at = addKey(m, ATTACKER); m.instructions.unshift(transfer(m, 1, at, 1n)) }, need],
@@ -613,7 +618,7 @@ test('a swap whose fee payer is not repaid, by its balances: the user moves by t
   assert.deepEqual(await balancesOf(solOut.transaction, moved(solOut, 1, min), unpaid(solOut)), [])
   const short = moved(solOut, 1, min - solOut.simulation.fee)
   assert.deepEqual(await balancesOf(solOut.transaction, short, unpaid(solOut)), [`your SOL changes by ${min - solOut.simulation.fee} lamports, under ${min}`])
-  assert.deepEqual(await balancesOf(solOut.transaction, short, unpaid(solOut, { feePayer: solOut.feePayer })), [], 'a payer that is repaid: the fee is set aside')
+  assert.deepEqual(await balancesOf(solOut.transaction, short, paidBack(solOut)), [], 'a payer that is repaid: the fee is set aside')
   // An account opened beside the swap is no rent of the user's.
   const beside = moved(solOut, 1, min - 500_000)
   beside.preBalances.push(0)
