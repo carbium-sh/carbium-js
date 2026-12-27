@@ -58,6 +58,22 @@ function quoteCall(body: unknown): QuoteCall | undefined {
   return fits ? { id, method: method as QuoteCall['method'], params: given as Record<string, unknown> } : undefined
 }
 
+/** One connection per endpoint for the whole process, so a client made per request opens no more; the key goes with each call. */
+const callers = new Map<string, Promise<QuoteCaller>>()
+
+function callerOf(endpoint: string): Promise<QuoteCaller> {
+  let caller = callers.get(endpoint)
+  if (!caller) {
+    caller = import('./quotes-grpc.ts').then((grpc) => grpc.connect(endpoint)).catch((cause: unknown) => {
+      callers.delete(endpoint) // the next call loads again
+      if ((cause as { syscall?: string }).syscall) throw cause // a file error, too many open files say: no answer, to be tried again
+      throw new CarbiumError({ kind: 'request', message: 'carbonQuotes() needs three packages beside the SDK: npm install @connectrpc/connect@^2.4.2 @connectrpc/connect-node@^2.4.2 @bufbuild/protobuf@^2.17.0', cause })
+    })
+    callers.set(endpoint, caller)
+  }
+  return caller
+}
+
 /**
  * A `fetch` for createCarbium that sends quote, swap, prices and health over gRPC, on one connection it keeps open, and
  * every other call as before: `createCarbium({ apiKey, fetch: carbonQuotes() })`. Answers, errors and retries stay the
@@ -66,21 +82,14 @@ function quoteCall(body: unknown): QuoteCall | undefined {
 export function carbonQuotes(options: CarbonQuotesOptions = {}): typeof fetch {
   const endpoint = options.endpoint ?? DEFAULT_ENDPOINT
   checkEndpoint(endpoint)
-  let caller: Promise<QuoteCaller> | undefined
   return async (input, init) => {
     const url = String(input)
     // with no endpoint given, a key goes only where it was going: a client on another endpoint keeps it there
     const ours = options.endpoint !== undefined || (URL.canParse(url) && new URL(url).origin === DOOR)
     const call = ours ? quoteCall(init?.body) : undefined
     if (!call) return (options.fetch ?? globalThis.fetch)(input, init)
-    caller ??= import('./quotes-grpc.ts').then(
-      (grpc) => grpc.connect(endpoint),
-      (cause: unknown) => {
-        throw new CarbiumError({ kind: 'request', message: 'carbonQuotes() needs three packages beside the SDK: npm install @connectrpc/connect @connectrpc/connect-node @bufbuild/protobuf', cause })
-      },
-    )
     try {
-      return await (await caller)(call, new Headers(init?.headers), init?.signal ?? undefined)
+      return await (await callerOf(endpoint))(call, new Headers(init?.headers), init?.signal ?? undefined)
     } catch (error) {
       if (init?.signal?.aborted) throw init.signal.reason // as fetch does, not the gRPC library's own error
       throw error

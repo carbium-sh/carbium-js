@@ -266,7 +266,11 @@ carrying the thrown error as its `cause`. Fields the service refuses (`tokenAcco
 ## Carbon Quotes (quotes over gRPC, Node only)
 
 `quote`, `swap`, `prices` and `health` over one open gRPC connection to `services.carbium.sh:2053`, with the same key and
-limits. Install three packages beside the SDK: `npm install @connectrpc/connect @connectrpc/connect-node @bufbuild/protobuf`.
+limits. Install three packages beside the SDK:
+
+```sh
+npm install @connectrpc/connect@^2.4.2 @connectrpc/connect-node@^2.4.2 @bufbuild/protobuf@^2.17.0
+```
 
 ```ts
 import { carbonQuotes } from '@carbium/sdk/quotes'
@@ -276,7 +280,7 @@ const carbium = createCarbium({ apiKey, fetch: carbonQuotes() })
 const quote = await carbium.quote.quote({ src_mint: SOL, dst_mint: USDC, amount_in: '100000000', slippage_bps: 50 })
 ```
 
-Nothing else changes: the same methods, params, answers, errors and retries. Every other call, and a quote call with a
+All clients of a process share one connection per endpoint. Nothing else changes: the same methods, params, answers, errors and retries. Every other call, and a quote call with a
 param the gRPC contract does not know, goes over HTTP as before. Pass `carbonQuotes({ fetch })` to keep a `fetch` of your
 own for those. A client with an `endpoint` of its own stays on it: give `carbonQuotes({ endpoint })` a gRPC endpoint too.
 The contract is [quotes.proto](https://carbium.sh/proto/carbium/quotes/v1/quotes.proto).

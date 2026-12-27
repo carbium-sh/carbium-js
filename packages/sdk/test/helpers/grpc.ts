@@ -26,12 +26,14 @@ export class GrpcServer {
   cancelled = 0
   /** HTTP/2 pings the client sent. */
   pings = 0
-  readonly #server: Http2Server = createServer()
+  readonly #server: Http2Server
   readonly #sessions = new Set<ServerHttp2Session>()
   readonly #reply: (call: GrpcSeen) => GrpcReply | Promise<GrpcReply>
 
-  constructor(reply: (call: GrpcSeen) => GrpcReply | Promise<GrpcReply>) {
+  /** streams: how many calls at once a connection may hold. */
+  constructor(reply: (call: GrpcSeen) => GrpcReply | Promise<GrpcReply>, streams = 100) {
     this.#reply = reply
+    this.#server = createServer({ settings: { maxConcurrentStreams: streams } })
     let connections = 0
     this.#server.on('session', (session) => {
       const connection = ++connections

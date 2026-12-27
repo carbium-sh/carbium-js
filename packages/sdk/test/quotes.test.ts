@@ -2,7 +2,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -194,15 +194,26 @@ test("a user's cancel ends one call with the user's own reason", async (t) => {
   assert.equal(grpc.seen.length, 1)
 })
 
-test('key and client name go along as metadata, no other header does, on one connection for all calls; without a key none goes', async (t) => {
+test('key and client name go along as metadata, no other header does, without a key none goes; every client of the process shares the one connection', async (t) => {
   const { grpc, carbium, endpoint } = await both(t, () => health)
   await carbium.quote.health()
   await Promise.all([carbium.quote.health(), carbium.quote.health()])
   await createCarbium({ fetch: carbonQuotes({ endpoint }) }).quote.health()
   assert.deepEqual(grpc.seen.map((c) => c.headers['x-api-key']), [KEY, KEY, KEY, undefined])
-  assert.deepEqual(grpc.seen.map((c) => c.connection), [1, 1, 1, 2])
+  assert.deepEqual(grpc.seen.map((c) => c.connection), [1, 1, 1, 1])
   assert.match(String(grpc.seen[0]?.headers['solana-client']), /^js\/@carbium\/sdk@/)
   assert.equal(grpc.seen[0]?.headers['content-type'], 'application/grpc+proto')
+})
+
+test('200 calls at once where a connection takes 32: all come back, on one connection, the first ones and later ones', async (t) => {
+  const grpc = new GrpcServer(async () => (await new Promise((r) => setTimeout(r, 20)), health), 32)
+  const endpoint = await grpc.start()
+  t.after(() => grpc.stop())
+  for (const _ of ['a new connection', 'an open one']) {
+    const answers = await Promise.all(Array.from({ length: 200 }, () => createCarbium({ fetch: carbonQuotes({ endpoint }) }).quote.health()))
+    assert.ok(answers.every((a) => a.ok))
+  }
+  assert.deepEqual([...new Set(grpc.seen.map((c) => c.connection))], [1])
 })
 
 test('other methods go over HTTP untouched; a client on an endpoint of its own keeps its calls and its key there', async (t) => {
@@ -250,7 +261,31 @@ test('without the gRPC packages the SDK works, the entry loads, and the first qu
   assert.equal(await carbium.rpc.getSlot(), 7)
   const e = await failure(carbium.quote.health())
   assert.equal(e.kind, 'request')
-  assert.match(e.message, /npm install @connectrpc\/connect @connectrpc\/connect-node @bufbuild\/protobuf/)
+  assert.ok(e.message.endsWith('npm install @connectrpc/connect@^2.4.2 @connectrpc/connect-node@^2.4.2 @bufbuild/protobuf@^2.17.0'), e.message)
+})
+
+test('a file error while the packages load is no answer, not a missing package: the next attempt loads them', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'carbium-quotes-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  cpSync(DIST, dir, { recursive: true })
+  symlinkSync(fileURLToPath(new URL('../node_modules', import.meta.url)), join(dir, 'node_modules'))
+  const file = join(dir, readdirSync(dir).find((f) => /^quotes-grpc-.*\.mjs$/.test(f)) ?? '')
+  chmodSync(file, 0)
+  const { grpc, endpoint } = await both(t, () => health)
+  const quotes = (await import(pathToFileURL(join(dir, 'quotes.mjs')).href)) as typeof import('../dist/quotes.mjs')
+  const carbium = createCarbium({ fetch: quotes.carbonQuotes({ endpoint }) })
+  const e = await failure(carbium.call('health', undefined, { retry: false }))
+  assert.deepEqual([e.kind, (e.cause as NodeJS.ErrnoException).code], ['transport', 'EACCES'])
+  // Node 22.12 itself keeps a failed load for good: a probe says whether this one loads a file again
+  const probe = join(dir, 'probe.mjs')
+  writeFileSync(probe, '', { mode: 0 })
+  const loads = (): Promise<boolean> => import(pathToFileURL(probe).href).then(() => true, () => false)
+  assert.equal(await loads(), false)
+  chmodSync(probe, 0o644)
+  if (!(await loads())) return t.diagnostic(`Node ${process.version} does not load a file again`)
+  let waits = 0
+  assert.ok(await carbium.call('health', undefined, { retry: { random: () => (waits++, chmodSync(file, 0o644), 0) } }))
+  assert.deepEqual([waits, grpc.seen.length], [1, 1])
 })
 
 test('a browser bundle of @carbium/sdk/quotes holds none of the gRPC packages, and carbonQuotes says why it cannot run', async () => {
