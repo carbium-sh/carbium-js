@@ -67,7 +67,7 @@ export function checkCost(method: string, params: unknown[], confirm: boolean): 
       return { params: p }
     }
     case 'getTransactionsForAddress': {
-      // limit is capped (10 full, else 100), so a walk holds at most 101 credits (a token filter at limit 100) and needs no confirm_cost.
+      // limit is capped (10 full, else 100), so a walk holds at most 101 credits (tokenTransfer at limit 100) and needs no confirm_cost.
       const cfg = obj(p[1])
       const cap = cfg['transactionDetails'] === 'full' ? 10 : 100
       p[1] = { ...cfg, limit: rows(cfg['limit'], cap, Math.min(20, cap)) }

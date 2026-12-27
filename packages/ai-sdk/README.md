@@ -101,7 +101,9 @@ Pass the tools to `convertToModelMessages` as well as to `streamText`. When you 
 of a built transaction. Without them, the whole transaction goes back into the prompt on every later turn.
 Ask the user before anything is built. On ai 7, `toolApproval` holds `buildTransaction` until the user agrees. It does not
 ask by itself: your chat page shows the request (a tool part in the state `approval-requested`) and answers it with
-`addToolApprovalResponse` from `useChat`.
+`addToolApprovalResponse` from `useChat`. Give `useChat` the option
+`sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses`, from `ai`: without it the answer stays in the
+page and nothing is built.
 
 ```ts
 import { convertToModelMessages, createUIMessageStreamResponse, isStepCount, streamText, toUIMessageStream, type UIMessage } from 'ai'

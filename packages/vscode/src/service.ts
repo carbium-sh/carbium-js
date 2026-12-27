@@ -36,7 +36,7 @@ export function costQuestion(method: string, params: unknown): string | undefine
     case 'getBlock': // with no transactionDetails, or null, the service answers the full block
       return checkCost(method, [p[0], { ...config, transactionDetails: config['transactionDetails'] ?? 'full' }], false).refused && 'A full getBlock costs 10 credits and the answer can be many megabytes. "transactionDetails": "signatures" is far smaller.'
     case 'getTransactionsForAddress':
-      return config['transactionDetails'] === 'full' || config['sortOrder'] === 'asc' || Object.keys(object(config['filters'])).length ? 'With full details, ascending order or a filter, getTransactionsForAddress costs 1 credit for each page it reads and 1 for each transaction it fetches: up to 1,025 at "limit" 1000. A lower "limit" costs less.' : undefined
+      return config['transactionDetails'] === 'full' || config['sortOrder'] === 'asc' || Object.keys(object(config['filters'])).some((f) => f !== 'tokenAccounts') ? 'With full details, ascending order or a filter other than tokenAccounts, getTransactionsForAddress costs 1 credit for each page it reads and 1 for each transaction it fetches: up to 1,025 at "limit" 1000. A lower "limit" costs less.' : undefined
     case 'getProgramAccounts':
       return Array.isArray(config['filters']) && config['filters'].length ? undefined : 'getProgramAccounts with no filters costs 10 credits and can answer up to 10,000 accounts. Filters keep the answer small.'
     case 'blockSubscribe':

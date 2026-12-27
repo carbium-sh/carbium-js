@@ -113,11 +113,11 @@ test('a costly request asks first, a cheap one does not', () => {
     ['getTokenAccountsByOwner', [SOL, { programId: USDC }]], ['getTokenAccountsByDelegate', [SOL, { programId: USDC }]],
     ['getBlock', [1]], ['getBlock', [1, { transactionDetails: 'full' }]],
     ['getBlock', [1, { transactionDetails: null }]], ['getProgramAccounts', [SOL]], ['getProgramAccounts', [SOL, { filters: [] }]],
-    ['getTransactionsForAddress', [SOL, { limit: 10, transactionDetails: 'full' }]], ['getTransactionsForAddress', [SOL, { limit: 100, filters: { tokenAccounts: 'balanceChanged' } }]], ['getTransactionsForAddress', [SOL, { limit: 100, sortOrder: 'asc', filters: { slot: { gte: 1 } } }]],
+    ['getTransactionsForAddress', [SOL, { limit: 10, transactionDetails: 'full' }]], ['getTransactionsForAddress', [SOL, { filters: { tokenTransfer: { mint: USDC } } }]], ['getTransactionsForAddress', [SOL, { limit: 10, transactionDetails: 'full', filters: { tokenAccounts: 'balanceChanged' } }]], ['getTransactionsForAddress', [SOL, { filters: { tokenAccounts: 'balanceChanged', slot: { gte: 1 } } }]], ['getTransactionsForAddress', [SOL, { limit: 100, sortOrder: 'asc', filters: { slot: { gte: 1 } } }]],
     ['blockSubscribe', ['all']], ['logsSubscribe', ['all']], ['logsSubscribe', ['allWithVotes']], ['programSubscribe', [SOL]], ['programSubscribe', [SOL, { filters: [] }]],
   ] as const) assert.ok(ask(method, params), `${method} ${JSON.stringify(params)}`)
   for (const [method, params] of [
-    ['getTokenAccountsByOwner', [SOL, { mint: USDC }]], ['getBlock', [1, { transactionDetails: 'signatures' }]], ['getTransactionsForAddress', [SOL]], ['getTransactionsForAddress', [SOL, { limit: 1000, sortOrder: 'desc' }]], ['getProgramAccounts', [SOL, { filters: [{ dataSize: 165 }] }]],
+    ['getTokenAccountsByOwner', [SOL, { mint: USDC }]], ['getBlock', [1, { transactionDetails: 'signatures' }]], ['getTransactionsForAddress', [SOL]], ['getTransactionsForAddress', [SOL, { limit: 1000, sortOrder: 'desc' }]], ['getTransactionsForAddress', [SOL, { filters: { tokenAccounts: 'balanceChanged' } }]], ['getProgramAccounts', [SOL, { filters: [{ dataSize: 165 }] }]],
     ['logsSubscribe', [{ mentions: [SOL] }]], ['programSubscribe', [SOL, { filters: [{ dataSize: 165 }] }]], ['slotSubscribe', []], ['getSlot', undefined], ['quote', {}],
   ] as const) assert.ok(!ask(method, params), `${method} ${JSON.stringify(params)}`)
 })

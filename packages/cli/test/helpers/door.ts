@@ -17,6 +17,8 @@ export interface CliDoorOptions extends DoorOptions {
   emptyTerms?: boolean
   /** The wallet sign-in's verify step is refused as the service refuses a used nonce or a bad signature: 401. */
   walletRefused?: boolean
+  /** POST /v1/keys is refused as the service refuses a key whose access was lowered after we read it: 403. */
+  writeRefused?: boolean
   /** GET /v1/keys lists one key, revoked: the account holds no live service key. */
   noLiveKey?: boolean
   /** GET /v1/keys lists key 1 with one allowlist entry, 203.0.113.7. */
@@ -62,6 +64,7 @@ export class CliDoor {
   #route(req: Seen): Reply | undefined {
     const p = new URL(req.url, 'http://x').pathname
     if (p.startsWith('/v1/') && String(req.headers['authorization'] ?? '').includes('REVOKED')) return { status: 401, body: { error: 'unauthorized', message: 'authentication required' } }
+    if (p === '/v1/keys' && req.method === 'POST' && this.#o.writeRefused) return { status: 403, body: { error: 'forbidden', message: 'this key is read only' } }
     if (p === '/v1/terms' && this.#o.emptyTerms) return { status: 200, body: { version: '', url: '' } }
     if (p === '/v1/keys' && req.method === 'GET' && this.#o.oneAllowed) return { status: 200, body: [{ key_id: 1, prefix: 'c_serv_AbCd', name: 'default', tier: 'free', scope: ['rpc'], status: 'active', per_method_caps: [], max_connections: null, max_inflight: null, ip_allow: ['203.0.113.7'], created_at: 'x', rotated_at: null, revoked_at: null }] }
     if (p === '/v1/keys' && req.method === 'GET' && this.#o.noLiveKey) return { status: 200, body: [{ key_id: 1, prefix: 'c_serv_AbCd', name: 'old', tier: 'free', scope: ['rpc'], status: 'revoked', per_method_caps: [], max_connections: null, max_inflight: null, ip_allow: [], created_at: 'x', rotated_at: null, revoked_at: 'x' }] }
