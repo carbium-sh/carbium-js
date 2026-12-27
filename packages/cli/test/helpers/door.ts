@@ -152,20 +152,28 @@ export class FakeSocket {
   }
 }
 
-/** An h2c gRPC server that answers every call with one status, for example 16 UNAUTHENTICATED; given an update, Subscribe sends that one slot update first and the status as trailers. */
+/** An h2c gRPC server that answers every call with one status, for example 16 UNAUTHENTICATED; given an update, Subscribe sends that one slot update first and the status as trailers. Given 'transactions', it sends what the request's transaction filter selects from three of them. */
 export class FakeStream {
   /** The gRPC paths called, and whether an x-token came with each. */
   readonly seen: Array<{ path: string; token: boolean }> = []
   readonly #server = createH2()
 
-  constructor(status: number, message: string, update?: { slot: number; createdAt: Date }) {
+  constructor(status: number, message: string, update?: { slot: number; createdAt: Date } | 'transactions') {
     this.#server.on('stream', (s, h) => {
       this.seen.push({ path: String(h[':path']), token: typeof h['x-token'] === 'string' })
-      const trailers = { 'grpc-status': String(status), 'grpc-message': message }
+      let trailers = { 'grpc-status': String(status), 'grpc-message': message }
       if (!update || h[':path'] !== '/geyser.Geyser/Subscribe') return void s.respond({ ':status': 200, 'content-type': 'application/grpc', ...trailers }, { endStream: true })
       s.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true })
       s.on('wantTrailers', () => s.sendTrailers(trailers))
-      s.end(slotUpdate(update))
+      if (update !== 'transactions') return void s.end(slotUpdate(update))
+      let got = Buffer.alloc(0)
+      s.on('data', (d: Buffer) => {
+        got = Buffer.concat([got, d])
+        if (s.writableEnded || got.length < 5 || got.length < 5 + got.readUInt32BE(1)) return
+        const sent = selected(got.subarray(5, 5 + got.readUInt32BE(1)))
+        if (!sent) trailers = { 'grpc-status': '7', 'grpc-message': 'filter not covered' }
+        s.end(sent)
+      })
     })
   }
 
@@ -185,13 +193,50 @@ const varint = (n: number): number[] => {
 }
 const field = (tag: number, bytes: number[]): number[] => [tag, ...varint(bytes.length), ...bytes]
 
-/** One gRPC frame holding a SubscribeUpdate (geyser.proto): filters ['cli'] (1), slot (3) {slot, parent}, created_at (11) {seconds, nanos}. */
-function slotUpdate(u: { slot: number; createdAt: Date }): Buffer {
-  const ms = u.createdAt.getTime()
-  const msg = Buffer.from([...field(0x0a, [...Buffer.from('cli')]), ...field(0x1a, [0x08, ...varint(u.slot), 0x10, ...varint(u.slot - 1)]), ...field(0x5a, [0x08, ...varint(Math.floor(ms / 1000)), 0x10, ...varint((ms % 1000) * 1e6)])])
+/** One gRPC frame holding a SubscribeUpdate (geyser.proto): filters ['cli'] (1), the given field, created_at (11) {seconds, nanos}. */
+function frame(update: number[], createdAt: Date): Buffer {
+  const ms = createdAt.getTime()
+  const msg = Buffer.from([...field(0x0a, [...Buffer.from('cli')]), ...update, ...field(0x5a, [0x08, ...varint(Math.floor(ms / 1000)), 0x10, ...varint((ms % 1000) * 1e6)])])
   const head = Buffer.alloc(5)
   head.writeUInt32BE(msg.length, 1)
   return Buffer.concat([head, msg])
+}
+/** slot (3) {slot, parent} */
+const slotUpdate = (u: { slot: number; createdAt: Date }): Buffer => frame(field(0x1a, [0x08, ...varint(u.slot), 0x10, ...varint(u.slot - 1)]), u.createdAt)
+
+/** A protobuf message's fields by number: a varint as a number, a length-delimited one as its bytes; the last one wins. */
+function fields(b: Buffer): Map<number, number | Buffer> {
+  const out = new Map<number, number | Buffer>()
+  let i = 0
+  const read = (): number => {
+    let n = 0
+    for (let f = 1; ; f *= 128) {
+      const c = b[i++] as number
+      n += (c & 127) * f
+      if (c < 128) return n
+    }
+  }
+  while (i < b.length) {
+    const tag = read()
+    const n = read()
+    out.set(tag >> 3, (tag & 7) === 2 ? b.subarray(i, (i += n)) : n)
+  }
+  return out
+}
+
+/**
+ * What a Yellowstone server sends for the request's transactions (3) or transactions_status (10) filter from three transactions,
+ * slot 101 succeeded, 102 failed and 103 a vote: a filter field left out takes both kinds, true only that kind, false only the
+ * other. Undefined where Carbon Stream refuses: no account (3, 6), and a status filter or neither vote (1) nor failed (2).
+ */
+function selected(request: Buffer): Buffer | undefined {
+  const kinds = fields(request)
+  const status = kinds.has(10)
+  const f = fields(fields(kinds.get(status ? 10 : 3) as Buffer).get(2) as Buffer)
+  if (!f.has(3) && !f.has(6) && (status || (!f.has(1) && !f.has(2)))) return undefined
+  const picked = [[101, 0, 0], [102, 1, 0], [103, 0, 1]].filter(([, failed, vote]) => (f.get(1) ?? vote) === vote && (f.get(2) ?? failed) === failed)
+  const signature = field(status ? 0x12 : 0x0a, Array(64).fill(7))
+  return Buffer.concat(picked.map(([slot]) => frame(status ? field(0x52, [0x08, slot as number, ...signature]) : field(0x22, [...field(0x0a, signature), 0x10, slot as number]), new Date(0))))
 }
 
 /** A local URL nothing listens on. */

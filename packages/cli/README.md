@@ -141,7 +141,8 @@ profile; a key typed on the command line is refused.
 
 `stream tail` and the `stream` calls need the native Yellowstone client beside the CLI (`npm install -g
 @triton-one/yellowstone-grpc`, from npm, for linux-x64 and darwin only) and a plan with Carbon Stream. A standalone
-binary has no Carbon Stream. On FREE use `ws tail`. The stream client uses the system's CA certificates, not the ones
+binary has no Carbon Stream. On FREE use `ws tail`. The `--tx-` filters show successful transactions; `--failed` adds
+the failed ones. The stream client uses the system's CA certificates, not the ones
 Node bundles, so on a slim image such as `node:24-slim` install the `ca-certificates` package or set `SSL_CERT_FILE` to
 a CA bundle.
 
