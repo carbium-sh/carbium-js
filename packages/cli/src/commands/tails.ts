@@ -100,7 +100,7 @@ register([
       'tx-exclude': { type: 'string', value: '<pubkeys>', help: 'transactions that include none of these accounts' },
       'tx-status': { type: 'boolean', help: 'transaction statuses instead of full transactions' },
       vote: { type: 'boolean', help: 'vote transactions: accepted, but since Alpenglow blocks carry none' },
-      failed: { type: 'boolean', help: 'include failed transactions' },
+      failed: { type: 'boolean', help: 'failed transactions too; without it only successful ones' },
       slots: { type: 'boolean', help: 'slot updates' },
       'blocks-meta': { type: 'boolean', help: 'block metadata' },
       blocks: { type: 'boolean', help: 'whole blocks for --tx-include accounts (heavy)' },
@@ -120,9 +120,14 @@ register([
       const filters: import('@carbium/sdk/stream').StreamFilters = {}
       if (accounts.length || owners.length) filters.accounts = { cli: { account: accounts, owner: owners, filters: [], nonemptyTxnSignature: false } }
       if (include.length || required.length || exclude.length) {
-        const f = { accountInclude: include, accountRequired: required, accountExclude: exclude, vote: ctx.bool('vote'), failed: ctx.bool('failed') }
-        if (ctx.bool('tx-status')) filters.transactionsStatus = { cli: f }
-        else filters.transactions = { cli: f }
+        // --failed and --vote add to the tail: true would select only those, so a set flag leaves its field out. A filter that names no account is refused with both left out; there vote stays false, since blocks carry no votes.
+        const named = include.length + required.length > 0
+        const failed = ctx.bool('failed')
+        const vote = ctx.bool('vote') && (!failed || named)
+        const f = { accountInclude: include, accountRequired: required, accountExclude: exclude, ...(vote ? {} : { vote: false }), ...(failed ? {} : { failed: false }) }
+        if (!ctx.bool('tx-status')) filters.transactions = { cli: f }
+        else if (named) filters.transactionsStatus = { cli: f }
+        else throw new CliError(EXIT.usage, '--tx-status needs --tx-include or --tx-required: a status stream names an account')
       }
       if (ctx.bool('slots')) filters.slots = { cli: { filterByCommitment: true } }
       if (ctx.bool('blocks-meta')) filters.blocksMeta = { cli: {} }

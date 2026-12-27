@@ -13,7 +13,7 @@ with --sums.
 The schemas are downloaded from a pinned winget-cli commit, or read from SCHEMA_DIR (the same files saved beforehand),
 and refused unless their SHA-256 matches its pin. Needs python3-jsonschema and python3-yaml. Exit 1 on any problem.
 """
-import argparse, hashlib, json, os, re, sys, urllib.request
+import argparse, hashlib, json, os, re, sys, time, urllib.request
 import jsonschema, yaml
 
 SCHEMA = 'https://raw.githubusercontent.com/microsoft/winget-cli/d9acda871de78385492753450218694d54cd1078/schemas/JSON/manifests/v1.28.0/manifest.{}.1.28.0.json'
@@ -27,13 +27,20 @@ problems = []
 
 def bad(where, msg): problems.append(f'{where}: {msg}')
 
+def get(url):  # GitHub's raw host answers 503 for a moment when it is full: five tries in about 40 s
+    for wait in (2, 5, 10, 20, 0):
+        try: return urllib.request.urlopen(url, timeout=60).read()
+        except OSError as e:  # an HTTPError is one too
+            if not wait or 400 <= getattr(e, 'code', 500) < 500 and e.code != 429: raise
+            time.sleep(wait)
+
 def schemas(folder):
     out = {}
     for kind, pin in PINS.items():
         name = f'manifest.{kind}.1.28.0.json'
         if folder:
             with open(os.path.join(folder, name), 'rb') as f: body = f.read()
-        else: body = urllib.request.urlopen(SCHEMA.format(kind), timeout=60).read()
+        else: body = get(SCHEMA.format(kind))
         if hashlib.sha256(body).hexdigest() != pin: sys.exit(f'{name}: SHA-256 differs from the pin')
         out[kind] = jsonschema.Draft7Validator(json.loads(body), format_checker=jsonschema.FormatChecker())
     return out

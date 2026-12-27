@@ -363,6 +363,31 @@ test('stream tail prints an update as one JSON line whose createdAt is the ISO t
   noKey(r, 'stream tail one update')
 })
 
+test('stream tail --failed and --vote add transactions to the tail (--failed showed only failed ones, --vote none at all)', async (t) => {
+  const g = new FakeStream(16, 'end of the test', 'transactions')
+  const url = await g.start()
+  t.after(() => g.stop())
+  const run = runner(await closedUrl(), home())
+  const slots = async (...args: string[]): Promise<number[]> => {
+    const r = await run(['stream', 'tail', ...args, '--stream-url', url], ENV, undefined, 20_000)
+    assert.match(r.stderr, /end of the test/, args.join(' '))
+    return r.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<'transaction' | 'transactionStatus', { slot: string } | undefined>).map((u) => Number((u.transaction ?? u.transactionStatus)?.slot))
+  }
+  const W = 'HA7t8N44QvoyGyLMYH7NhgiNFeVeUsYQGhtGgMPoQmKa'
+  for (const by of [['--tx-include', W], ['--tx-required', W], ['--tx-exclude', W], ['--tx-include', W, '--tx-status'], ['--tx-required', W, '--tx-status']]) {
+    assert.deepEqual(await slots(...by), [101], by.join(' '))
+    assert.deepEqual(await slots(...by, '--failed'), [101, 102], `${by.join(' ')} --failed`)
+    assert.deepEqual(await slots(...by, '--vote'), [101, 103], `${by.join(' ')} --vote`)
+    // naming no account, the filter keeps vote false: the service refuses it with both left out
+    assert.deepEqual(await slots(...by, '--failed', '--vote'), by[0] === '--tx-exclude' ? [101, 102] : [101, 102, 103], `${by.join(' ')} --failed --vote`)
+  }
+  const opened = g.seen.length
+  const status = await run(['stream', 'tail', '--tx-exclude', W, '--tx-status', '--stream-url', url], ENV, undefined, 20_000)
+  assert.equal(status.status, 2, status.stderr)
+  assert.match(status.stderr, /--tx-status needs --tx-include or --tx-required/)
+  assert.equal(g.seen.length, opened, 'refused before the call')
+})
+
 test('the stream unary calls map a refused key to exit 3 and credits to exit 4, like the tail', async (t) => {
   const run = runner(await closedUrl(), home())
   for (const [status, message, exit] of [[16, 'invalid x-token', 3], [8, 'credits exhausted', 4]] as const) {
