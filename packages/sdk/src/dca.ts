@@ -49,6 +49,8 @@ export class CarbiumDca {
   constructor(options: DcaOptions = {}) {
     this.baseUrl = (options.baseUrl ?? 'https://dex.carbium.io/api/dca').replace(/\/$/, '')
     checkEndpoint(this.baseUrl, 'baseUrl')
+    // checked here: fetch would name a value it refuses in its error
+    if (options.apiKey !== undefined && /[^!-~]/.test(options.apiKey)) throw new CarbiumError({ kind: 'auth', message: 'apiKey must be the DCA API key from the dex account menu: printable, with no spaces' })
     this.#apiKey = options.apiKey
     this.#http = { ...(options.fetch ? { fetch: options.fetch } : {}), ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }) }
   }
