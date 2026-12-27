@@ -102,23 +102,28 @@ export function capLists(value: unknown, limit: number, truncated: Truncation[],
 
 /** The most rows of a list an answer shows when the caller gives no limit. */
 export const DEFAULT_LIMIT = 20
-// The DCA API's two lists take no limit: [list, the fields its next is made of, its form].
-const DCA_NEXT: ReadonlyArray<[string, readonly string[], RegExp]> = [
-  ['orders', ['closedSlot', 'openedSlot', 'address'], /^\d{1,15}:\d{1,15}:[1-9A-HJ-NP-Za-km-z]{32,44}$/],
-  ['positions', ['openedSlot', 'address'], /^\d{1,15}:[1-9A-HJ-NP-Za-km-z]{32,44}$/],
+// The lists that read on from one of their rows: [list, the answer's field, what a row makes of it, its form]. The DCA API's two take no limit; the field of the others is the last row's id, address or signature.
+const READS_ON: ReadonlyArray<[string, string, (row: Record<string, any>) => unknown, RegExp]> = [
+  ['orders', 'next', (r) => `${r['closedSlot']}:${r['openedSlot']}:${r['address']}`, /^\d{1,15}:\d{1,15}:[1-9A-HJ-NP-Za-km-z]{32,44}$/],
+  ['positions', 'next', (r) => `${r['openedSlot']}:${r['address']}`, /^\d{1,15}:[1-9A-HJ-NP-Za-km-z]{32,44}$/],
+  ['items', 'cursor', (r) => r['id'], /^[1-9A-HJ-NP-Za-km-z]{32,44}$/],
+  ['token_accounts', 'cursor', (r) => r['address'], /^[1-9A-HJ-NP-Za-km-z]{32,44}$/],
+  ['data', 'paginationToken', (r) => r['signature'] ?? r['transaction']?.signatures?.[0], /^[1-9A-HJ-NP-Za-km-z]{64,88}$/],
 ]
 const STANDS_PAST = 'the cursor or next page of this answer stands after records that were not shown: ask again with a smaller limit to get them, and count pages by that limit'
 
-/** A cut list and what reads on from it: a DCA list's next becomes that of the last record shown; elsewhere the cut's note says that records were passed over. */
+/** A cut list reads on after the last record shown. Where that cannot be told from a row (a list paged by number, a transaction in base64), the cut's note says that records were passed over. */
 function readOnFromCut(answer: Record<string, unknown>, truncated: Truncation[]): void {
   for (const cut of truncated) {
-    const dca = DCA_NEXT.find(([list]) => cut.path === `$.${list}`)
-    if (dca) {
-      const [list, fields, form] = dca
-      const last = Object((answer[list] as unknown[]).at(-1)) as Record<string, unknown>
-      const next = fields.map((f) => last[f]).join(':')
-      if (form.test(next) && (answer['next'] === null || form.test(String(answer['next'])))) answer['next'] = next
-    } else if (/^\$\.(data|items|token_accounts|editions)$/.test(cut.path) && ('paginationToken' in answer || 'cursor' in answer || 'page' in answer)) cut.note = STANDS_PAST
+    const [list = '', field = '', from, form] = READS_ON.find(([name]) => cut.path === `$.${name}`) ?? []
+    if (from && form && field in answer) {
+      const next = String(from(Object((answer[list] as unknown[]).at(-1))))
+      if (form.test(next) && (answer[field] === null || form.test(String(answer[field])))) {
+        answer[field] = next
+        continue
+      }
+    }
+    if (/^\$\.(data|items|token_accounts|editions)$/.test(cut.path) && ('paginationToken' in answer || 'cursor' in answer || 'page' in answer)) cut.note = STANDS_PAST
   }
 }
 

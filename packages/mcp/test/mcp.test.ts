@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/server'
-import { createServer, RPC_METHODS, UNTRUSTED_NOTE, clean, dataResult, errorResult, failure, Redactor, redactingTransport, type ServerOptions } from '../dist/index.mjs'
+import { DAS_METHODS, createServer, RPC_METHODS, UNTRUSTED_NOTE, clean, dataResult, errorResult, failure, Redactor, redactingTransport, type ServerOptions } from '../dist/index.mjs'
 import { plantedDoor, doorUrls, PUBLIC_METHODS } from './helpers/door.ts'
 
 const SERVICE = 'c_serv_' + 'PLANTEDservice00000000'
@@ -899,12 +899,17 @@ test('an answer that was not cut is handed on byte for byte; a cut row or a next
     assert.equal((r.content as Array<{ text: string }>)[0]!.text, `${UNTRUSTED_NOTE}\n<carbium-data>\n${JSON.stringify({ result: answer })}\n</carbium-data>`)
     assert.deepEqual(page(r as never), { result: answer })
   }
-  const kept = (bad: Record<string, unknown>, api: string): void => {
-    const p = page(dataResult({ orders: Array.from({ length: 25 }, (_, i) => ({ ...order(i), ...bad })), next: api }, new Redactor()) as never)
-    assert.deepEqual([p.result['next'], p.truncated], [api, [{ path: '$.orders', kept: 20, total: 25 }]], JSON.stringify([bad, api]))
+  const kept = (list: 'orders' | 'positions', bad: Record<string, unknown>, api: string): void => {
+    const p = page(dataResult({ [list]: Array.from({ length: 25 }, (_, i) => ({ ...(list === 'orders' ? order(i) : position(i)), ...bad })), next: api }, new Redactor()) as never)
+    assert.deepEqual([p.result['next'], p.truncated], [api, [{ path: `$.${list}`, kept: 20, total: 25 }]], JSON.stringify([list, bad, api]))
   }
-  for (const bad of [{ closedSlot: null }, { closedSlot: '1e5' }, { openedSlot: 1.5 }, { address: 5 }, { address: 'not base58: 0OIl' }]) kept(bad, next)
-  kept({}, 'an-opaque-token')
+  for (const bad of [{ closedSlot: null }, { closedSlot: '1e5' }, { openedSlot: 1.5 }, { address: 5 }, { address: 'not base58: 0OIl' }]) kept('orders', bad, next)
+  for (const bad of [{ openedSlot: null }, { openedSlot: '1e5' }, { address: 'not base58: 0OIl' }]) kept('positions', bad, `2:${b58(7)}`)
+  for (const list of ['orders', 'positions'] as const) kept(list, {}, 'an-opaque-token')
+  // A cut inside a row, or of a list that is not paged, passes over no record.
+  const inner = page(dataResult({ items: [{ id: b58(1), creators: Array.from({ length: 25 }, (_, i) => i) }], cursor: b58(9) }, new Redactor()) as never)
+  assert.deepEqual([inner.result['cursor'], inner.truncated], [b58(9), [{ path: '$.items[0].creators', kept: 20, total: 25 }]])
+  assert.deepEqual(page(dataResult({ items: Array.from({ length: 25 }, (_, i) => ({ id: b58(i) })) }, new Redactor()) as never).truncated, [{ path: '$.items', kept: 20, total: 25 }])
 })
 
 test('DAS lists and getTransactionsForAddress are asked for no more rows than the answer shows, so following the cursor reads every record once (of 1,000 or 100 a read, 20 were shown and the rest skipped)', async () => {
@@ -914,7 +919,14 @@ test('DAS lists and getTransactionsForAddress are asked for no more rows than th
     ['carbium_das', 'getTokenAccounts', { limit: 7 }, 'token_accounts', 'cursor', 'address', 44, 7],
     ['carbium_rpc', 'getTransactionsForAddress', { limit: 100 }, 'data', 'paginationToken', 'signature', 88, 20],
     ['carbium_rpc', 'getTransactionsForAddress', { limit: 100, transactionDetails: 'full' }, 'data', 'paginationToken', 'signature', 88, 10],
+    // not a limit to the service: it reads each as its own 1,000 rows
+    ...['50', -5, 5.5].flatMap((limit): Array<[string, string, Record<string, unknown>, string, string, string, number, number]> => [
+      ['carbium_das', 'getTokenAccounts', { limit }, 'token_accounts', 'cursor', 'address', 44, 20],
+      ['carbium_rpc', 'getTransactionsForAddress', { limit }, 'data', 'paginationToken', 'signature', 88, 20],
+      ['carbium_rpc', 'getTransactionsForAddress', { limit, transactionDetails: 'full' }, 'data', 'paginationToken', 'signature', 88, 10],
+    ]),
   ]
+  const whole = (v: unknown): number | undefined => (Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : undefined)
   for (const [name, method, config, list, field, id, length, asked] of cases) for (const limit of [undefined, 5, 100]) {
     const rows = Array.from({ length: 101 }, (_, i) => ({ [id]: b58(i, length) }))
     const limits: unknown[] = []
@@ -924,7 +936,7 @@ test('DAS lists and getTransactionsForAddress are asked for no more rows than th
       const params = (Array.isArray(body.params) ? body.params[1] : body.params) as Record<string, unknown>
       limits.push(params['limit'])
       const from = rows.findIndex((r) => r[id] === params[field]) + 1
-      const shown = rows.slice(from, from + ((params['limit'] as number | undefined) ?? 1000))
+      const shown = rows.slice(from, from + (whole(params['limit']) ?? 1000))
       return Response.json({ jsonrpc: '2.0', id: body.id, result: { [list]: shown, [field]: from + shown.length < rows.length ? shown.at(-1)![id] : null } })
     }) as typeof globalThis.fetch
     const { client, close } = await connect({ apiKey: SERVICE, endpoint: 'http://127.0.0.1:9', fetch })
@@ -935,7 +947,7 @@ test('DAS lists and getTransactionsForAddress are asked for no more rows than th
       }, field)
       const what = `${method} ${JSON.stringify(config)}, limit ${limit}`
       assert.deepEqual(seen(pages, list, id), rows.map((r) => r[id]), what)
-      const own = config['limit'] as number | undefined
+      const own = whole(config['limit']) ?? (name === 'carbium_rpc' ? 20 : undefined)
       const most = limit === undefined ? asked : Math.min(limit, own ?? limit, config['transactionDetails'] ? 10 : 100)
       assert.deepEqual(new Set(limits), new Set([most]), what)
     } finally {
@@ -943,19 +955,81 @@ test('DAS lists and getTransactionsForAddress are asked for no more rows than th
     }
   }
   const { client, close } = await connect({ apiKey: SERVICE, endpoint: 'http://127.0.0.1:9', fetch: (async (_input: unknown, init?: RequestInit) => Response.json({ jsonrpc: '2.0', id: (JSON.parse(String(init?.body)) as { id: number }).id, result: { sent: (JSON.parse(String(init?.body)) as { params: unknown }).params } })) as typeof globalThis.fetch })
-  for (const params of [{ id: 'x' }, { ids: ['x'] }]) assert.deepEqual(page(await client.callTool({ name: 'carbium_das', arguments: { method: 'id' in params ? 'getAsset' : 'getAssetBatch', params } })).result, { sent: params }, 'a read by id takes no limit')
+  assert.equal(DAS_METHODS.length, 10)
+  for (const method of DAS_METHODS) {
+    const params = method === 'getAsset' ? { id: 'x' } : { ids: ['x'] }, byId = ['getAsset', 'getAssets', 'getAssetBatch'].includes(method)
+    assert.deepEqual(page(await client.callTool({ name: 'carbium_das', arguments: { method, params } })).result, { sent: byId ? params : { ...params, limit: 20 } }, `${method}: a read by id takes no limit, a list is asked for what is shown`)
+  }
   await close()
 })
 
-test('a list cut by the size of the answer says that its cursor or next page stands after records not shown (nothing said so)', async (t) => {
+test('a DAS list paged by number: pages count by the rows shown, so every record comes once (page 2 of 100 stood 80 records past the 20 shown)', async () => {
+  for (const [method, list, id] of [['getNftEditions', 'editions', 'mint'], ['getAssetsByOwner', 'items', 'id']] as const) {
+    const rows = Array.from({ length: 45 }, (_, i) => ({ [id]: b58(i) })), sent: unknown[] = []
+    const fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { id: number; params: { page: number; limit: number } }, { page: n, limit } = body.params
+      sent.push([n, limit])
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: { total: limit, limit, page: n, [list]: rows.slice((n - 1) * limit, n * limit) } })
+    }) as typeof globalThis.fetch
+    const { client, close } = await connect({ apiKey: SERVICE, endpoint: 'http://127.0.0.1:9', fetch })
+    try {
+      const pages: Page[] = []
+      for (const n of [1, 2, 3]) pages.push(page(await client.callTool({ name: 'carbium_das', arguments: { method, params: { page: n, limit: 100 } } })))
+      assert.deepEqual(seen(pages, list, id), rows.map((r) => r[id]), method)
+      assert.deepEqual(sent, [[1, 20], [2, 20], [3, 20]], method)
+    } finally {
+      await close()
+    }
+  }
+})
+
+const heavy = { a: 'x '.repeat(500), b: 'x '.repeat(500), c: 'x '.repeat(500), d: 'x '.repeat(500) }
+test('a DAS list or an address\'s transactions cut by the size of the answer read on after the last record shown, also from the last page (the cursor stood after records not shown)', async () => {
+  const cases: Array<[string, string, string, string, (i: number) => Record<string, unknown>, (row: any) => string]> = [
+    ['getAssetsByOwner', 'items', 'cursor', 'carbium_das', (i) => ({ id: b58(i), ...heavy }), (r) => r.id],
+    ['getTokenAccounts', 'token_accounts', 'cursor', 'carbium_das', (i) => ({ address: b58(i), ...heavy }), (r) => r.address],
+    ['getTransactionsForAddress', 'data', 'paginationToken', 'carbium_rpc', (i) => ({ signature: b58(i, 88), ...heavy }), (r) => r.signature],
+    ['getTransactionsForAddress', 'data', 'paginationToken', 'carbium_rpc', (i) => ({ transaction: { signatures: [b58(i, 88)] }, meta: heavy }), (r) => r.transaction.signatures[0]],
+  ]
+  for (const [method, list, field, name, make, idOf] of cases) {
+    const rows = Array.from({ length: 130 }, (_, i) => make(i))
+    // The service: the field is the last row's id, and null (the transactions) or left out (DAS, an empty page) at the end.
+    const fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { id: number; params: any }, params = Array.isArray(body.params) ? body.params[1] : body.params
+      const from = rows.findIndex((r) => idOf(r) === params[field]) + 1, shown = rows.slice(from, from + params.limit)
+      const at = field === 'cursor' ? (shown.length ? { cursor: idOf(shown.at(-1)) } : {}) : { paginationToken: from + shown.length < rows.length ? idOf(shown.at(-1)) : null }
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: { [list]: shown, ...at } })
+    }) as typeof globalThis.fetch
+    const { client, close } = await connect({ apiKey: SERVICE, endpoint: 'http://127.0.0.1:9', fetch })
+    try {
+      const pages = await follow(async (at) => {
+        const params = { limit: 100, ...(at ? { [field]: at } : {}) }
+        return page(await client.callTool({ name, arguments: { method, params: name === 'carbium_rpc' ? ['a', params] : params, limit: 100 } }))
+      }, field)
+      assert.deepEqual(pages.flatMap((p) => (p.result[list] as unknown[]).map(idOf)), rows.map(idOf), method)
+      assert.deepEqual(pages[0]!.truncated, [{ path: `$.${list}`, kept: 12, total: 100 }], method)
+    } finally {
+      await close()
+    }
+  }
+})
+
+test('a cut list with no cursor of its own, or one of another form, says that records were passed over (nothing said so)', async (t) => {
   const items = Array.from({ length: 100 }, (_, i) => ({ mint: b58(i), description: 'x '.repeat(140), external_url: 'x '.repeat(128), extensions: { a: 'x '.repeat(500) } }))
   const { client, close } = await connect({ fetch: (async () => Response.json({ items, page: 1, limit: 100, total: null })) as unknown as typeof globalThis.fetch })
   t.after(close)
   const search = page(await client.callTool({ name: 'carbium_tokens', arguments: { action: 'search', limit: 100 } }))
-  const big = (id: string, length: number): unknown[] => Array.from({ length: 20 }, (_, i) => ({ [id]: b58(i, length), a: 'x '.repeat(500), b: 'x '.repeat(500), c: 'x '.repeat(500), d: 'x '.repeat(500) }))
-  const answers: Array<[Page, number]> = [[search, 25], ...[{ items: big('id', 44), cursor: b58(19) }, { token_accounts: big('address', 44), cursor: b58(19) }, { editions: big('mint', 44), page: 1 }, { data: big('signature', 88), paginationToken: b58(19, 88) }, { data: big('signature', 88), paginationToken: null }].map((a): [Page, number] => [page(dataResult(a, new Redactor()) as never), 10])]
-  for (const [p, kept] of answers) {
+  const big = (more: (i: number) => Record<string, unknown>): unknown[] => Array.from({ length: 20 }, (_, i) => ({ ...more(i), ...heavy }))
+  const answers = [
+    { items: big((i) => ({ id: b58(i) })), page: 1 },
+    { items: big((i) => ({ id: b58(i) })), cursor: 'an-opaque-token' },
+    { items: big(() => ({ id: 5 })), cursor: b58(19) },
+    { editions: big((i) => ({ mint: b58(i) })), page: 1 },
+    { data: big(() => ({ transaction: ['AQID', 'base64'] })), paginationToken: b58(19, 88) },
+  ]
+  for (const [p, kept, sent] of [[search, 25, {}], ...answers.map((a) => [page(dataResult(a, new Redactor()) as never), 10, a])] as Array<[Page, number, Record<string, unknown>]>) {
     assert.equal(p.truncated?.[0]?.kept, kept)
     assert.match(p.truncated?.[0]?.note ?? '', /stands after records that were not shown: ask again with a smaller limit/)
+    for (const f of ['cursor', 'paginationToken', 'page']) if (f in sent) assert.equal(p.result[f], sent[f], 'the field of the service stays')
   }
 })

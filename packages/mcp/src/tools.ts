@@ -53,6 +53,9 @@ function obj(v: unknown): Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
 }
 
+/** A limit the service reads as given, at most `most`. It takes anything but a whole number of 0 or more ("50", -5, 5.5) for its own 1,000 rows, so those become `other`. */
+const rows = (limit: unknown, most: number, other = most): number => (Number.isSafeInteger(limit) && (limit as number) >= 0 ? Math.min(limit as number, most) : other)
+
 /** The cost gate: shapes whose worst case passes about 1,000 credits need confirm_cost: true, and some limits are capped whatever the flag. */
 export function checkCost(method: string, params: unknown[], confirm: boolean): { refused?: string; params: unknown[] } {
   const p = [...params]
@@ -67,7 +70,7 @@ export function checkCost(method: string, params: unknown[], confirm: boolean): 
       // limit is capped (10 full, else 100), so a walk holds at most 101 credits (a token filter at limit 100) and needs no confirm_cost.
       const cfg = obj(p[1])
       const cap = cfg['transactionDetails'] === 'full' ? 10 : 100
-      p[1] = { ...cfg, limit: typeof cfg['limit'] === 'number' ? Math.min(cfg['limit'], cap) : Math.min(20, cap) }
+      p[1] = { ...cfg, limit: rows(cfg['limit'], cap, Math.min(20, cap)) }
       return { params: p }
     }
     case 'getBlock': {
@@ -82,10 +85,7 @@ export function checkCost(method: string, params: unknown[], confirm: boolean): 
 }
 
 /** Asks a paged list for no more rows than the answer shows, so the service's cursor stands after the last one shown. */
-function asShown(config: Record<string, unknown>, shown = DEFAULT_LIMIT): Record<string, unknown> {
-  const limit = config['limit'] ?? shown
-  return { ...config, limit: typeof limit === 'number' ? Math.min(limit, shown) : limit }
-}
+const asShown = (config: Record<string, unknown>, shown = DEFAULT_LIMIT): Record<string, unknown> => ({ ...config, limit: rows(config['limit'], shown) })
 
 const SCOPE_FOR_WRITE: Record<string, string> = { webhook_pause: 'webhooks:write', webhook_resume: 'webhooks:write', webhook_test: 'webhooks:write', key_caps: 'keys:write', key_limits: 'keys:write', key_scope: 'keys:write', key_allowlist: 'keys:write', module_enable_free: 'modules:write' }
 
