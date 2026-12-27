@@ -42,7 +42,7 @@ jobs:
           node-version: '24'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter "./packages/cli..." build
+      - run: pnpm --filter "{./packages/cli}..." build
       - run: node --test test/key-safety.test.ts test/key-lifecycle.test.ts
         working-directory: packages/cli
   smoke:
