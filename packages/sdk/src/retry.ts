@@ -72,7 +72,8 @@ export function decideRetry(ctx: RetryContext): RetryPlan | null {
       if (field(ctx.data, 'reason') !== undefined) return null // a door policy answer at 200 is final
       switch (code) {
         case -32602:
-          return msg.startsWith('the walk read no history') ? STD : null
+          // the same words with a token filter named stay true on every try
+          return msg.startsWith('the walk read no history') && !msg.startsWith('the walk read no history: a token filter') ? STD : null
         case -32016: {
           const ctxSlot = field(ctx.data, 'contextSlot')
           const missing = typeof ctxSlot === 'number' && ctx.minContextSlot ? ctx.minContextSlot - ctxSlot : 1

@@ -549,6 +549,27 @@ test('the cost gate on the credit figures served now: a token scan by programId 
   assert.deepEqual([last?.method, last?.params], ['getTokenLargestAccounts', ['bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1']])
 })
 
+test("a wallet's token payments are asked for as the guide says: tokenAccounts fetches no transaction, so its walk is not held back; tokenTransfer and full are", async (t) => {
+  const { door: d, run } = await door(t)
+  const walk = (cfg: Record<string, unknown>) => run(['rpc', 'getTransactionsForAddress', '--params-json', JSON.stringify(['a', cfg])], ENV)
+  const free = [{ filters: { tokenAccounts: 'balanceChanged' } }, { limit: 1000, filters: { tokenAccounts: 'all' } }, { filters: { tokenAccounts: 'balanceChanged', slot: { gte: 1 } } }, { transactionDetails: 'full', limit: 0 }]
+  for (const cfg of free) {
+    const r = await walk(cfg)
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(rpcCalls(d).at(-1)?.params, ['a', cfg])
+  }
+  for (const [cfg, most] of [
+    [{ filters: { tokenTransfer: { direction: 'in' } } }, 1001], [{ transactionDetails: 'full', filters: { tokenAccounts: 'balanceChanged' } }, 1001],
+    [{ transactionDetails: 'full', filters: { slot: { gte: 1 } } }, 1025], [{ transactionDetails: 'full', limit: 5000 }, 1001], [{ transactionDetails: 'full', limit: -5 }, 1001],
+    [{ transactionDetails: 'full', limit: '10' }, 1001], [{ filters: { tokenTransfer: {} }, limit: '100' }, 1001], // the service reads a limit that is no number as 1000
+  ] as const) {
+    const r = await walk(cfg)
+    assert.equal(r.status, 2, JSON.stringify(cfg))
+    assert.ok(r.stderr.includes(`walk can cost up to ${most} credits; lower limit, or leave out full and tokenTransfer`), r.stderr)
+  }
+  assert.equal(rpcCalls(d).length, free.length, 'a walk that was held back reached the service')
+})
+
 test('account API alignment: the das scope and cap class, one limit at a time, and no Terms prompt when no Terms are asked', async (t) => {
   const { door: d, run } = await door(t)
   const made = await run(['keys', 'create', '--scope', 'rpc,das', '--allow-writes', '--json'], ENV)
@@ -658,12 +679,16 @@ test('writes are off by default, refused with a read-only key, and go through wi
   const env = { CARBIUM_ACCOUNT_KEY: ACCOUNT }
   const off = await run(['keys', 'create', '--name', 'x'], env)
   assert.equal(off.status, 3)
-  assert.match(off.stderr, /writes are off/)
+  assert.match(off.stderr, /writes are off[\s\S]*carbium login --email <address> --full/)
+  assert.equal((await run(['login', '--full'], {})).status, 2, '--full alone is no way to sign in, so no hint may name it alone')
   assert.equal(readDoor.seen.length, 0, 'no request before the local refusal')
   const ro = await run(['keys', 'create', '--name', 'x', '--allow-writes'], env)
   assert.equal(ro.status, 3)
-  assert.match(ro.stderr, /read-only/)
+  assert.match(ro.stderr, /read-only[\s\S]*carbium login --email <address> --full/)
   assert.deepEqual(readDoor.seen.map((s) => `${s.method} ${s.url}`), ['GET /v1/api-key'])
+  const { run: lowered } = await door(t, { access: 'full', writeRefused: true })
+  const late = await lowered(['keys', 'create', '--name', 'x', '--allow-writes'], env)
+  assert.match(late.stderr, /this key is read only[\s\S]*carbium login --email <address> --full/)
   const fullDoor = new CliDoor({ serviceKey: SERVICE, accountKey: ACCOUNT, access: 'full' })
   const run2 = runner(await fullDoor.start(), dir)
   t.after(() => fullDoor.stop())

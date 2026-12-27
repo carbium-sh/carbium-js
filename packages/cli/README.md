@@ -74,9 +74,10 @@ carbium usage
 
 `login` mints a read-only account key for the CLI (90 days), stores it with the first service key's value in
 `~/.config/carbium/credentials.json` (mode 600; `%APPDATA%\carbium` on Windows), and never keeps the session. Writes are
-off until `carbium login --full`, `carbium config set writes true`, or `--allow-writes` for one run. A write with a
-read-only key is refused after one read of the key's own access, before any change. When the name `default` holds another
-service key, that one stays and the new one is stored as `key-<id>`. A new sign-in stores its account key first and then
+off: `--full` on the login line (`carbium login --email you@example.com --full`) makes a key with full access and turns
+them on. With a full-access key pasted by `login --key`, `carbium config set writes true` does, or `--allow-writes` for
+one run. A write with a read-only key is refused after one read of the key's own access, before any change. When the name
+`default` holds another service key, that one stays and the new one is stored as `key-<id>`. A new sign-in stores its account key first and then
 revokes the one the CLI made before; an account holds five live ones, so with five a new sign-in stops until you revoke one.
 
 ## Commands
@@ -131,7 +132,7 @@ base64 for your own wallet to sign and send; the CLI never sends. With `--fee-pa
 build is gasless into SOL: the payer signs too, and the answer names it with its advance and repayment. A build the router
 refuses with `-32093` names what to do: stop, change the quote, or quote again. `sendTransaction` and the DCA send route are not
 offered. Expensive shapes (token scans without a mint, up to 9,981 credits; a `getTransactionsForAddress` walk over 1,000
-credits, that is `full` or a token filter at a `limit` near 1000; a full `getBlock`) stop with their cost unless you pass `--confirm-cost`.
+credits, that is `full` or `tokenTransfer` at a `limit` near 1000; a full `getBlock`) stop with their cost unless you pass `--confirm-cost`.
 
 Destructive commands (`revoke`, `rotate`, `delete`) ask for confirmation on a terminal and need `-y` otherwise.
 Exit codes: 0 ok, 1 service error, 2 usage, 3 a key is needed or was refused, 4 credits or rate limit, 5 confirmation needed, 130

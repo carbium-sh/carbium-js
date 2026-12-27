@@ -419,9 +419,9 @@ export async function main(argv: string[], ioIn: Partial<Io> = {}): Promise<numb
     sessionOptions: () => ({ baseUrl: ctx.dashboard(), ...fetchOpt }),
     self: () => (selfCache ??= ctx.account().self()),
     requireWrite: async (scope) => {
-      if (!(ctx.profile.writes || flags.allowWrites)) throw new CliError(EXIT.auth, 'writes are off for this profile', 'sign in with carbium login --full, run carbium config set writes true, or pass --allow-writes')
+      if (!(ctx.profile.writes || flags.allowWrites)) throw new CliError(EXIT.auth, 'writes are off for this profile', 'sign in with carbium login --email <address> --full (or --wallet <pubkey> --full); with a full-access key already stored, run carbium config set writes true, or pass --allow-writes')
       const me = await ctx.self()
-      if (me.access !== 'full') throw new CliError(EXIT.auth, `this account key is read-only (access: ${me.access})`, 'account changes need a key with full access: carbium login --full, or a full key from the carbium.sh ACCOUNT page')
+      if (me.access !== 'full') throw new CliError(EXIT.auth, `this account key is read-only (access: ${me.access})`, 'account changes need a key with full access: carbium login --email <address> --full (or --wallet <pubkey> --full), or a full key from the carbium.sh ACCOUNT page')
       if (scope && !me.scopes.includes(scope)) throw new CliError(EXIT.auth, `this account key lacks the ${scope} scope`)
     },
   }
@@ -492,7 +492,7 @@ const HINTS: ReadonlyArray<[RegExp, string]> = [
   [/heavy streams are not included/i, 'use --accounts instead of --owners, or upgrade to BUSINESS'],
   [/credits exhausted/i, 'buy a plan or upgrade on carbium.sh; do not loop'],
   [/module not enabled/i, 'carbium modules enable quote --plan free (needs writes on), or the dashboard MODULES page'],
-  [/read only/i, 'carbium login --full, or a full account key'],
+  [/read only/i, 'carbium login --email <address> --full (or --wallet <pubkey> --full), or a full account key'],
   [/rate limit/i, 'wait the time shown, then try again with fewer calls'],
   [/this account was deleted|signup refused|registration cap/i, 'the sign-up was refused by the service; see the message'],
 ]

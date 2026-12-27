@@ -60,6 +60,16 @@ test('bad params are sent once; only getTransactionsForAddress -32602 "the walk 
   assert.ok(walk.gap(0) >= 250 && walk.gap(0) < 850, `waited ${walk.gap(0)} ms`)
 })
 
+test('a walk that read no history: the message decides, not the filter; the one on a token filter stays and is sent once', async () => {
+  const wallet = (c: ReturnType<typeof createCarbium>) => c.rpc.getTransactionsForAddress('So11111111111111111111111111111111111111112', { filters: { tokenAccounts: 'balanceChanged' } })
+  const stays = new PlantedServer([rpcErr(200, -32602, "the walk read no history: a token filter's pages come from the address history index, and it has none for this request. Check the address, the commitment (confirmed or finalized) and the paginationToken, which is a signature an earlier page of this method returned"), rpcOk({ data: [] })])
+  const { error } = await run(stays, wallet)
+  assert.deepEqual([stays.seen.length, error?.code, error?.kind, error?.retryable], [1, -32602, 'request', false])
+  const passes = new PlantedServer([rpcErr(200, -32602, "the walk read no history: the validator answered no page within the walk's time budget, or answered an error. Retry; if it persists, check the address and paginationToken"), rpcOk({ data: [] })])
+  const { result } = await run(passes, wallet)
+  assert.deepEqual([passes.seen.length, result], [2, { data: [] }])
+})
+
 test('402 -32002 credits exhausted is never retried, even with a Retry-After header', async () => {
   const s = new PlantedServer([rpcErr(402, -32002, 'credits exhausted', { reason: 'CREDITS_EXHAUSTED', retryable: false }, { 'retry-after': '1' }), rpcOk(1)])
   const { error } = await run(s, (c) => c.rpc.getSlot())

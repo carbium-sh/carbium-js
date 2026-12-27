@@ -9,6 +9,7 @@ test('subscribe over the global WebSocket: subprotocol carrier, ack, notificatio
   const f = await fakeServer()
   t.after(() => f.stop())
   const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, random: () => 0 })
+  t.after(() => socket.close())
   const seen: unknown[] = []
   const sub = socket.accountSubscribe('11111111111111111111111111111111', (n) => seen.push(n), { commitment: 'confirmed' })
   const id = await sub.ready
@@ -32,6 +33,7 @@ test('the ws package with the header carrier sends x-api-key and no subprotocol'
   const f = await fakeServer()
   t.after(() => f.stop())
   const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, WebSocket: NodeWs as unknown as WebSocketConstructor, carrier: 'header' })
+  t.after(() => socket.close())
   await socket.slotSubscribe(() => undefined).ready
   assert.equal(f.handshakes[0]?.headers['x-api-key'], KEY)
   assert.equal(f.handshakes[0]?.headers['sec-websocket-protocol'], undefined)
@@ -79,6 +81,7 @@ test('close 1013 credits_pending: reconnect after about 1 s, the subscription is
   t.after(() => f.stop())
   const reseeds: unknown[] = []
   const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, random: () => 0, onReseed: (i) => reseeds.push(i) })
+  t.after(() => socket.close())
   await socket.logsSubscribe({ mentions: ['11111111111111111111111111111111'] }, () => undefined).ready
   const t0 = Date.now()
   f.closeAll(1013, 'credits_pending')
@@ -95,6 +98,7 @@ test('close 1012 stream_gap_reseed_required: reconnect at once with jitter, onRe
   t.after(() => f.stop())
   const reseeds: Array<{ gap: boolean }> = []
   const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, random: () => 0, onReseed: (i) => reseeds.push(i) })
+  t.after(() => socket.close())
   await socket.slotSubscribe(() => undefined).ready
   const t0 = Date.now()
   f.closeAll(1012, 'stream_gap_reseed_required')
@@ -110,6 +114,7 @@ test('close 1008 key_revoked: no reconnect, onFatal with an auth error', async (
   t.after(() => f.stop())
   const fatal: CarbiumError[] = []
   const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, random: () => 0, onFatal: (e) => fatal.push(e) })
+  t.after(() => socket.close())
   await socket.rootSubscribe(() => undefined).ready
   f.closeAll(1008, 'key_revoked')
   await until(() => fatal.length === 1)
@@ -125,6 +130,7 @@ test('close 1008 credits_exhausted: one reconnect after about 5 s, a second one 
   t.after(() => f.stop())
   const fatal: CarbiumError[] = []
   const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, random: () => 0, onFatal: (e) => fatal.push(e) })
+  t.after(() => socket.close())
   await socket.slotsUpdatesSubscribe(() => undefined).ready
   const t0 = Date.now()
   f.closeAll(1008, 'credits_exhausted')
@@ -152,6 +158,7 @@ test('a refused handshake (401) through the global WebSocket is a 1006 that keep
   const before = f.handshakes.length
   const fatal2: CarbiumError[] = []
   const socket2 = new CarbiumSocket({ apiKey: KEY, url: f.url, WebSocket: NodeWs as unknown as WebSocketConstructor, carrier: 'header', onFatal: (e) => fatal2.push(e) })
+  t.after(() => socket2.close())
   await assert.rejects(socket2.slotSubscribe(() => undefined).ready)
   await until(() => fatal2.length === 1)
   assert.equal(fatal2[0]?.httpStatus, 401)
@@ -163,6 +170,7 @@ test('signatureSubscribe fires once and is dropped locally; blockSubscribe sends
   const f = await fakeServer()
   t.after(() => f.stop())
   const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, random: () => 0 })
+  t.after(() => socket.close())
   const seen: unknown[] = []
   const sub = socket.signatureSubscribe('5'.repeat(64), (n) => seen.push(n))
   const id = await sub.ready
@@ -210,9 +218,10 @@ test('unsubscribe before the ack frees the server slot: the Unsubscribe goes out
   const f = await fakeServer({ ackDelayMs: 150 })
   t.after(() => f.stop())
   const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, random: () => 0 })
+  t.after(() => socket.close())
   const keep = socket.slotSubscribe(() => undefined)
   const dropped = socket.accountSubscribe('11111111111111111111111111111111', () => undefined)
-  await new Promise((r) => setTimeout(r, 30))
+  await until(() => f.received.some((r) => r.method === 'accountSubscribe')) // sent, and its ack is still 150 ms away
   await dropped.unsubscribe()
   await assert.rejects(dropped.ready)
   await keep.ready
@@ -227,6 +236,7 @@ test('unsubscribe from the callback of a notification that came with its ack: ex
   const f = await fakeServer({ ackWith: () => ({ method: 'accountNotification', result: { context: { slot: 4 }, value: { lamports: 1 } } }) })
   t.after(() => f.stop())
   const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, random: () => 0 })
+  t.after(() => socket.close())
   const seen: unknown[] = []
   const sub = socket.accountSubscribe('11111111111111111111111111111111', (n) => {
     seen.push(n)
@@ -245,6 +255,7 @@ test('a 429 handshake seen through ws is retried after Retry-After and never cou
   t.after(() => f.stop())
   const fatal: CarbiumError[] = []
   const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, WebSocket: NodeWs as unknown as WebSocketConstructor, carrier: 'header', random: () => 0, onFatal: (e) => fatal.push(e) })
+  t.after(() => socket.close())
   const t0 = Date.now()
   await socket.slotSubscribe(() => undefined).ready
   assert.equal(f.handshakes.length, 4)
@@ -258,6 +269,7 @@ test('1013 slow_consumer closes wait at least 1 s and back off further on each c
   t.after(() => f.stop())
   const opens: number[] = []
   const socket = new CarbiumSocket({ apiKey: KEY, url: f.url, random: () => 0, onState: (s) => { if (s === 'open') opens.push(Date.now()) } })
+  t.after(() => socket.close())
   await socket.slotSubscribe(() => undefined).ready
   for (const n of [2, 3, 4]) {
     await until(() => f.connections === n - 1 && f.received.length === n - 1)
