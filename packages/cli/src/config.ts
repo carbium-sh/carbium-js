@@ -54,9 +54,23 @@ export function configDir(env: Record<string, string | undefined>): string {
 /** An object read from the file: no name in it, not even __proto__ or constructor, is anything but its own. */
 const own = <T extends object>(o: T): T => Object.assign(Object.create(null) as T, o)
 const isMap = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-/** What every reader here relies on: version 1, the name of the default profile, and an object for each profile, its serviceKeys and each key. */
-const isCredentials = (v: unknown): v is Credentials =>
-  isMap(v) && v['version'] === 1 && typeof v['profile'] === 'string' && isMap(v['profiles']) && Object.values(v['profiles']).every((p) => isMap(p) && ((p['serviceKeys'] ?? undefined) === undefined || (isMap(p['serviceKeys']) && Object.values(p['serviceKeys']).every(isMap))))
+/** A version 1 file with an object of profiles, else undefined. An entry in it that is no profile, no list of keys or no key is left out here and named in `odd`: the rest can be read, and only a save would lose it. */
+function credentials(v: unknown): { data: Credentials; odd: string | undefined } | undefined {
+  if (!isMap(v) || v['version'] !== 1 || !isMap(v['profiles'])) return undefined
+  const profiles: Record<string, Profile> = own({})
+  let odd: string | undefined
+  for (const [name, p] of Object.entries(v['profiles'])) {
+    if (!isMap(p)) {
+      odd ??= `profile ${name}`
+      continue
+    }
+    const keys = p['serviceKeys'] ?? {}
+    const bad = isMap(keys) ? Object.keys(keys).find((k) => !isMap(keys[k])) : ''
+    if (bad !== undefined) odd ??= `${bad ? `service key ${bad}` : 'serviceKeys'} of profile ${name}`
+    profiles[name] = bad === undefined ? p : own({ ...p, serviceKeys: own(Object.fromEntries(Object.entries(Object(keys) as Record<string, unknown>).filter(([, k]) => isMap(k)))) as Record<string, StoredServiceKey> })
+  }
+  return { data: { ...v, version: 1, profile: typeof v['profile'] === 'string' ? v['profile'] : 'default', profiles }, odd }
+}
 
 const pause = (): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2 + Math.random() * 10)
 const tempName = (file: string): string => `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
@@ -148,8 +162,8 @@ function takeLock(file: string, until: number): Lock {
 export class Store {
   readonly dir: string
   readonly file: string
-  /** Why the file that is there cannot be read; it is never overwritten then. */
-  problem: { why: string; error: Error } | undefined
+  /** Why the file that is there cannot be read, or in part only; it is never overwritten then. */
+  problem: { why: string; error: Error; rest?: boolean } | undefined
   #data: Credentials = { version: 1, profile: 'default', profiles: own({}) }
   /** The profile of this run. */
   #name: string | undefined
@@ -179,13 +193,16 @@ export class Store {
       return
     }
     let why = 'is not readable JSON'
+    let rest = false
     try {
       const parsed: unknown = JSON.parse(readFileSync(this.file, 'utf8'), (_k, v: unknown) => (isMap(v) ? own(v) : v))
-      if (isCredentials(parsed)) {
-        this.#data = parsed
-        return
+      const found = credentials(parsed)
+      if (found) {
+        this.#data = found.data
+        if (found.odd === undefined) return
+        rest = true
       }
-      why = 'is not a version 1 credentials file'
+      why = found ? `has an entry that cannot be read (${found.odd})` : 'is not a version 1 credentials file'
     } catch (e) {
       const { code, message } = e as NodeJS.ErrnoException
       if (code) why = `cannot be read (${message})`
@@ -194,7 +211,7 @@ export class Store {
         return
       }
     }
-    this.problem = { why, error: new CliError(EXIT.usage, `${this.file} ${why}, so it is not overwritten`, 'what to do: repair it, or move it away, then run the command again') }
+    this.problem = { why, rest, error: new CliError(EXIT.usage, `${this.file} ${why}, so it is not overwritten`, 'what to do: repair it, or move it away, then run the command again') }
   }
 
   /** The one way to save: reads the file again, applies this command's change to what it holds now, and replaces it. */

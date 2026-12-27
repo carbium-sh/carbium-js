@@ -114,12 +114,12 @@ to empty it.
 New service keys and webhook secrets are stored in the profile or written to a new 0600 file you name
 (`--save-as`, `--secret-file`), never printed. After `keys rotate` every name the key has in the profile holds the new value
 (`--save-as` leaves that one name), and after `keys revoke` and `keys delete` the profile forgets the key; when that was the
-default, a line on stderr names the new default. `--save-as` with a name that holds another key stops with exit 2 before
+default and another one is saved, a line on stderr names the new default. `--save-as` with a name that holds another key stops with exit 2 before
 anything changes; `keys save <name>` asks before it replaces another key, and needs `-y` when not on a terminal. A
-`--service-key` name that is not saved stops with exit 2 and lists the saved names.
+call that would use a `--service-key` name that is not saved stops with exit 2 and lists the saved names.
 
 Commands that run at the same time keep each other's changes. A `credentials.json` that cannot be read, or that a later
-version wrote, is never overwritten: a command that would write stops with exit 2, so repair the file or move it away.
+version wrote, is never overwritten: a command that would change it stops with exit 2, so repair the file or move it away.
 `keys revoke` and `keys delete` still go through then, with the account key from `CARBIUM_ACCOUNT_KEY` or `--key-file`, with
 `--allow-writes`, and with `--dashboard` if the profile names one of its own; they leave the file alone. When
 `credentials.json` is a link, the file it points to is written and the link stays.

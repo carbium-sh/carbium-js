@@ -1014,6 +1014,52 @@ test('a DAS list or an address\'s transactions cut by the size of the answer rea
   }
 })
 
+test('a list asked for fewer rows than the caller wrote says that more may follow, when the page is full (20 of the 100 asked for looked like the end)', async () => {
+  const cases: Array<[string, Record<string, unknown>, number | undefined, number, Record<string, unknown>, boolean]> = [
+    // method, params, the tool's limit, rows the service holds, what stands beside them, said
+    ['getAssetsByOwner', { limit: 100, page: 1 }, undefined, 101, { page: 1 }, true],
+    ['getAssetsByOwner', { limit: 100, after: b58(1) }, undefined, 101, {}, true],
+    ['getAssetsByOwner', {}, 30, 101, { cursor: b58(30) }, true],
+    ['getNftEditions', { limit: '50', page: 1 }, undefined, 101, { page: 1 }, true],
+    ['getAssetsByOwner', { limit: 100, page: 1 }, undefined, 19, { page: 1 }, false], // a short page is the last one
+    ['getAssetsByOwner', { limit: 20 }, undefined, 101, { cursor: b58(20) }, false], // what the caller wrote
+    ['getAssetsByOwner', { limit: 5 }, 100, 101, { cursor: b58(5) }, false],
+    ['getTransactionsForAddress', { limit: 100 }, undefined, 101, { paginationToken: b58(20, 88) }, true],
+    ['getTransactionsForAddress', { limit: 100 }, undefined, 20, { paginationToken: null }, false], // the service says it is the end
+    ['getTransactionsForAddress', { limit: 10 }, undefined, 101, { paginationToken: b58(10, 88) }, false],
+    ['getAssetBatch', { ids: ['x'] }, undefined, 20, {}, false],
+  ]
+  for (const [method, params, limit, n, beside, said] of cases) {
+    const rpc = method === 'getTransactionsForAddress', list = rpc ? 'data' : method === 'getNftEditions' ? 'editions' : 'items'
+    const fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { id: number; params: any }
+      const asked = (Array.isArray(body.params) ? body.params[1] : body.params).limit ?? 1000
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: { [list]: Array.from({ length: Math.min(n, asked) }, (_, i) => ({ id: b58(i), signature: b58(i, 88) })), ...beside } })
+    }) as typeof globalThis.fetch
+    const { client, close } = await connect({ apiKey: SERVICE, endpoint: 'http://127.0.0.1:9', fetch })
+    try {
+      const p = page(await client.callTool({ name: rpc ? 'carbium_rpc' : 'carbium_das', arguments: { method, params: rpc ? ['a', params] : params, ...(limit ? { limit } : {}) } }))
+      const what = `${method} ${JSON.stringify(params)}, limit ${limit}, ${n} rows`
+      if (!said) assert.equal(p.truncated, undefined, what)
+      else {
+        assert.deepEqual([p.truncated?.length, p.truncated?.[0]?.path, p.truncated?.[0]?.kept, p.truncated?.[0]?.total], [1, `$.${list}`, limit ?? 20, undefined], what)
+        assert.match(p.truncated?.[0]?.note ?? '', /asked for no more rows than an answer shows at this limit .*more may follow, with the cursor or the next page/, what)
+      }
+    } finally {
+      await close()
+    }
+  }
+})
+
+test('a page of very large records is cut down to one record if need be, so its text is whole and its cursor right (at a limit of 100 it stopped at six, and the text broke off)', () => {
+  const large = Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`f${i}`, 'x '.repeat(500)]))
+  for (const [n, kept] of [[1, 3], [3, 1]] as const) {
+    const items = Array.from({ length: 30 }, (_, i) => ({ id: b58(i), a: Object.fromEntries(Array.from({ length: n }, (_, j) => [`g${j}`, large])) }))
+    const p = page(dataResult({ cursor: b58(29), items }, new Redactor(), { limit: 100 }) as never)
+    assert.deepEqual([(p.result['items'] as unknown[]).length, p.result['cursor'], p.truncated?.[0]], [kept, b58(kept - 1), { path: '$.items', kept, total: 30 }])
+  }
+})
+
 test('a cut list with no cursor of its own, or one of another form, says that records were passed over (nothing said so)', async (t) => {
   const items = Array.from({ length: 100 }, (_, i) => ({ mint: b58(i), description: 'x '.repeat(140), external_url: 'x '.repeat(128), extensions: { a: 'x '.repeat(500) } }))
   const { client, close } = await connect({ fetch: (async () => Response.json({ items, page: 1, limit: 100, total: null })) as unknown as typeof globalThis.fetch })

@@ -314,10 +314,6 @@ for (const [what, text, why] of [
   ['of a later version', file1(saved({ good: key(GOOD, 18) })).replace('"version": 1', '"version": 2'), 'is not a version 1 credentials file'],
   ['without profiles', '{"version":1}', 'is not a version 1 credentials file'],
   ['that is empty', '', 'is not readable JSON'],
-  ['that names no default profile', file1(saved({ good: key(GOOD, 18) })).replace('  "profile": "default",\n', ''), 'is not a version 1 credentials file'],
-  ['with a profile that is null', file1(null), 'is not a version 1 credentials file'],
-  ['with a list of keys', file1({ serviceKeys: ['x'] }), 'is not a version 1 credentials file'],
-  ['with a key that is only text', file1({ serviceKeys: { good: GOOD } }), 'is not a version 1 credentials file'],
 ] as const) {
   test(`a credentials file ${what} is never overwritten: a command that would write stops before the service is asked, one that reads goes on`, async (t) => {
     const s = setup(t, text)
@@ -341,6 +337,53 @@ for (const [what, text, why] of [
     await endWithUnreadable(t, text, why)
   })
 }
+
+for (const [what, profile, odd] of [
+  ['another profile that is only text', { ...saved({ old: key(OLD, 17), good: key(GOOD, 18) }, 'good') }, 'profile other'],
+  ['a key that is only text', { ...saved({ old: key(OLD, 17), good: key(GOOD, 18), odd: FRESH as never }, 'good') }, 'service key odd of profile default'],
+  ['a key that is null', { ...saved({ old: key(OLD, 17), good: key(GOOD, 18), odd: null as never }, 'good') }, 'service key odd of profile default'],
+  ['a list of keys in another profile', { ...saved({ old: key(OLD, 17), good: key(GOOD, 18) }, 'good') }, 'serviceKeys of profile other'],
+] as const) {
+  test(`a credentials file with ${what}: its other entries are used, and it is never overwritten (every call went out without its key)`, async (t) => {
+    const others = odd === 'profile other' ? { other: 'x' } : odd.endsWith('other') ? { other: { serviceKeys: ['x'] } } : {}
+    const text = JSON.stringify({ version: 1, profile: 'default', profiles: { default: profile, ...others } }, null, 2)
+    const s = setup(t, text)
+    const line = `carbium: ${s.file} has an entry that cannot be read (${odd})`
+    const rpc = await s.run(['rpc', 'getSlot'])
+    assert.deepEqual([rpc.code, rpc.stdout, rpc.stderr, s.sent], [0, '321\n', `${line}; the rest is used\n`, [GOOD]])
+    s.calls.length = 0
+    for (const args of WRITERS) {
+      const r = await s.run([...args, '-y', '--allow-writes'], { typed: GOOD + '\n' })
+      assert.deepEqual([r.code, r.stderr], [2, `${line}, so it is not overwritten\n  what to do: repair it, or move it away, then run the command again\n`], args.join(' '))
+    }
+    assert.deepEqual(s.calls, [])
+    const ended = await s.run(['keys', 'revoke', '17', '-y'])
+    assert.equal(ended.code, 0)
+    assert.match(ended.stderr, /the rest is used\ncarbium: the profile could not be written .*so it is not overwritten\); it still holds key 17 as old, which no longer works\n$/)
+    assert.equal(readFileSync(s.file, 'utf8'), text)
+  })
+}
+
+test('a credentials file that names no default profile is read, and the next save completes it (its keys were not found)', async (t) => {
+  const s = setup(t, file1(saved({ good: key(GOOD, 18) }, 'good')).replace('  "profile": "default",\n', ''))
+  const r = await s.run(['rpc', 'getSlot'])
+  assert.deepEqual([r.code, r.stderr, s.sent], [0, '', [GOOD]])
+  assert.equal((await s.run(SET)).code, 0)
+  assert.equal((JSON.parse(readFileSync(s.file, 'utf8')) as { profile: string }).profile, 'default')
+  assert.deepEqual(s.names(), { good: GOOD })
+})
+
+test('keys rotate --secret-file goes through with a credentials file that cannot be read, as keys create does, and says what the file may hold', async (t) => {
+  const s = setup(t, 'not json')
+  const env = { CARBIUM_ACCOUNT_KEY: ACCOUNT }, out = join(s.dir, 'new.key')
+  const r = await s.run(['keys', 'rotate', '17', '-y', '--allow-writes', '--dashboard', 'http://127.0.0.1', '--secret-file', out], { env })
+  assert.deepEqual([r.code, r.stderr], [0, `carbium: ${s.file} is not readable JSON; starting empty\ncarbium: ${s.file} is not readable JSON, so it was left alone and may still hold the old value of key 17, which no longer works\n`])
+  assert.equal(readFileSync(out, 'utf8'), FRESH + '\n')
+  s.calls.length = 0
+  const named = await s.run(['keys', 'rotate', '17', '-y', '--allow-writes', '--dashboard', 'http://127.0.0.1', '--secret-file', join(s.dir, 'never-made'), '--save-as', 'x'], { env })
+  assert.deepEqual([named.code, s.calls], [2, []], 'with --save-as it is to be stored in the file too')
+  assert.equal(readFileSync(s.file, 'utf8'), 'not json')
+})
 
 /** Ends key 17 with a file that cannot be read: nothing of the profile is known, and nothing of it is changed. */
 async function endWithUnreadable(t: { after(fn: () => void): void }, text: string | undefined, why = ''): Promise<void> {
@@ -455,12 +498,13 @@ test('__proto__, constructor and toString are names like any other, for a profil
 
 test('--save-as with a name that holds another key stops before the service is asked, also with --yes, and names the holder', async (t) => {
   for (const args of [['keys', 'create'], ['keys', 'rotate', '17'], ['keys', 'rotate', '17', '--secret-file', 'never-made']]) {
+    const unnamed = (name: string, held: string): string => (args[1] === 'rotate' && name === 'mine' ? `holds a key that was saved without its id (${held}): key 17 or another one, so no key was changed\n  what to do: give --save-as a name that is not in use, then carbium config set defaultServiceKey <that name>` : `holds another key (${held}), so no key was changed\n  what to do: give --save-as a name that is not in use; carbium config list shows them`)
     for (const [name, holder] of [['good', GOOD], ['mine', 'c_serv_' + 'MINEPLANTED0000000000000']] as const) {
       const text = file1(saved({ old: key(OLD, 17), good: key(GOOD, 18), mine: key('c_serv_' + 'MINEPLANTED0000000000000') }, 'old'))
       const s = setup(t, text)
       const r = await s.run([...args, '--save-as', name, '--yes'])
       assert.equal(r.code, 2, r.stderr)
-      assert.equal(r.stderr, `carbium: the name ${name} holds another key (${holder.slice(0, 11)}), so no key was changed\n  what to do: give --save-as a name that is not in use; carbium config list shows them\n`)
+      assert.equal(r.stderr, `carbium: the name ${name} ${unnamed(name, holder.slice(0, 11))}\n`)
       assert.deepEqual(s.calls, ['GET /v1/api-key'], 'the read of the account key only')
       assert.equal(readFileSync(s.file, 'utf8'), text)
     }
@@ -680,11 +724,16 @@ test('a webhook secret is stored only when it has the form of one', async (t) =>
   }
 })
 
-test('a --service-key name that is not saved stops with the saved names, and no call goes out', async (t) => {
+test('a --service-key name that is not saved stops a call that needs it, with the saved names; a call that has its key from elsewhere, or needs none, goes on as before', async (t) => {
   const s = setup(t, file1(saved({ dev: key(OLD, 17), prod: key(GOOD, 18) }, 'dev')))
-  for (const env of [{}, { CARBIUM_KEY: FRESH }]) for (const name of ['prdo', '']) {
-    const r = await s.run(['rpc', 'getSlot', '--service-key', name], { env })
+  for (const name of ['prdo', '']) {
+    const r = await s.run(['rpc', 'getSlot', '--service-key', name])
     assert.deepEqual([r.code, r.stdout, r.stderr], [2, '', `carbium: no stored service key named ${name || '""'} in profile default\n  what to do: use one that is saved: dev, prod\n`])
+    assert.deepEqual(s.calls, [])
+    const given = await s.run(['rpc', 'getSlot', '--service-key', name], { env: { CARBIUM_KEY: FRESH } })
+    assert.deepEqual([given.code, given.stdout, given.stderr, s.sent.splice(0)], [0, '321\n', '', [FRESH]])
+    assert.equal((await s.run(['config', 'list', '--service-key', name])).code, 0)
+    s.calls.length = 0
   }
   const none = await s.run(['prices', 'a', '--service-key', 'prod', '--profile', 'empty'])
   assert.equal(none.code, 2)

@@ -3,7 +3,6 @@ import { CarbiumAccount, CarbiumSession, isCarbiumError, type ProofOfWork, type 
 import { base58Decode, decodeSignature } from '../base58.ts'
 import { KEY_PREFIX_LEN, serviceKeysOf, usedServiceKey, type StoredAccountKey, type StoredServiceKey } from '../config.ts'
 import { CliError, EXIT, register, type Ctx } from '../main.ts'
-import { noteNewDefault, removeSavedKeyAliases, savedKeyAliases } from './account.ts'
 
 /** The one form of each kind of key: what a user pastes and what the service answers is stored only in it. */
 const isServiceKey = (raw: unknown): raw is string => typeof raw === 'string' && /^c_serv_[A-Za-z0-9]{5,200}$/.test(raw)
@@ -239,6 +238,27 @@ register([
     },
   },
 ])
+
+/** The names a key has in this profile: by its id, or by its value when `keys save` stored it again without the id. */
+export function savedKeyAliases(ctx: Ctx, keyId: number): string[] {
+  const all = Object.entries(ctx.profile.serviceKeys ?? {})
+  const values = all.filter(([, k]) => k.keyId === keyId).map(([, k]) => k.value)
+  return all.filter(([, k]) => k.keyId === keyId || (k.keyId === undefined && values.includes(k.value))).map(([name]) => name)
+}
+
+/** Forget names whose key the service has ended. The caller persists the profile. */
+export function removeSavedKeyAliases(ctx: Ctx, names: string[]): void {
+  for (const name of names) {
+    delete ctx.profile.serviceKeys?.[name]
+    if (ctx.profile.defaultServiceKey === name) delete ctx.profile.defaultServiceKey
+  }
+}
+
+/** The default changes by itself when its key is gone, or when a key is stored and none was set: `before` is the one calls used until now. */
+export function noteNewDefault(ctx: Ctx, before: string | undefined): void {
+  const now = usedServiceKey(ctx.profile)
+  if (before !== undefined && now !== undefined && now !== before) ctx.err(`note: the default service key is now ${now} (${ctx.profile.serviceKeys?.[now]?.prefix})`)
+}
 
 /** The name of a key that nobody named; the service always sends an id, and without one no saved key counts as the same. */
 const ownName = (keyId: number | undefined): string => (keyId === undefined ? 'key-new' : `key-${keyId}`)

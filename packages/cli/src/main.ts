@@ -340,8 +340,14 @@ export async function main(argv: string[], ioIn: Partial<Io> = {}): Promise<numb
   let selfCache: Promise<AccountApiKey> | undefined
   const heldServiceKey = (): string | undefined => {
     if (fileKey?.startsWith('c_serv_')) return fileKey
+    if (io.env['CARBIUM_KEY']) return io.env['CARBIUM_KEY']
+    const keys = ctx.profile.serviceKeys ?? {}
+    if (flags.serviceKey !== undefined && !Object.hasOwn(keys, flags.serviceKey)) {
+      const names = Object.keys(keys)
+      throw new CliError(EXIT.usage, `no stored service key named ${flags.serviceKey || '""'} in profile ${flags.profile}`, names.length ? `what to do: use one that is saved: ${names.join(', ')}` : `what to do: none is saved there; ${KEY_HINT}`)
+    }
     const name = flags.serviceKey ?? usedServiceKey(ctx.profile)
-    return io.env['CARBIUM_KEY'] || (name ? ctx.profile.serviceKeys?.[name]?.value : undefined)
+    return name ? keys[name]?.value : undefined
   }
 
   const client = (apiKey: string): Carbium => createCarbium({ apiKey, endpoint: ctx.endpoint(), ...fetchOpt })
@@ -423,17 +429,13 @@ export async function main(argv: string[], ioIn: Partial<Io> = {}): Promise<numb
   try {
     if (store.problem) {
       if (cmd.saves?.(ctx) && store.problem.error instanceof CliError) throw store.problem.error
-      err(`carbium: ${store.file} ${store.problem.why}; starting empty`)
-      if (cmd.access === 'write' || cmd.access === 'destructive') {
+      err(`carbium: ${store.file} ${store.problem.why}; ${store.problem.rest ? 'the rest is used' : 'starting empty'}`)
+      if (!store.problem.rest && (cmd.access === 'write' || cmd.access === 'destructive')) {
         // the account key, the permission to write and the dashboard are in the file that cannot be read
         const missing = [...(fileKey?.startsWith('c_acct_') || io.env['CARBIUM_ACCOUNT_KEY'] ? [] : ['the account key in CARBIUM_ACCOUNT_KEY or --key-file']), ...(flags.allowWrites ? [] : ['--allow-writes'])]
         if (missing.length) throw new CliError(EXIT.auth, `with that file unread, this command needs ${missing.join(' and ')}`, `what to do: give ${missing.length > 1 ? 'both' : 'it'}, and --dashboard <url> when the profile names one of its own`)
         if (!flags.dashboard) err(`carbium: asking ${ctx.dashboard()}; if the profile names another dashboard, give it with --dashboard <url>`)
       }
-    }
-    if (flags.serviceKey !== undefined && !Object.hasOwn(ctx.profile.serviceKeys ?? {}, flags.serviceKey)) {
-      const names = Object.keys(ctx.profile.serviceKeys ?? {})
-      throw new CliError(EXIT.usage, `no stored service key named ${flags.serviceKey || '""'} in profile ${flags.profile}`, names.length ? `what to do: use one that is saved: ${names.join(', ')}` : `what to do: none is saved there; ${KEY_HINT}`)
     }
     if (cmd.access === 'write' || cmd.access === 'destructive') await ctx.requireWrite(cmd.scope)
     const data = await cmd.run(ctx)

@@ -53,7 +53,7 @@ function obj(v: unknown): Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
 }
 
-/** A limit the service reads as given, at most `most`. It takes anything but a whole number of 0 or more ("50", -5, 5.5) for its own 1,000 rows, so those become `other`. */
+/** A limit the service reads as given, at most `most`. Anything but a whole number of 0 or more ("50", -5, 5.5) becomes `other`: some methods refuse it, the others take it for their own 1,000 rows. */
 const rows = (limit: unknown, most: number, other = most): number => (Number.isSafeInteger(limit) && (limit as number) >= 0 ? Math.min(limit as number, most) : other)
 
 /** The cost gate: shapes whose worst case passes about 1,000 credits need confirm_cost: true, and some limits are capped whatever the flag. */
@@ -84,6 +84,11 @@ export function checkCost(method: string, params: unknown[], confirm: boolean): 
   }
 }
 
+/** These three DAS methods take ids, no limit. */
+const byIds = (method: string): boolean => /^getAsset(s|Batch)?$/.test(method)
+
+/** The rows a paged list is asked for, when that is not what the caller wrote. */
+const lowered = (config: Record<string, unknown>, asked: unknown): number | undefined => (asked === config['limit'] ? undefined : (asked as number))
 /** Asks a paged list for no more rows than the answer shows, so the service's cursor stands after the last one shown. */
 const asShown = (config: Record<string, unknown>, shown = DEFAULT_LIMIT): Record<string, unknown> => ({ ...config, limit: rows(config['limit'], shown) })
 
@@ -111,12 +116,12 @@ export function createServer(options: ServerOptions = {}): McpServer {
     },
   )
 
-  const guard = <A>(fn: (args: A) => Promise<unknown>, opts: { limit?: (args: A) => number | undefined; notice?: () => string | undefined; more?: () => string | undefined } = {}) =>
+  const guard = <A>(fn: (args: A) => Promise<unknown>, opts: { limit?: (args: A) => number | undefined; asked?: (args: A) => number | undefined; notice?: () => string | undefined; more?: () => string | undefined } = {}) =>
     async (args: A): Promise<CallToolResult> => {
       try {
         const data = await fn(args)
         const limit = opts.limit?.(args)
-        return dataResult(data, redactor, { ...(limit === undefined ? {} : { limit }), notice: opts.notice?.() })
+        return dataResult(data, redactor, { ...(limit === undefined ? {} : { limit }), asked: opts.asked?.(args), notice: opts.notice?.() })
       } catch (e) {
         return failure(redactor, e, opts.more?.())
       }
@@ -207,7 +212,8 @@ export function createServer(options: ServerOptions = {}): McpServer {
       try {
         const fn = (carbium.rpc as unknown as Record<string, (...p: unknown[]) => Promise<unknown>>)[a.method]
         if (!fn) return errorResult(redactor, `${a.method} is not a served method`)
-        return dataResult(await fn(...gate.params), redactor, a.limit === undefined ? {} : { limit: a.limit })
+        const asked = a.method === 'getTransactionsForAddress' ? lowered(obj(a.params?.[1]), obj(gate.params[1])['limit']) : undefined
+        return dataResult(await fn(...gate.params), redactor, { ...(a.limit === undefined ? {} : { limit: a.limit }), asked })
       } catch (e) {
         return failure(redactor, e)
       }
@@ -221,8 +227,8 @@ export function createServer(options: ServerOptions = {}): McpServer {
     }, guard(async (a) => {
       const fn = (carbium.das as unknown as Record<string, (p: unknown) => Promise<unknown>>)[a.method]
       if (!fn) throw new Error(`${a.method} is not a served method`)
-      return fn(/^getAsset(s|Batch)?$/.test(a.method) ? a.params : asShown(a.params, a.limit)) // these three take ids, no limit
-    }, { limit: (a) => a.limit }))
+      return fn(byIds(a.method) ? a.params : asShown(a.params, a.limit))
+    }, { limit: (a) => a.limit, asked: (a) => (byIds(a.method) ? undefined : lowered(a.params, asShown(a.params, a.limit)['limit'])) }))
 
     server.registerTool('carbium_swap', {
       title: 'Swap quote, prices and unsigned swap build',
