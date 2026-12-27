@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -144,6 +145,42 @@ test('no answer, a port nobody listens on: kind transport after 4 tries, and the
   t.after(() => again.stop())
   await again.start(Number(new URL(endpoint).port))
   assert.equal((await carbium.quote.health()).ok, true)
+})
+
+test('a connection that goes silent under a call: a ping after 30 s, dropped 10 s later, and the next attempt gets a new one', async (t) => {
+  const wait = globalThis.setTimeout // those two times alone are shorter here: 0.3 s and 1 s
+  t.mock.method(globalThis, 'setTimeout', (f: () => void, ms?: number, ...a: unknown[]) => wait(f, ms === 30_000 ? 300 : ms === 10_000 ? 1000 : ms, ...a))
+  let slow = true
+  const { grpc, endpoint } = await both(t, async () => (slow && (await new Promise((r) => wait(r, 750))), health))
+  const silent = new Set<Socket>()
+  const open = new Set<Socket>()
+  const relay = createServer((near) => {
+    const far = connect(Number(new URL(endpoint).port), '127.0.0.1')
+    open.add(near)
+    for (const [from, to] of [[near, far], [far, near]] as const) from.on('data', (c) => silent.has(near) || to.write(c)).on('error', () => undefined).on('close', () => to.destroy())
+  })
+  await new Promise<void>((r) => relay.listen(0, '127.0.0.1', r))
+  t.after(() => relay.close())
+  const carbium = createCarbium({ retry: { random: () => 0 }, fetch: carbonQuotes({ endpoint: `http://127.0.0.1:${(relay.address() as AddressInfo).port}` }) })
+
+  assert.equal((await carbium.quote.health()).ok, true)
+  assert.ok(grpc.pings > 0, 'an answer that takes longer than 30 s is waited for while the pings come back')
+  slow = false
+  await new Promise((r) => wait(r, 100)) // a ping sent just before the answer is still counted
+  const before = grpc.pings
+  await new Promise((r) => wait(r, 700))
+  assert.equal(grpc.pings, before, 'no ping while no call runs')
+
+  const freeze = (): void => open.forEach((s) => silent.add(s))
+  freeze()
+  const at = performance.now()
+  const e = await failure(carbium.call('health', undefined, { retry: false }))
+  assert.deepEqual([e.kind, e.httpStatus, e.retryable], ['transport', 0, true])
+  assert.ok(performance.now() - at < 5000, `ended after ${performance.now() - at} ms; the client's own timeout is 100 s`)
+  assert.equal((await carbium.quote.health()).ok, true)
+  freeze()
+  assert.equal((await carbium.quote.health()).ok, true, 'one call: its second attempt answers')
+  assert.deepEqual(grpc.seen.map((c) => c.connection), [1, 2, 3])
 })
 
 test("a user's cancel ends one call with the user's own reason", async (t) => {

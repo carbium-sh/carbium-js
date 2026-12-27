@@ -24,6 +24,8 @@ export class GrpcServer {
   readonly seen: GrpcSeen[] = []
   /** Calls whose stream the client closed before an answer. */
   cancelled = 0
+  /** HTTP/2 pings the client sent. */
+  pings = 0
   readonly #server: Http2Server = createServer()
   readonly #sessions = new Set<ServerHttp2Session>()
   readonly #reply: (call: GrpcSeen) => GrpcReply | Promise<GrpcReply>
@@ -34,7 +36,7 @@ export class GrpcServer {
     this.#server.on('session', (session) => {
       const connection = ++connections
       this.#sessions.add(session)
-      session.on('error', () => undefined).on('close', () => this.#sessions.delete(session))
+      session.on('error', () => undefined).on('close', () => this.#sessions.delete(session)).on('ping', () => this.pings++)
       session.on('stream', (stream, headers) => {
         const chunks: Buffer[] = []
         stream.on('error', () => undefined)

@@ -60,9 +60,9 @@ function errorOf(e: QuoteError): Record<string, unknown> {
   return { code, message, ...(Object.keys(data).length > 0 && { data }) }
 }
 
-/** One connection, opened at the first call and kept. Each call comes back as the HTTP answer the JSON door gives; no answer throws. */
+/** One connection, opened at the first call and kept; one that stays silent under a call for 30 s, then 10 s more after a ping, is dropped. Each call comes back as the HTTP answer the JSON door gives; no answer throws. */
 export function connect(endpoint: string): QuoteCaller {
-  const transport = createGrpcTransport({ baseUrl: endpoint, readMaxBytes: 64 * 1024 * 1024, pingIntervalMs: 30_000 })
+  const transport = createGrpcTransport({ baseUrl: endpoint, readMaxBytes: 64 * 1024 * 1024, pingIntervalMs: 30_000, pingTimeoutMs: 10_000 })
   return async (call, given, signal) => {
     const answer = (status: number, body: Record<string, unknown>, metadata: Headers, headers: Record<string, string> = {}): Response => {
       const requestId = metadata.get('x-request-id')
