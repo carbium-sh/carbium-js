@@ -41,7 +41,7 @@
     "carbium": "./dist/bin.mjs"
   },
   "dependencies": {
-    "@carbium/sdk": "workspace:^",
+    "@carbium/sdk": "workspace:*",
     "@noble/hashes": "2.4.0"
   },
   "scripts": {
