@@ -1,73 +1,9 @@
 // The WebSocket client against a fake csocket: auth carrier, routing, and the close-code reconnect table.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { WebSocketServer, WebSocket as NodeWs } from 'ws'
-import type { AddressInfo, Socket } from 'node:net'
-import type { IncomingMessage } from 'node:http'
+import { WebSocket as NodeWs } from 'ws'
 import { CarbiumSocket, type CarbiumError, type PriceNotification, type WebSocketConstructor } from '../dist/index.mjs'
-
-const KEY = 'c_serv_' + 'wskey00000000000000000'
-
-interface Fake {
-  url: string
-  received: Array<{ method: string; params?: unknown[] }>
-  handshakes: IncomingMessage[]
-  connections: number
-  /** Refuse this many of the next handshakes with 503. */
-  refuseNext: number
-  closeAll(code: number, reason: string): void
-  notify(serverId: number, method: string, result: unknown): void
-  stop(): Promise<void>
-}
-
-function fakeServer(opts: { refuse?: { status: number; headers?: Record<string, string>; body?: string }; refuseFirst?: number; ackDelayMs?: number; ackWith?: (connection: number) => { method: string; result: unknown } | undefined; errorFor?: (method: string) => unknown } = {}): Promise<Fake> {
-  return new Promise((resolve) => {
-    let nextId = 100
-    const sockets = new Set<NodeWs>()
-    const fake: Fake = { url: '', received: [], handshakes: [], connections: 0, refuseNext: 0, closeAll: () => undefined, notify: () => undefined, stop: async () => undefined }
-    const wss = new WebSocketServer({
-      port: 0,
-      host: '127.0.0.1',
-      handleProtocols: (protocols) => (protocols.has('carbium') ? 'carbium' : false),
-      verifyClient: (info, cb) => {
-        fake.handshakes.push(info.req)
-        if (opts.refuse && (opts.refuseFirst === undefined || fake.handshakes.length <= opts.refuseFirst)) return cb(false, opts.refuse.status, opts.refuse.body ?? 'refused', opts.refuse.headers ?? {})
-        if (fake.refuseNext > 0) return (fake.refuseNext--, cb(false, 503, 'refused'))
-        cb(true)
-      },
-    })
-    wss.on('connection', (ws) => {
-      const connection = ++fake.connections
-      sockets.add(ws)
-      ws.on('close', () => sockets.delete(ws))
-      ws.on('message', (raw) => {
-        const msg = JSON.parse(String(raw)) as { id: number; method: string; params?: unknown[] }
-        fake.received.push({ method: msg.method, ...(msg.params ? { params: msg.params } : {}) })
-        const error = opts.errorFor?.(msg.method)
-        const reply = error ? { jsonrpc: '2.0', id: msg.id, error } : msg.method.endsWith('Subscribe') ? { jsonrpc: '2.0', id: msg.id, result: nextId++ } : { jsonrpc: '2.0', id: msg.id, result: true }
-        const note = msg.method.endsWith('Subscribe') ? opts.ackWith?.(connection) : undefined
-        setTimeout(() => {
-          if (ws.readyState !== ws.OPEN) return
-          const tcp = (ws as unknown as { _socket: Socket })._socket // corked, the ack and its notification leave in one write and reach the client in one read
-          tcp.cork()
-          ws.send(JSON.stringify(reply))
-          if (note && !error) ws.send(JSON.stringify({ jsonrpc: '2.0', method: note.method, params: { subscription: reply.result, result: note.result } }))
-          tcp.uncork()
-        }, msg.method.endsWith('Subscribe') ? (opts.ackDelayMs ?? 0) : 0)
-      })
-    })
-    fake.closeAll = (code, reason) => { for (const s of sockets) s.close(code, reason) }
-    fake.notify = (serverId, method, result) => { for (const s of sockets) s.send(JSON.stringify({ jsonrpc: '2.0', method, params: { subscription: serverId, result } })) }
-    fake.stop = () => new Promise<void>((r) => { for (const s of sockets) s.terminate(); wss.close(() => r()) })
-    wss.on('listening', () => { fake.url = `ws://127.0.0.1:${(wss.address() as AddressInfo).port}`; resolve(fake) })
-  })
-}
-
-const until = (cond: () => boolean, ms = 8000): Promise<void> => new Promise((res, rej) => {
-  const t0 = Date.now()
-  const tick = (): void => { if (cond()) res(); else if (Date.now() - t0 > ms) rej(new Error('timed out waiting')); else setTimeout(tick, 10) }
-  tick()
-})
+import { fakeServer, KEY, runtimes, until } from './helpers/socket.ts'
 
 test('subscribe over the global WebSocket: subprotocol carrier, ack, notification routed by server id, no key in the URL', async (t) => {
   const f = await fakeServer()
@@ -348,8 +284,6 @@ test('priceSubscribe refused because the account holds all its price streams is 
     socket.close()
   }
 })
-
-const runtimes = [['global WebSocket', {}], ['ws package', { WebSocket: NodeWs as unknown as WebSocketConstructor, carrier: 'header' as const }]] as const
 
 test('an ack and the first notification in one network read: the notification reaches its callback, on both runtimes', async (t) => {
   for (const [name, extra] of runtimes) {

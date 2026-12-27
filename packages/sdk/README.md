@@ -193,7 +193,10 @@ ended: the account moves to Free within about a minute, so it waits a minute and
 where its status cannot be read (a browser, or Node's own `WebSocket`) looks like a network drop and is retried with
 backoff to 30 s; pass the `ws` package to see a 401 or 403 at once. Nothing is replayed by the server after a
 disconnect: `onReseed` fires after every reconnect so you re-read what you may have missed (`gap: true` after
-`stream_gap_reseed_required`). `signatureSubscribe` fires once; after a reconnect, check `getSignatureStatuses`.
+`stream_gap_reseed_required`). `signatureSubscribe` fires once; after a reconnect, check `getSignatureStatuses`. With
+no subscription left the socket closes its connection: at once after the last `unsubscribe()`, half a second later
+when the last one ended by itself (the one message of `signatureSubscribe`, a refusal). So a program that waits for
+one signature ends without `close()`, and the next subscribe opens the socket again.
 
 The key travels in the `Sec-WebSocket-Protocol` handshake header by default, which works in browsers and Node. In
 Node you may pass the `ws` package, 8.23.0 or later (`new CarbiumSocket({ apiKey, WebSocket: ws, carrier: 'header' })`) to use the

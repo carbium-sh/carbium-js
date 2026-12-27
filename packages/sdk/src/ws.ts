@@ -126,6 +126,8 @@ interface Pending {
 const RETRY_REASONS: ReadonlySet<string> = new Set(['RATE_LIMITED', 'LOAD_SHED', 'FREE_SUBNET_LIMITED', 'FREE_TIER_BUSY', 'CREDITS_PENDING'])
 const BIND_BATCH = 32
 const PING_WATCHDOG_MS = 75_000
+/** How long a socket whose last subscription ended by itself stays open for the next one: signatures watched one after another share a connection. */
+const LINGER_MS = 500
 /** The handshake refusal of a key whose paid term ended, before the account moved to Free (the guide's handshake refusals). */
 const TERM_ENDED = 'api key suspended: the plan term ended; renew on the dashboard'
 
@@ -140,7 +142,9 @@ interface HandshakeAnswer {
 /**
  * JSON-RPC subscriptions over wss://services.carbium.sh with the published reconnect rules: every live subscription
  * is bound again after a reconnect, server ids are remapped, and onReseed tells you to re-read state. Nothing is
- * replayed by the server after a disconnect.
+ * replayed by the server after a disconnect. With no subscription left the socket closes its connection, at once when you
+ * unsubscribed the last one, half a second later when it ended by itself (signatureSubscribe's one message, a refusal); the
+ * next subscribe opens it again.
  */
 export class CarbiumSocket {
   readonly url: string
@@ -168,6 +172,7 @@ export class CarbiumSocket {
   #handshakeRetryAfterMs: number | undefined
   #watchdog: ReturnType<typeof setTimeout> | undefined
   #timer: ReturnType<typeof setTimeout> | undefined
+  #lingering: ReturnType<typeof setTimeout> | undefined
 
   constructor(options: SocketOptions = {}) {
     const apiKey = options.apiKey || undefined
@@ -207,6 +212,8 @@ export class CarbiumSocket {
     ready.catch(() => undefined)
     const handle: Handle = { method, params: params as unknown[], onNotification: onNotification as (result: never) => void, serverId: undefined, acked: false, resolve, reject }
     this.#handles.set(localId, handle)
+    clearTimeout(this.#lingering)
+    this.#timer?.ref?.()
     if (this.#state === 'open') void this.#bind(handle)
     else if (this.#state === 'idle' || this.#state === 'closed') this.#connect()
     return {
@@ -217,10 +224,14 @@ export class CarbiumSocket {
         this.#handles.delete(localId)
         if (h.serverId !== undefined) {
           this.#byServerId.delete(h.serverId)
-          if (this.#state === 'open') await this.#request(method.replace(/Subscribe$/, 'Unsubscribe'), [h.serverId]).catch(() => undefined) // false or -32602 both mean gone
+          if (this.#state === 'open') {
+            this.#linger(false) // a server that never answers holds nobody
+            await this.#request(method.replace(/Subscribe$/, 'Unsubscribe'), [h.serverId]).catch(() => undefined) // false or -32602 both mean gone
+          }
         }
         if (!h.acked) h.reject(new CarbiumError({ kind: 'socket', method, message: 'unsubscribed before the acknowledgement' }))
-        if (this.#handles.size === 0 && this.#state === 'open') this.#ws?.close(1000, 'no subscriptions')
+        if (this.#handles.size === 0) this.#timer?.unref?.() // a backoff nobody waits for does not keep the program alive (a browser's timer is a number)
+        this.#closeIfEmpty()
       },
     }
   }
@@ -259,6 +270,7 @@ export class CarbiumSocket {
   close(): void {
     this.#closedByUser = true
     if (this.#timer) clearTimeout(this.#timer)
+    clearTimeout(this.#lingering)
     this.#clearWatchdog()
     const err = new CarbiumError({ kind: 'socket', message: 'the socket was closed' })
     for (const h of this.#handles.values()) if (!h.acked) h.reject(err)
@@ -266,6 +278,24 @@ export class CarbiumSocket {
     this.#byServerId.clear()
     if (this.#ws && this.#ws.readyState <= 1) this.#ws.close(1000, 'client close')
     this.#setState('closed')
+  }
+
+  /** With no subscription left: closes the connection and lets go of it in one step, so that a subscribe from here on opens a new one. */
+  #closeIfEmpty(endedByItself = false): void {
+    const ws = this.#ws
+    if (this.#handles.size > 0 || this.#state !== 'open' || !ws || ws.readyState > 1) return // past 1 the server is closing: its close event decides
+    clearTimeout(this.#lingering)
+    if (endedByItself) this.#everOpened = false // nobody was subscribed for a while, so the next open is no reconnect to re-read state after
+    const why = { code: 1000, reason: 'no subscriptions' }
+    ws.close(why.code, why.reason)
+    if (ws === this.#ws) this.#onClose(why)
+  }
+
+  /** The last subscription is gone: closes the connection unless a new one comes within LINGER_MS. */
+  #linger(endedByItself = true): void {
+    if (this.#handles.size > 0) return
+    clearTimeout(this.#lingering)
+    this.#lingering = setTimeout(() => this.#closeIfEmpty(endedByItself), LINGER_MS)
   }
 
   #setState(s: SocketState, info?: CloseInfo): void {
@@ -325,6 +355,7 @@ export class CarbiumSocket {
       this.#everOpened = true
       this.#setState('open')
       this.#armWatchdog()
+      this.#linger() // the last one may have left while this connection opened
       void this.#rebindAll().then(() => {
         if (reconnect && ws === this.#ws && this.#state === 'open' && this.#opts.onReseed) {
           const gap = this.#gap
@@ -333,7 +364,7 @@ export class CarbiumSocket {
         }
       })
     })
-    ws.addEventListener('message', (ev) => this.#onMessage(ev.data))
+    ws.addEventListener('message', (ev) => this.#onMessage(ev.data, ws))
     ws.addEventListener('error', () => {
       // A refused handshake fires error, and some runtimes (Node 22's WebSocket) never follow it with close: treat it as 1006.
       if (this.#openedThisConnection) return // after open, the close event that follows carries the decision
@@ -362,7 +393,7 @@ export class CarbiumSocket {
     this.#watchdog = undefined
   }
 
-  #onMessage(data: unknown): void {
+  #onMessage(data: unknown, ws: WebSocketLike): void {
     let msg: { id?: unknown; result?: unknown; error?: { code?: unknown; message?: unknown; data?: unknown }; method?: unknown; params?: { subscription?: unknown; result?: unknown } }
     try {
       msg = JSON.parse(typeof data === 'string' ? data : String(data))
@@ -387,13 +418,13 @@ export class CarbiumSocket {
       }
       return
     }
-    if (typeof msg.method === 'string' && msg.method.endsWith('Notification') && typeof msg.params?.subscription === 'number') {
+    if (typeof msg.method === 'string' && msg.method.endsWith('Notification') && typeof msg.params?.subscription === 'number' && ws === this.#ws) {
       const h = this.#byServerId.get(msg.params.subscription)
       if (!h) return
       this.#overloadCloses = 0 // a connection that delivers is not overloaded
       if (msg.method === 'signatureNotification') {
         this.#byServerId.delete(msg.params.subscription)
-        for (const [k, v] of this.#handles) if (v === h) this.#handles.delete(k)
+        this.#forget(h)
       }
       h.onNotification(msg.params.result as never)
     }
@@ -419,8 +450,14 @@ export class CarbiumSocket {
     return false
   }
 
-  #drop(h: Handle, err: CarbiumError): void {
+  /** A subscription that ended by itself. */
+  #forget(h: Handle): void {
     for (const [k, v] of this.#handles) if (v === h) this.#handles.delete(k)
+    this.#linger()
+  }
+
+  #drop(h: Handle, err: CarbiumError): void {
+    this.#forget(h)
     if (h.acked) this.#opts.onError?.(err)
     else h.reject(err)
   }
@@ -520,8 +557,8 @@ export class CarbiumSocket {
       delay = cap / 2 + r * (cap / 2)
       if (this.#handshakeRetryAfterMs !== undefined) delay = Math.max(delay, this.#handshakeRetryAfterMs)
     }
+    this.#timer = setTimeout(() => (this.#handles.size > 0 ? this.#connect() : this.#setState('idle')), delay) // before onState, which may unsubscribe or close
     this.#setState('backoff', info)
-    this.#timer = setTimeout(() => this.#connect(), delay)
   }
 }
 
