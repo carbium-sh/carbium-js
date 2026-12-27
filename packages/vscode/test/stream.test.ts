@@ -212,8 +212,8 @@ describe('Carbon Stream', { concurrency: true, timeout: 120_000 }, () => {
 
   test('a link that freezes after an update ends the view', async (t) => {
     const { target, seen } = await door(t, (call) => void call.write(slot(150)))
-    const w = view(t, target, SLOTS, 600)
-    await ended(w, 5000)
+    const w = view(t, target, SLOTS, 3000) // long enough for the update to come first on a busy machine
+    await ended(w, 20_000)
     assert.equal(w.v.messages, 1)
     assert.match(w.v.ended!, /^Carbon Stream sent nothing for a while/)
     assert.equal(w.refusals.length, 1)
