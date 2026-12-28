@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2
+
+- **A Carbon Stream filter says what it lacks.** A status filter names an account or a signature. One that names neither is held back, and the line under it lists the three fields that fix it.
+- **A refused quote shows why:** the exchange labels that work, the reason there is no route, the largest amount a launch curve takes.
+- **Look up what a wallet was paid without a question.** `getTransactionsForAddress` with only `tokenAccounts` costs 1 credit a page, so the editor runs it at once.
+
 ## 0.2.1
 
 - **Inspect says who gave and who got.** A transaction opens with a line for each balance that changed, up to six: the coin, the amount, the wallet.
