@@ -6,8 +6,9 @@
 // names. Send the key as metadata: x-api-key, x-token or authorization ("Bearer <key>").
 // Token amounts are whole base units, mints and accounts base58. A quote_id is good on both: quote over JSON-RPC, swap over gRPC, or
 // the other way round.
-// A refusal is a gRPC status whose details hold a google.rpc.Status with a QuoteError, and a google.rpc.RetryInfo where waiting helps.
-// ABORTED means: ask for a new quote, never send the same quote_id again. FAILED_PRECONDITION means: a new quote does not help either.
+// A refusal is a gRPC status whose details hold a google.rpc.Status with a QuoteError, and a google.rpc.RetryInfo when JSON-RPC sends
+// Retry-After. ABORTED means: ask for a new quote (after that wait, if there is one), never send the same quote_id again.
+// FAILED_PRECONDITION means: a new quote does not help either.
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
@@ -801,7 +802,7 @@ export type QuoteError = Message<"carbium.quotes.v1.QuoteError"> & {
   retryable?: boolean | undefined;
 
   /**
-   * how long to wait, where waiting helps
+   * the wait JSON-RPC sends as Retry-After
    *
    * @generated from field: optional uint64 retry_after_ms = 7;
    */
