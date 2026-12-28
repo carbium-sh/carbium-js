@@ -1,7 +1,7 @@
 import { checkCost, Redactor } from '@carbium/mcp'
 import { CarbiumError, createCarbium, isCarbiumError, SUBSCRIPTIONS, type ClientOptions, type MethodName, type SubscriptionName, type WebSocketConstructor } from '@carbium/sdk'
 import WebSocket from 'ws'
-import { routerHint } from '../../mcp/src/refusal.ts'
+import { refusalLine, routerHint } from '../../mcp/src/refusal.ts'
 import { field, parseExact } from './exact.ts'
 import { costly } from './filters.ts'
 import { OFFERED } from './schema.ts'
@@ -96,8 +96,8 @@ export function explain(e: unknown, method: string): Refusal {
   if (e.httpStatus === 429) return say(`${method}: ${e.message}.${wait(e)}.`)
   const min = field(e.data, 'min_amount_in')
   if (min && /^\d+$/.test(min)) return say(`${method}: the amount is too small. Send at least ${min} base units.`)
-  const hint = routerHint(e)
-  return say(`${method}: ${e.message}${hint ? `. ${hint}` : ''}`)
+  const hint = routerHint(e), named = refusalLine(e)
+  return say(`${method}: ${e.message}${named ? `. Details: ${named}` : ''}${hint ? `. ${hint}` : ''}`)
 }
 
 const TEN_CREDITS: ReadonlySet<string> = new Set(['programSubscribe', 'blockSubscribe'])

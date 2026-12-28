@@ -7,7 +7,7 @@ import { CarbiumTokens, createCarbium, isCarbiumError, LIMITS, quoteRefusals, sw
 import { tool, type Tool } from 'ai'
 import { z } from 'zod'
 import { clean, dataResult, Redactor } from '../../mcp/src/guard.ts'
-import { routerHint } from '../../mcp/src/refusal.ts'
+import { refusalLine, routerHint } from '../../mcp/src/refusal.ts'
 
 export interface CarbiumToolsOptions {
   /** A service key (c_serv_…), for getWallet and the account reads and, with the free Quote module on its account, limits of your own for quotes. Default: the CARBIUM_KEY environment variable. */
@@ -206,7 +206,8 @@ export function carbiumTools(options: CarbiumToolsOptions = {}): CarbiumTools {
     } catch (e) {
       if (signal?.aborted) throw e
       const next = hint(e, refused?.why.add ?? NEEDS_KEY)
-      throw new Error(redactor.text(clean(`${e instanceof Error ? e.message : String(e)}${next ? `. Next: ${next}` : ''}`) as string))
+      const named = isCarbiumError(e) ? refusalLine(e) : ''
+      throw new Error(redactor.text(clean(`${e instanceof Error ? e.message : String(e)}${named ? `. Details: ${named}` : ''}${next ? `. Next: ${next}` : ''}`) as string))
     }
   }
 

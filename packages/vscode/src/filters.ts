@@ -27,7 +27,7 @@ export const STREAM_PARAMS = fields({
   })),
   slots: named('Slot progress.', fields({ filterByCommitment: yes('Only the commitment of this request.'), interslotUpdates: yes('Also the steps within a slot.') })),
   transactions: named('Transactions. With no signature, accountInclude or accountRequired it is a heavy filter.', TRANSACTIONS),
-  transactionsStatus: named('The status of transactions, without their content.', TRANSACTIONS),
+  transactionsStatus: named('The status of transactions, without their content. It needs accountInclude, accountRequired or signature.', TRANSACTIONS),
   blocks: named(`Blocks. ${HEAVY}`, fields({ accountInclude: list('Only transactions that touch any of these accounts.'), includeTransactions: { type: 'boolean' } })),
   blocksMeta: named('Block hash, height, time and rewards. 10 credits to start.', fields({})),
   entry: named(`Every entry. ${HEAVY}`, fields({})),
@@ -46,8 +46,14 @@ export function checkFilters(params: unknown): string | undefined {
   if (bad) return `Not sent: ${bad}`
   if (!KINDS.some((kind) => each(params, kind).length)) return 'Not sent: carbonStream needs a filter, for example "accounts": { "mine": { "account": ["<address>"] } }.'
   const all = each(params, 'accounts').find(([, f]) => !f['account']?.length && !f['owner']?.length)
-  return all && `Not sent: accounts.${all[0]} names no account and no owner.`
+  if (all) return `Not sent: accounts.${all[0]} names no account and no owner.`
+  const status = each(params, 'transactionsStatus').find(([, f]) => !narrow(f))
+  if (status) return `Not sent: transactionsStatus.${status[0]} names no account and no signature: a status stream needs accountInclude, accountRequired or signature.`
+  const bare = each(params, 'transactions').find(([, f]) => !narrow(f) && f['vote'] === undefined && f['failed'] === undefined)
+  return bare && `Not sent: transactions.${bare[0]} is a bare transaction filter: name accountInclude, accountRequired or signature, or set vote or failed.`
 }
+/** A transaction filter that names an account or a signature. */
+const narrow = (f: Record<string, unknown[] | undefined>): boolean => !!(f['signature']?.length || f['accountInclude']?.length || f['accountRequired']?.length)
 
 function wrong(shape: Shape, value: unknown, at: string): string | undefined {
   const name = at || 'params'
@@ -82,5 +88,5 @@ function distance(a: string, b: string): number {
 export function costly(params: unknown): boolean {
   return ['blocks', 'blocksMeta', 'entry'].some((kind) => each(params, kind).length) ||
     each(params, 'accounts').some(([, f]) => f['owner']?.length) ||
-    ['transactions', 'transactionsStatus'].some((kind) => each(params, kind).some(([, f]) => !f['signature']?.length && !f['accountInclude']?.length && !f['accountRequired']?.length))
+    each(params, 'transactions').some(([, f]) => !narrow(f))
 }

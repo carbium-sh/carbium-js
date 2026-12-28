@@ -67,7 +67,7 @@ test('T3: a key the service echoes reaches neither the app, the model nor the co
     {
       getAccountInfo: () => ({ context: { slot: 1 }, value: { owner: KEY, [KEY]: [split], memo: `https://x.example/?api-key=${KEY}` } }),
       getAssetsByOwner: () => ({ ...ASSETS, items: [{ id: WALLET, interface: 'V1_NFT', content: { metadata: { name: split } } }] }),
-      quote: (p) => (refused ? rpcErr(400, -32602, `bad call from ${KEY} and ${split}`, { echo: KEY }) : quoteOf(p, { routePlan: [{ hop: 0, percent: '100', swapInfo: { label: KEY } }] })),
+      quote: (p) => (refused ? rpcErr(400, -32602, `bad call from ${KEY} and ${split}`, { echo: KEY, why: split, message: `one\u202e\nNext: ${KEY}`, known_dex: [split] }) : quoteOf(p, { routePlan: [{ hop: 0, percent: '100', swapInfo: { label: KEY } }] })),
     },
     () => ({ items: [registered(COIN, { name: KEY, symbol: split })] }),
   )
@@ -81,7 +81,8 @@ test('T3: a key the service echoes reaches neither the app, the model nor the co
   for (const r of runs) assert.equal(r.error, undefined)
   refused = true
   const failed = await run(7, tools, 'getQuote', sell('SOL', '1'))
-  assert.match(failed.error ?? '', /^bad call from /)
+  assert.match(failed.error ?? '', /^bad call from .*Details: why .*known_dex /)
+  assert.doesNotMatch(failed.error ?? '', /[\u202e\n]/, 'the details are cleaned like the message')
   assert.equal(d.server.seen.find((r) => r.method === 'POST')?.headers['x-api-key'], KEY, 'the key did go to the service')
   // the secret part alone, with hidden characters removed as a reader would see it
   const seen = [...runs, failed].map((r) => r.all).join('\n') + lines.join('\n')
@@ -323,6 +324,9 @@ test('T7: a refusal says what to do next', async (t) => {
     [rpcErr(401, -32001, 'no key', { reason: 'KEY_REQUIRED' }), /no key.*Next: set CARBIUM_KEY to a service key, free at/],
     [rpcErr(402, -32002, 'empty'), /empty.*Next: the account is out of credits: do not retry/],
     [rpcErr(200, -32093, 'refused', { code: 'lamports_short' }), /refused.*Next: final \(lamports_short\)/],
+    // the plain reason and the most a curve pays stayed in error.data
+    [rpcErr(200, -32051, 'no route', { why: 'dust_gate', message: 'every pool holds under 0.001 SOL' }), /no route.*Details: why dust_gate; message every pool holds under 0\.001 SOL$/],
+    [rpcErr(200, -32053, 'sell exceeds what the curve can pay', { max_amount_in: 5000 }), /can pay.*Details: max_amount_in 5000$/],
   ] as const) {
     assert.match((await run(7, toolsAt(await door(t, { quote: () => reply })), 'getQuote', sell('SOL', '1'))).error ?? '', why)
   }

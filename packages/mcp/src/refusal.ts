@@ -3,6 +3,26 @@
 // self-contained.
 import type { CarbiumError } from '@carbium/sdk'
 
+// The error.data fields carbium.sh's guide tells a caller to act on: a string, a number or a boolean, and two lists of
+// them, a 501's served values and the labels a dex pin can name. Never an object or the logs.
+const FIELDS = ['code', 'why', 'direct_why', 'message', 'min_amount_in', 'max_amount_in', 'max_out', 'min_out_atoms', 'srcAmountUsd', 'usdUnavailable', 'contextSlot', 'gate_mint', 'gate_min', 'holding', 'gate_decimals', 'field', 'value'] as const
+const LISTS = ['served', 'known_dex'] as const
+const plain = (v: unknown): boolean => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
+
+/** What a refused call names beside its message, empty when that is nothing. Only a JSON-RPC refusal (one with a code) has a message of its own here. */
+export function refusalData(e: Pick<CarbiumError, 'code' | 'message' | 'data'>): Record<string, unknown> {
+  const raw = (typeof e.data === 'object' && e.data !== null ? e.data : {}) as Record<string, unknown>
+  const said = (k: string): boolean => plain(raw[k]) && !(k === 'message' && (e.code === null || e.message.startsWith(String(raw[k]))))
+  return Object.fromEntries([...FIELDS.filter(said), ...LISTS.filter((k) => Array.isArray(raw[k]) && (raw[k] as unknown[]).every(plain))].map((k) => [k, raw[k]]))
+}
+
+/** The same in one line for a person, on a refused quote or swap: "why dust_gate; known_dex r-amm, r-cpmm". A number past 2^53 has lost its last digits on the way here, so it says "about". */
+export function refusalLine(e: Pick<CarbiumError, 'code' | 'message' | 'data' | 'method'>): string {
+  if (e.method !== 'quote' && e.method !== 'swap') return ''
+  const one = (v: unknown): string => (Number.isInteger(v) && !Number.isSafeInteger(v) ? `about ${v}` : String(v))
+  return Object.entries(refusalData(e)).map(([k, v]) => `${k} ${Array.isArray(v) ? v.join(', ') : one(v)}`).join('; ').replace(/\s+/g, ' ')
+}
+
 /** No route, or a quote that expired or is refused for a reason a new quote can fix. */
 export const ROUTE_AGAIN = 'no route or an expired quote: quote again with another pair, size or dex'
 

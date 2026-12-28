@@ -308,6 +308,24 @@ test('a quote refused as too small carries the error data the guide acts on and 
   assert.deepEqual(await data({}), { code: 'dust_amount', why: 'out_within_rounding', min_out_atoms: 11, min_amount_in: 612597353645 }, 'no usd, no USD values')
 })
 
+test('a refused quote carries the labels that would work, the plain reason and the most a curve pays (known_dex and message were dropped)', async (t) => {
+  const labels = Array.from({ length: 40 }, (_, i) => `venue-${i}`)
+  for (const [status, error, data] of [
+    [400, { code: -32052, message: 'dex names a venue family the quote upstream does not have', data: { known_dex: labels } }, { known_dex: labels }],
+    [200, { code: -32051, message: 'no route', data: { reason: 'no_landable_route', why: 'dust_gate', message: 'every pool holds under 0.001 SOL' } }, { why: 'dust_gate', message: 'every pool holds under 0.001 SOL' }],
+    [200, { code: -32053, message: 'sell exceeds what the curve can pay', data: { max_amount_in: 5000, max_out: 7, logs: ['x'], known_dex: [{ not: 'plain' }] } }, { max_amount_in: 5000, max_out: 7 }],
+    [200, { code: -32051, message: 'no route', data: { message: 'no route' } }, undefined],
+  ] as const) {
+    const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT, quoteRefused: { status, error } })
+    const { client, close } = await connect({ apiKey: SERVICE, ...doorUrls(await door.start()) })
+    t.after(async () => { await close(); await door.stop() })
+    const r = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1' } })
+    assert.equal(r.isError, true)
+    const body = JSON.parse((r.content as Array<{ text: string }>)[0]!.text.replace('[carbium-mcp] error: ', '')) as Record<string, unknown>
+    assert.deepEqual([body['data'], body['truncated']], [data, undefined], String(error.code))
+  }
+})
+
 test('a quote takes 64 venue families, the signing wallet and xmm: the pin, user_pubkey and xmm reach the service, feeSkipped comes back, and 65 labels are refused before any request', async (t) => {
   const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
   const base = await door.start()
@@ -347,7 +365,7 @@ test('a quote carries maxAccounts and an integrator fee as given; out of range, 
   for (const edge of [{ maxAccounts: 1 }, { maxAccounts: 64 }, { ...fee, integrator_fee_bps: 0 }, { ...fee, integrator_fee_bps: 5000 }]) assert.equal((await quote(edge)).isError, undefined, JSON.stringify(edge))
 })
 
-test('a 501 whose served list runs over 32 entries keeps the first 32 and says how many were left out (the whole list came back)', async (t) => {
+test('a 501 whose served list runs over 64 entries keeps the first 64 and says how many were left out (the whole list came back)', async (t) => {
   const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT, unservedShape: true })
   const base = await door.start()
   const { client, close } = await connect({ apiKey: SERVICE, ...doorUrls(base) })
@@ -359,8 +377,8 @@ test('a 501 whose served list runs over 32 entries keeps the first 32 and says h
   assert.equal(body.reason, 'UNSUPPORTED_SHAPE')
   assert.equal(body.data.field, 'commitment')
   assert.equal(body.data.value, 'root')
-  assert.deepEqual(body.data.served, Array.from({ length: 32 }, (_, i) => `v${i}`))
-  assert.deepEqual(body.truncated, [{ path: '$.data.served', kept: 32, total: 100 }])
+  assert.deepEqual(body.data.served, Array.from({ length: 64 }, (_, i) => `v${i}`))
+  assert.deepEqual(body.truncated, [{ path: '$.data.served', kept: 64, total: 100 }])
   assert.equal(door.seen.filter((s) => s.url === '/rpc').length, 1, 'sent once')
 })
 
