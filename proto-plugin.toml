@@ -9,8 +9,7 @@ repository-url = "https://github.com/carbium-sh/carbium-js"
 
 [resolve]
 git-url = "https://github.com/carbium-sh/carbium-js"
-# leaves out 0.2.13, a tag without a release
-version-pattern = '^cli-v((?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d|1[0-24-9]|[2-9]\d|\d{3,}))$'
+version-pattern = '^cli-v((?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+))$'
 
 [platform.linux]
 archs = ["x64", "arm64"]
