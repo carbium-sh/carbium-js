@@ -307,8 +307,8 @@ const sent = await dca.send({ txn_base64: signedBase64 })
 ```
 
 Reads: `quote`, `positions`, `history`, `position`, `health`. Builders: `open`, `update`, `withdraw`, `close`. `send`
-relays bytes the owner signed. Server-side only: a browser page is refused with `forbidden_origin`. Errors are kind
-`dca` with the API's `err` string as `code`.
+relays bytes the owner signed. Server-side only: the API refuses a browser page, and the error there says so, with no code.
+Elsewhere errors are kind `dca` with the API's `err` string as `code`.
 
 Every new DCA has a signer of its own. The opening's answer names it in `signer`, and the opening puts a small SOL deposit
 on it, `cost.signerDeposit`, which pays the network fee of each buy; what is left comes back when the DCA ends. For the
@@ -327,12 +327,19 @@ const { items, unknown } = await tokens.batch(mints) // up to 500
 const src = tokens.imageUrl(mint) // for an <img>
 ```
 
-Keyless, browser-friendly, 300 requests a minute per client.
+Keyless, browser-friendly, 300 requests a minute per client over all routes, 180 of them for `lookup`.
 
 ## Browsers
 
-The core works in browsers with the same code. Only `x-request-id` and `retry-after` are readable across origins, so
-the retry waits whole seconds there. `@carbium/sdk/stream` and the DCA API are server-side only.
+The core works in browsers and in Cloudflare Workers with the same code: RPC, DAS, quotes, swaps and their checks, the
+WebSocket, webhook checks and the token API. DAS, the WebSocket and most RPC methods need a key, as in Node, and a key used
+in a page is visible to everybody who opens it. `swapBalanceRefusals` needs an RPC that takes calls from a page;
+api.mainnet-beta.solana.com refuses them.
+
+A page can read `x-request-id` and `retry-after` of an answer, not the exact `retry-after-ms`, so after a rate limit the retry
+waits at least the full second `retry-after` names, unless the error's data holds a shorter hint.
+
+`@carbium/sdk/stream`, the DCA API and the account API are for servers and say so in a page.
 
 ## Limits the SDK checks before sending
 
@@ -351,5 +358,8 @@ Body 51,200 bytes; batch 1 to 100 calls with at most two permit methods, one cal
 before sending it, a request error with no code; the door's own answer to one is 400 `-32600` `BATCH_PERMIT_CAP`); DAS only with DAS; scans (`getTokenLargestAccounts` among them), `getSupply`,
 `getLargestAccounts`, the fee extras, `getTransactionsForAddress` and the quote plane never batch; a method the services
 do not serve is refused before it is sent; token `batch` up to 500 mints.
+
+Every JSON-RPC call over HTTP names this package and its version in the header `solana-client`
+(`js/@carbium/sdk@<version>`), so that we can count which versions are in use. It holds no key and nothing about your app.
 
 MIT. Issues: https://github.com/carbium-sh/carbium-js/issues. Docs: https://carbium.sh/docs and https://carbium.sh/skill.md.

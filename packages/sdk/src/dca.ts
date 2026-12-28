@@ -39,7 +39,7 @@ function dcaError(a: HttpAnswer, method: string): CarbiumError {
 
 /**
  * The DCA API on the dex. Reads are keyless; the four build calls return an unsigned transaction for the owner's own
- * wallet; send relays bytes the owner signed. Server-side only: a browser page gets 403 forbidden_origin.
+ * wallet; send relays bytes the owner signed. Server-side only: a browser page is refused, and its error says so.
  */
 export class CarbiumDca {
   readonly baseUrl: string
