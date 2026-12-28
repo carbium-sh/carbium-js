@@ -188,7 +188,8 @@ export class JsonRpcTransport {
     checkEndpoint(endpoint)
     this.endpoint = endpoint
     this.#apiKey = apiKey
-    this.#fetch = options.fetch ?? globalThis.fetch
+    const send = options.fetch ?? globalThis.fetch
+    this.#fetch = (url, init) => send(url, init) // on its own: a browser refuses its fetch as a method of another object
     this.#retry = options.retry ?? {}
     this.#timeoutMs = options.timeoutMs ?? 100_000
   }

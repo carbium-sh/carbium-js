@@ -2,6 +2,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createCarbium, isCarbiumError, type CarbiumError } from '../dist/index.mjs'
+import { CarbiumAccount } from '../dist/account.mjs'
+import { CarbiumDca } from '../dist/dca.mjs'
+import { CarbiumTokens } from '../dist/tokens.mjs'
 import { PlantedServer, rpcErr, rpcOk, type Reply } from './helpers/planted.ts'
 
 const noJitter = { random: () => 0 }
@@ -186,6 +189,49 @@ test('a 200 error whose data hint is over maxHintMs is not waited for: it comes 
   const c = createCarbium({ apiKey: KEY, endpoint, retry: { ...noJitter, maxHintMs: 100 } })
   await assert.rejects(c.rpc.getBlock(5), (e: unknown) => isCarbiumError(e) && e.code === -32004 && e.retryAfterMs === 2000)
   assert.equal(s.seen.length, 1, 'the SDK waited the 2000 ms hint and sent the call again')
+})
+
+test('the default fetch and one you pass are called on their own, as a browser demands', async () => {
+  const s = new PlantedServer([rpcOk(1), rpcOk(2)])
+  const real = globalThis.fetch
+  // a browser's fetch: "Illegal invocation" when it is called as a method of anything but the window
+  const strict = function (this: unknown, ...args: Parameters<typeof fetch>): Promise<Response> {
+    if (this !== undefined && this !== globalThis) throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation")
+    return real(...args)
+  }
+  const endpoint = await s.start()
+  try {
+    globalThis.fetch = strict
+    assert.equal(await createCarbium({ endpoint, retry: false }).rpc.getSlot(), 1)
+    globalThis.fetch = real
+    assert.equal(await createCarbium({ endpoint, retry: false, fetch: strict }).rpc.getSlot(), 2)
+  } finally {
+    globalThis.fetch = real
+    await s.stop()
+  }
+})
+
+test('in a page, the DCA and the account API say that they are for servers', async () => {
+  let cause: Error = new TypeError('Failed to fetch')
+  const fetch = async (): Promise<Response> => { throw cause }
+  const said = async (baseUrl?: string): Promise<Array<[string, boolean | null]>> => {
+    const own = { fetch, ...(baseUrl === undefined ? {} : { baseUrl }) }
+    const calls = [new CarbiumDca(own).health(), new CarbiumAccount({ apiKey: 'c_acct_' + 'A'.repeat(22), ...own }).keys.list(), new CarbiumTokens({ fetch }).lookup('So11111111111111111111111111111111111111112')]
+    return (await Promise.allSettled(calls)).map((r) => { const e = (r as PromiseRejectedResult).reason as CarbiumError; return [e.message, e.retryable] })
+  }
+  const dropped = ['Failed to fetch', true]
+  assert.deepEqual(await said(), [dropped, dropped, dropped])
+  Object.assign(globalThis, { document: {} })
+  try {
+    const servers = (api: string): [string, boolean] => [`Failed to fetch: the ${api} API answers servers only, so call it from your server, not from a page`, false]
+    assert.deepEqual(await said(), [servers('DCA'), servers('account'), dropped])
+    assert.deepEqual(await said('https://app.example/api'), [dropped, dropped, dropped]) // a proxy of the app's own
+    cause = new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+    const late = [cause.message, true]
+    assert.deepEqual(await said(), [late, late, late])
+  } finally {
+    Reflect.deleteProperty(globalThis, 'document')
+  }
 })
 
 test('the key travels in x-api-key only, with the solana-client header, and never in the URL', async () => {

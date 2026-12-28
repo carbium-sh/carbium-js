@@ -44,7 +44,10 @@ export async function httpJson(url: string, init: { method: string; headers?: Re
   } catch (cause) {
     if (options.signal?.aborted) throw cause
     if (isCarbiumError(cause)) throw cause
-    throw new CarbiumError({ kind, message: cause instanceof Error ? cause.message : 'request failed', retryable: init.method === 'GET', cause })
+    const message = cause instanceof Error ? cause.message : 'request failed'
+    // A page gets no more than "Failed to fetch" from the two APIs that answer servers only; a baseUrl of your own is not one of them.
+    const page = 'document' in globalThis && /^https:\/\/(dex\.carbium\.io|carbium\.sh)\//.test(url) && !(cause instanceof Error && cause.name === 'TimeoutError')
+    throw new CarbiumError({ kind, message: page ? `${message}: the ${kind === 'dca' ? 'DCA' : 'account'} API answers servers only, so call it from your server, not from a page` : message, retryable: !page && init.method === 'GET', cause })
   }
   let json: unknown
   try {
