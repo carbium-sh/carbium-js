@@ -42,7 +42,7 @@ importers:
   packages/cli:
     dependencies:
       '@carbium/sdk':
-        specifier: workspace:^
+        specifier: workspace:*
         version: link:../sdk
       '@noble/hashes':
         specifier: 2.4.0
@@ -67,7 +67,7 @@ importers:
   packages/mcp:
     dependencies:
       '@carbium/sdk':
-        specifier: workspace:^
+        specifier: workspace:*
         version: link:../sdk
       '@modelcontextprotocol/server':
         specifier: 2.4.0

@@ -27,6 +27,8 @@ export interface SwapCheck {
   /**
    * The most lamports the wallet may spend beyond a SOL input, the network fee and the rent of the accounts the swap opens,
    * up to 1,000,000 each (a venue's own charges). Default 10,000,000 (0.01 SOL). A SOL output gets no allowance: it must reach your minimum.
+   * With a fee payer that is not repaid, it is the most that payer may be out in all: the network and priority fees, what it
+   * lends the router, and 1,000,000 per token account created. The wallet itself then gets no allowance.
    */
   maxLamportsSpent?: number | bigint
   /**
@@ -35,6 +37,12 @@ export interface SwapCheck {
    * network fee (two signatures) and the priority fee, no more. Without it, a build with another signer is refused.
    */
   feePayer?: string
+  /**
+   * Only for a swap your app pays for (swapSponsored): feePayer is then a payer that is not repaid. The payer and the user run
+   * the same two checks, each before signing: the payer covers the fees and the rents, up to maxLamportsSpent, and the user's
+   * wallet changes by the trade alone.
+   */
+  repaid?: false
 }
 
 /**
@@ -73,6 +81,7 @@ const ROUTER = fromBase58('cqXpiki8fwAWY72xtzqPLmstzf3MZ4kjJBhRatZrWMs')
 const ATA = fromBase58('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
 const BUDGET = fromBase58('ComputeBudget111111111111111111111111111111')
 const SYSTEM = fromBase58('11111111111111111111111111111111')
+const TOKEN_PROGRAMS = ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'].map(fromBase58)
 // The most lamports set aside as rent per opened account: the rent of 260 bytes at mainnet's 2,575 a byte, plus the 128 bytes
 // charged on each. The token accounts a swap opens are 165 to 191 bytes, the most Token-2022 adds by itself; pump.fun's volume
 // account is 137.
@@ -80,10 +89,11 @@ const MAX_RENT = 1_000_000n
 
 /** Your wallet's key: 1 behind the fee payer you named, else 0. */
 const userAt = (check: SwapCheck): number => (check.feePayer !== undefined && check.feePayer !== check.user ? 1 : 0)
-/** Your wallet (key u) signs and, when u is 1, the fee payer you named (key 0); both writable, nobody else. */
+/** Your wallet (key u) signs and, when u is 1, the fee payer you named (key 0); both writable, nobody else. One that is not repaid has to be named. */
 const signers = (m: Message, check: SwapCheck, u: number): boolean =>
   m.signatures === u + 1 && m.header[0] === u + 1 && m.header[1] === 0 && same(m.keys[u], fromBase58(check.user)) &&
-  (u === 0 || same(m.keys[0], fromBase58(check.feePayer!)))
+  (u === 0 ? check.repaid !== false : same(m.keys[0], fromBase58(check.feePayer!)))
+const mostSpent = (check: SwapCheck): bigint => BigInt(check.maxLamportsSpent ?? 10_000_000)
 
 /** A refusal that ends the parse: what follows cannot be read. */
 class Stop extends Error {}
@@ -247,25 +257,31 @@ function route(d: Uint8Array, check: SwapCheck, why: string[]): void {
  * version 1), idempotent creates of your own token accounts (and one of the integrator's when you asked a fee), and one
  * Carbium Router instruction, last, with the quote's input, a floor at least your minimum, legs that spend exactly their
  * share, and no fee you did not ask for. With feePayer, that fee payer signs first and pays; it lends your wallet lamports
- * at most once, and your repayment, the last instruction, returns that plus the fees, no more. Empty means none.
+ * at most once, and your repayment, the last instruction, returns that plus the fees, no more. With a feePayer that is not
+ * repaid, the router instruction is last again, no System transfer is allowed, the payer funds every create, and the fees,
+ * its lend to the router and the rents together stay within maxLamportsSpent. Empty means none.
  */
 export function swapRefusals(transaction: string, check: SwapCheck): string[] {
   const why: string[] = []
   try {
     const m = message(transaction)
     const key = (i: number): Uint8Array | undefined => m.keys[i] // a loaded account is not known from the bytes
-    const u = userAt(check), last = m.ixs.length - 1
+    const u = userAt(check), last = m.ixs.length - 1, s = check.repaid === false, funder = s ? 0 : u, ownFee = s && check.integrator?.account === check.feePayer ? 1 : 0
     if (!signers(m, check, u)) why.push('another signer or fee payer')
-    let limit = 1_400_000n, price = 0n, limits = 0, prices = 0, routers = 0, integratorCreates = 0, advance = 0n, advances = 0
+    let limit = 1_400_000n, price = 0n, limits = 0, prices = 0, routers = 0, integratorCreates = 0, advance = 0n, advances = 0, creates = 0n, lend = 0n
     let repaid: bigint | undefined
     m.ixs.forEach((ix, n) => {
       const program = key(ix.p), d = ix.d
-      // An idempotent token account create that you pay for: yours, or (once, when you asked a fee) the integrator's.
-      const create = same(program, ATA) && d.length === 1 && d[0] === 1 && ix.a.length === 6 && ix.a[0] === u
+      // An idempotent token account create that you (or a sponsor) pay for: yours, or (once, when you asked a fee) the integrator's.
+      const create = same(program, ATA) && d.length === 1 && d[0] === 1 && ix.a.length === 6 && ix.a[0] === funder
+      const swap = same(program, ROUTER) && n === last - funder
       const budget = m.fee === undefined && same(program, BUDGET) && !ix.a.length
       // A gasless build's two System transfers: the fee payer's advance to your wallet, and your repayment of it.
       const transfer = (from: number, to: number): boolean =>
-        u === 1 && same(program, SYSTEM) && d.length === 12 && new Reader(d).le(4) === 2n && ix.a.length === 2 && ix.a[0] === from && ix.a[1] === to
+        u === 1 && !s && same(program, SYSTEM) && d.length === 12 && new Reader(d).le(4) === 2n && ix.a.length === 2 && ix.a[0] === from && ix.a[1] === to
+      // The places a sponsor may hold: a create's funder, the router's last account but one, and one more in each as the integrator.
+      const places = !s ? 0 : create ? 1 + (ix.a[2] === 0 ? ownFee : 0) : swap ? 1 + ownFee : 0
+      if (create) creates++
       if (budget && d.length === 5 && d[0] === 2) {
         limit = new Reader(d.subarray(1)).le(4)
         limits++
@@ -277,17 +293,24 @@ export function swapRefusals(transaction: string, check: SwapCheck): string[] {
         advances++
       } else if (transfer(1, 0) && n === last) repaid = new Reader(d.subarray(4)).le(8)
       // The fee payer signs too: anywhere else (the router's signer, a create's payer or owner) it could spend for your wallet.
-      else if (u === 1 && ix.a.includes(0)) why.push(`the fee payer in instruction ${n}`)
+      else if (u === 1 && ix.a.filter((a) => a === 0).length > places) why.push(`the fee payer in instruction ${n}`)
       else if (create && ix.a[2] === u) {
         // yours
       } else if (create && check.integrator && same(key(ix.a[2]!), fromBase58(check.integrator.account)) && integratorCreates === 0) {
         integratorCreates++
-      } else if (same(program, ROUTER) && n === last - u) {
+      } else if (swap) {
         routers++
-        route(d, check, why)
+        if (s) {
+          // A sponsored body: 0x06, the lend, then a plain body; its accounts end with the payer and the System program.
+          const r = new Reader(d), tag = r.u8(), end = key(ix.a.at(-1)!)
+          if (tag !== 0x06) throw new Stop(`a router instruction of kind ${tag}, not a sponsored one`)
+          lend = r.le(8)
+          if (ix.a.at(-2) !== 0 || (end && !same(end, SYSTEM))) why.push('a router instruction that does not end with the fee payer and the System program')
+        }
+        route(s ? d.subarray(9) : d, check, why)
       } else why.push(`an instruction a swap does not need (instruction ${n})`)
     })
-    if (routers !== 1) why.push(u ? 'no Carbium Router instruction before the repayment' : 'no Carbium Router instruction last')
+    if (routers !== 1) why.push(funder ? 'no Carbium Router instruction before the repayment' : 'no Carbium Router instruction last')
     if (limits > 1 || prices > 1) why.push('a compute budget set twice')
     // The runtime holds the limit to 1,400,000. Behind a fee payer the build must set one: the runtime's default is lower than
     // the 1,400,000 assumed here, and your repayment would hand the fee payer the difference.
@@ -295,7 +318,10 @@ export function swapRefusals(transaction: string, check: SwapCheck): string[] {
     const priority = m.fee ?? (cu * price + 999_999n) / 1_000_000n, fees = 10_000n + priority // two signatures at 5,000
     if (priority > BigInt(check.maxPriorityLamports ?? 420_000)) why.push('a priority fee over the cap')
     if (u && m.fee === undefined && !limits) why.push('a gasless swap with no compute-unit limit')
-    if (u && repaid === undefined) why.push('no repayment of the fee payer last')
+    const out = fees + lend + creates * MAX_RENT
+    if (s) {
+      if (out > mostSpent(check)) why.push(`up to ${out} lamports from the fee payer, over ${mostSpent(check)}`)
+    } else if (u && repaid === undefined) why.push('no repayment of the fee payer last')
     else if (u && repaid! - advance > fees) why.push(`a repayment of ${repaid! - advance} lamports beyond the advance, over the fees of ${fees}`)
   } catch (e) {
     if (!(e instanceof Stop)) throw e
@@ -314,9 +340,13 @@ export function swapRefusals(transaction: string, check: SwapCheck): string[] {
  * what it holds beyond its wrapped SOL counts as rent up to 1,000,000 lamports (0.001 SOL), whoever owns it, and as spent
  * above that. SOL sent to a stranger's new account is therefore seen only over that amount per account. Simulate on an RPC
  * other than the one that built the swap: the same party could lie in both.
+ *
+ * With a feePayer that is not repaid, nothing is set aside for you: your SOL must reach the minimum, or falls by the SOL you
+ * sell and at most 2 lamports the router rounds away. The payer's SOL may fall by maxLamportsSpent, none of its tokens may
+ * fall, and every create must name one of the two token programs, for which the RPC has to return loadedAddresses.
  */
 export async function swapBalanceRefusals(rpc: Pick<RpcApi, 'simulateTransaction'>, transaction: string, check: SwapCheck): Promise<string[]> {
-  const u = userAt(check)
+  const u = userAt(check), s = check.repaid === false
   let m: Message
   try {
     m = message(transaction)
@@ -331,31 +361,46 @@ export async function swapBalanceRefusals(rpc: Pick<RpcApi, 'simulateTransaction
   if (!pre || !post || !v.preTokenBalances || !v.postTokenBalances || v.fee == null) return ['a simulation with no balances: simulate on an RPC that returns them']
   // Your net change per mint; native SOL and wrapped SOL together under SOL's mint. Account u is you (1 behind a fee payer);
   // your SOL gets back the network fee (behind a fee payer, what your repayment adds to its advance, which swapRefusals holds
-  // to that fee) and the rent of each account the swap opens: what it holds beyond its wrapped SOL, at most MAX_RENT.
+  // to that fee) and the rent of each account the swap opens: what it holds beyond its wrapped SOL, at most MAX_RENT. A
+  // sponsor pays both, so then nothing is given back.
   const wrapped = new Map(v.postTokenBalances.filter((b) => b.mint === SOL).map((b) => [b.accountIndex, BigInt(b.uiTokenAmount.amount)]))
-  let sol = BigInt(post[u]!) - BigInt(pre[u]!) + BigInt(v.fee)
+  let sol = BigInt(post[u]!) - BigInt(pre[u]!) + (s ? 0n : BigInt(v.fee))
   post.forEach((lamports, i) => {
     const rent = BigInt(lamports) - (wrapped.get(i) ?? 0n)
-    if (i > u && pre[i] === 0) sol += rent < MAX_RENT ? rent : MAX_RENT
+    if (!s && i > u && pre[i] === 0) sol += rent < MAX_RENT ? rent : MAX_RENT
   })
-  const change = new Map<string, bigint>([[SOL, sol]])
-  for (const [sign, list] of [[-1n, v.preTokenBalances], [1n, v.postTokenBalances]] as const) {
-    for (const b of list) if (b.owner === check.user) change.set(b.mint, (change.get(b.mint) ?? 0n) + sign * BigInt(b.uiTokenAmount.amount))
+  const lists = [[-1n, v.preTokenBalances], [1n, v.postTokenBalances]] as const
+  const changes = (owner: string, lamports: bigint): Map<string, bigint> => {
+    const change = new Map([[SOL, lamports]])
+    for (const [sign, list] of lists) {
+      for (const b of list) if (b.owner === owner) change.set(b.mint, (change.get(b.mint) ?? 0n) + sign * BigInt(b.uiTokenAmount.amount))
+    }
+    return change
   }
+  const change = changes(check.user, sol)
   const { inputMint, outputMint } = check.quote, input = BigInt(check.quote.srcAmountIn), floor = BigInt(check.minAmountOut ?? check.quote.minAmountOut)
   const got = (mint: string): bigint => change.get(mint) ?? 0n
   const why: string[] = []
   // The rent set aside above is yours only in a token account: an account a create opens must be one after the swap (the RPC
   // lists the token accounts of the two token programs only).
   const tokens = new Set(v.postTokenBalances.map((b) => b.accountIndex))
+  const { writable = [], readonly = [] } = v.loadedAddresses ?? {}, keys = s ? [...m.keys, ...[...writable, ...readonly].map(fromBase58)] : []
   for (const ix of m.ixs) {
-    const at = ix.a[1]!
+    const at = ix.a[1]!, program = keys[ix.a[5]!]
+    if (s && same(m.keys[ix.p], ATA) && !TOKEN_PROGRAMS.some((k) => same(program, k))) {
+      why.push(program ? 'a token account create under another token program' : 'a simulation with no loadedAddresses: simulate on an RPC that returns them')
+    }
     if (same(m.keys[ix.p], ATA) && pre[at] === 0 && post[at]! > 0 && !tokens.has(at)) why.push(`a token account create that opens account ${at}, which is no token account`)
   }
-  const solLeast = outputMint === SOL ? floor : -BigInt(check.maxLamportsSpent ?? 10_000_000) - (inputMint === SOL ? input : 0n)
+  const solLeast = outputMint === SOL ? floor : -(s ? 2n : mostSpent(check)) - (inputMint === SOL ? input : 0n)
   if (got(SOL) < solLeast) why.push(`your SOL changes by ${got(SOL)} lamports, under ${solLeast}`)
   if (outputMint !== SOL && got(outputMint) < floor) why.push(`your ${outputMint} rises by ${got(outputMint)}, under ${floor}`)
   if (inputMint !== SOL && got(inputMint) < -input) why.push(`your ${inputMint} falls by ${-got(inputMint)}, more than ${input}`)
   for (const [mint, d] of change) if (d < 0n && mint !== inputMint && mint !== SOL) why.push(`your ${mint} falls by ${-d}`)
+  if (s) {
+    for (const [mint, d] of changes(check.feePayer!, BigInt(post[0]!) - BigInt(pre[0]!))) {
+      if (d < (mint === SOL ? -mostSpent(check) : 0n)) why.push(`the fee payer's ${mint} falls by ${-d}`)
+    }
+  }
   return why
 }

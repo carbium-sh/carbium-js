@@ -1,5 +1,6 @@
 import { METHODS, type MethodName } from './methods.gen.ts'
-import type { RpcMethods } from './types.ts'
+import type { RpcMethods, SponsoredSwap, SwapParams, SwapSponsoredParams } from './types.ts'
+import { CarbiumError } from '../errors.ts'
 import { JsonRpcTransport, type BatchResult, type CallOptions, type ClientOptions, type JsonRpcCall } from '../transport.ts'
 import { CarbiumSocket, type SocketOptions } from '../ws.ts'
 
@@ -87,4 +88,18 @@ export function createCarbium(options: ClientOptions = {}): Carbium {
     batch: (calls: readonly TypedCall[], callOptions?: CallOptions) => transport.batch(calls as JsonRpcCall[], callOptions) as never,
     socket: (socketOptions: SocketOptions = {}) => new CarbiumSocket({ url: wsBase, ...(options.apiKey ? { apiKey: options.apiKey } : {}), ...socketOptions }),
   })
+}
+
+/**
+ * One `swap` call for a swap your app pays for, on any pair: `payer` is your app's own wallet. It covers the network fee and
+ * the rents and is not paid back; the answer says what that can cost it. The payer signs key 0 and the user key 1: before
+ * either signs, give swapRefusals and swapBalanceRefusals `feePayer: payer, repaid: false`.
+ *
+ *     const swap = await swapSponsored(carbium.quote, { quote_id: quote.quoteId, user_pubkey: user, payer })
+ */
+export async function swapSponsored(quote: Pick<QuoteApi, 'swap'>, params: SwapSponsoredParams, options?: CallOptions): Promise<SponsoredSwap> {
+  const { payer, ...rest } = params as SwapSponsoredParams & Pick<SwapParams, 'fee_payer'>
+  if (rest.fee_payer != null) throw new CarbiumError({ kind: 'request', method: 'swap', message: 'fee_payer is set already: name one payer' })
+  // SwapParams keeps fee_payer a plain key, so code that reads it back from the client's types still compiles.
+  return quote.swap({ ...rest, fee_payer: { key: payer, repaid: false } as never }, options) as Promise<SponsoredSwap>
 }
