@@ -137,6 +137,11 @@ test('each refusal is one plain line with its next step', async () => {
   assert.match(explain(new CarbiumError({ kind: 'credits', httpStatus: 402, message: 'x' }), 'getSlot').text, /credits of this account are used up/)
   assert.match(explain(new CarbiumError({ kind: 'rate_limit', httpStatus: 429, reason: 'RATE_LIMITED', retryAfterMs: 1500, message: 'x' }), 'getSlot').text, /rate limit of your plan is reached\. Wait 2 s/)
   assert.match(explain(new CarbiumError({ kind: 'auth', httpStatus: 401, code: -32001, message: 'api key is not enabled for quote' }), 'quote').text, /no quote scope/)
+  // the labels that would work stayed in error.data
+  assert.equal(explain(new CarbiumError({ kind: 'request', method: 'quote', httpStatus: 400, code: -32052, message: 'dex names a venue family the quote upstream does not have', data: { known_dex: ['r-amm', 'o-whirlpool'] } }), 'quote').text, 'quote: dex names a venue family the quote upstream does not have. Details: known_dex r-amm, o-whirlpool')
+  redactor.add('PLANTEDnolabel0000000')
+  assert.equal(explain(new CarbiumError({ kind: 'route', method: 'quote', httpStatus: 200, code: -32051, message: 'no route', data: { message: 'one\ntwo PLANTEDnolabel0000000' } }), 'quote').text, 'quote: no route. Details: message one two [redacted]')
+  assert.doesNotMatch(explain(new CarbiumError({ kind: 'request', method: 'getProgramAccounts', httpStatus: 501, code: -32004, message: 'not served', data: { field: 'commitment', value: 'root', served: ['a'] } }), 'getProgramAccounts').text, /Details/)
   assert.doesNotMatch([noKey, module, limited].map((r) => r.text).join(), /\n/)
 })
 

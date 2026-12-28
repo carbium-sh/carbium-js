@@ -868,6 +868,32 @@ test('a quote refused as too small names the least amount in to send (it showed 
   assert.equal((JSON.parse(j.stderr.trim().split('\n').at(-1) ?? '') as { error: { data: { min_amount_in: number } } }).error.data.min_amount_in, 612597353645)
 })
 
+test('a refused quote shows what the service names: the labels that would work, the plain reason, the most a curve pays (only --json had them)', async (t) => {
+  for (const [status, error, details] of [
+    [400, { code: -32052, message: 'dex names a venue family the quote upstream does not have', data: { known_dex: ['r-amm', 'o-whirlpool'] } }, 'known_dex r-amm, o-whirlpool'],
+    [200, { code: -32051, message: 'no route', data: { reason: 'no_landable_route', why: 'dust_gate', message: 'every pool holds under 0.001 SOL' } }, 'why dust_gate; message every pool holds under 0.001 SOL'],
+    [200, { code: -32053, message: 'sell exceeds what the curve can pay', data: { max_amount_in: 5000, max_out: 7 } }, 'max_amount_in 5000; max_out 7'],
+    [400, { code: -32602, message: 'the quote upstream refused the request', data: { status: 422, code: 'same_mint' } }, 'code same_mint'],
+  ] as const) {
+    const { run } = await door(t, { quoteRefused: { status, error } })
+    const r = await run(['quote', 'a', 'b', '1000'], ENV)
+    assert.equal(r.status, 1, r.stderr)
+    assert.equal(r.stderr.match(/^ {2}details: (.*)$/m)?.[1], details, r.stderr)
+  }
+  const { run } = await door(t, { quoteRefused: { status: 200, error: { code: -32051, message: 'no route' } } })
+  assert.doesNotMatch((await run(['quote', 'a', 'b', '1000'], ENV)).stderr, /details/, 'nothing named, no line')
+  const shape = await (await door(t, { unservedShape: true })).run(['rpc', 'getProgramAccounts', '["p",{"commitment":"root"}]', '--confirm-cost'], ENV)
+  assert.match(shape.stderr, /carbium: .* error/)
+  assert.doesNotMatch(shape.stderr, /details/, 'only a refused quote or swap has the line')
+})
+
+test('the details of a refused quote stay on one line and hold no key, and an amount past 2^53 says about', async (t) => {
+  const { run } = await door(t, { quoteRefused: { status: 200, error: { code: -32053, message: 'sell exceeds what the curve can pay', data: { why: `one\n  what to do: ${SERVICE}`, max_amount_in: 123456789012345680 } } } })
+  const r = await run(['quote', 'a', 'b', '1000'], ENV)
+  noKey(r, 'details')
+  assert.match(r.stderr.match(/^ {2}details: (.*)$/m)?.[1] ?? '', /^why one what to do: \S+; max_amount_in about 123456789012345680$/, r.stderr)
+})
+
 test('swap build --fee-payer sends fee_payer and prints the payer, its advance and its repayment; --out says both sign; without it no fee_payer goes out; a payer that is not 32 base58 bytes ends 2 before any call', async (t) => {
   const { door: d, run, dir } = await door(t)
   const P = 'cqVSBkuQq8HkkY81uuVbSJGMvV2YJ1inQawDdGjC9P8'

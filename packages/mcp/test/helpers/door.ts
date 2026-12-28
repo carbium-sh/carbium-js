@@ -13,6 +13,8 @@ export interface DoorOptions {
   noQuotes?: 'module' | 'reworded' | 'scope' | 'revoked'
   /** quote is refused as too small, as the service answers a dust amount: 400 -32602 with error.data.min_amount_in, and with usd true srcAmountUsd, or usdUnavailable for an amount_in of 1. */
   quoteDust?: boolean
+  /** quote is refused with this status and this error. */
+  quoteRefused?: { status: number; error: { code: number; message: string; data?: unknown } }
   /** A quote whose minimum is far under the slippage asked. */
   quoteLoose?: boolean
   /** getProgramAccounts is refused as a shape the door does not serve: 501 -32004 with error.data field, value and 100 served values. */
@@ -48,7 +50,8 @@ export function plantedDoor(o: DoorOptions): PlantedServer {
         case 'getProgramAccounts': if (o.unservedShape) return { status: 501, body: { jsonrpc: '2.0', id: body.id, error: { code: -32004, message: "commitment 'root' is not served for getProgramAccounts; use processed, confirmed or finalized", data: { reason: 'UNSUPPORTED_SHAPE', field: 'commitment', value: 'root', served: Array.from({ length: 100 }, (_, i) => `v${i}`) } } } }
           return ok([{ pubkey: 'p', account: { lamports: 1, owner: 'o', data: ['', 'base64'], executable: false, rentEpoch: 0 } }])
         case 'getBlock': return ok({ blockhash: 'b', previousBlockhash: 'a', parentSlot: 1, blockHeight: 1, blockTime: 1, signatures: ['s1', 's2'] })
-        case 'quote': if (o.quoteDust) return { status: 400, body: { jsonrpc: '2.0', id: body.id, error: { code: -32602, message: 'amount too small: the output rounds to nothing', data: { status: 422, code: 'dust_amount', why: 'out_within_rounding', min_out_atoms: 11, min_amount_in: 612597353645, ...(quote.usd !== true ? {} : quote.amount_in === '1' ? { usdUnavailable: true } : { srcAmountUsd: 0.0004 }) } } } }
+        case 'quote': if (o.quoteRefused) return { status: o.quoteRefused.status, body: { jsonrpc: '2.0', id: body.id, error: o.quoteRefused.error } }
+          if (o.quoteDust) return { status: 400, body: { jsonrpc: '2.0', id: body.id, error: { code: -32602, message: 'amount too small: the output rounds to nothing', data: { status: 422, code: 'dust_amount', why: 'out_within_rounding', min_out_atoms: 11, min_amount_in: 612597353645, ...(quote.usd !== true ? {} : quote.amount_in === '1' ? { usdUnavailable: true } : { srcAmountUsd: 0.0004 }) } } } }
           // A user_pubkey on the fee list is quoted with no router fee.
           return ok({ quoteId: 'q1', srcAmountIn: '1', destAmountOut: o.quoteLoose ? '1000000' : '2', minAmountOut: '1', slippageBps: 50, swapMode: 'BaseIn', inputMint: quote.src_mint ?? 'a', outputMint: quote.dst_mint ?? 'b', routePlan: [], ...(quote.user_pubkey ? { feeSkipped: 'waived' } : {}) })
         case 'swap': {

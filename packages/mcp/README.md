@@ -175,8 +175,8 @@ short untrusted-data note, and over 60,000 characters only that note and a hint 
 something to tell you itself, it stands above that note as "From Carbium" and in `structuredContent` as `carbium`.
 Hidden characters are stripped from every string before keys are redacted, and free-text fields (names, symbols,
 descriptions, URIs, memos, log lines) are capped. Failures come back as `isError` results with the service's kind, code, reason, request id, the error data fields the guide tells a caller to act
-on (code, why, direct_why, min_amount_in, max_amount_in, max_out, min_out_atoms, srcAmountUsd, usdUnavailable,
-contextSlot, gate_mint, gate_min, holding, gate_decimals, and a 501's field, value and served) and one hint; a swap refusal the guide calls final says that quoting
+on (code, why, direct_why, message, known_dex, min_amount_in, max_amount_in, max_out, min_out_atoms, srcAmountUsd,
+usdUnavailable, contextSlot, gate_mint, gate_min, holding, gate_decimals, and a 501's field, value and served) and one hint; a swap refusal the guide calls final says that quoting
 again does not help. Keys, account keys and webhook secrets are
 redacted from every byte that leaves the server, errors included.
 
