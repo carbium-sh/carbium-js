@@ -61,7 +61,7 @@ jobs:
           [ "${#have[@]}" -eq "${#want[@]}" ] || { echo "the release holds ${#have[@]} files: ${have[*]}"; exit 1; }
           for f in "${want[@]}"; do [ -f "$f" ] || { echo "the release lacks $f"; exit 1; }; done
           sha256sum -c SHA256SUMS
-          for f in carbium-* install.sh THIRD-PARTY.txt; do gh attestation verify "$f" -R "$GH_REPO" --signer-workflow "$GH_REPO/.github/workflows/release.yml" --source-ref "refs/tags/$TAG" --source-digest "$GITHUB_SHA"; done
+          for f in carbium-* install.sh THIRD-PARTY.txt; do gh attestation verify "$f" -R "$GH_REPO" --signer-workflow "$GH_REPO/.github/workflows/release.yml" --source-ref refs/heads/main --source-digest "$GITHUB_SHA"; done
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm build
       - run: pnpm pack --pack-destination "$RUNNER_TEMP/pack"

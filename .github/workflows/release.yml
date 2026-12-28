@@ -1,15 +1,25 @@
-# The carbium CLI binaries for a cli-v<version> tag: built by Bun's compile in one Linux job, the two macOS binaries
-# signed ad hoc on a Mac (the Intel one leaves the cross-compile with a broken signature, which macOS refuses), each
-# binary run on its own platform, then attested and attached with SHA256SUMS, install.sh and the filled winget
-# manifests to a draft release of the tag. The tests run in a job of their own, on another machine than the build, and
+# The carbium CLI binaries and the draft of their release cli-v<version>: built by Bun's compile in one Linux job, the two
+# macOS binaries signed ad hoc on a Mac (the Intel one leaves the cross-compile with a broken signature, which macOS
+# refuses), each binary run on its own platform, then attested and attached with SHA256SUMS, install.sh and the filled
+# winget manifests to a draft release. The tests run in a job of their own, on another machine than the build, and
 # the draft waits for them. Every job takes the files by the id of their upload, as a job of the same run can replace an
-# artifact under its name. Publishing that draft by hand starts publish.yml, which checks the assets before npm.
-# Unsigned by a publisher at first. Run by hand (workflow_dispatch) it is the dry run: all but the release.
+# artifact under its name. Publishing that draft by hand makes the tag, at the commit built here, and starts publish.yml,
+# which checks the assets before npm. The tag never comes first: proto and others offer every tag as a version.
+# Unsigned by a publisher at first. Started by hand: gh workflow run release.yml --ref main -f release=true. Without
+# release=true, and on a branch, it is the dry run: all but the draft.
 name: release
 on:
-  push:
-    tags: ['cli-v*']
   workflow_dispatch:
+    inputs:
+      release:
+        description: Make the draft release, on main only (off is a dry run)
+        type: boolean
+        default: false
+      intel_mac:
+        description: The Intel Macs to ask for (a job that gets no machine in 15 minutes ends as cancelled)
+        type: choice
+        options: [macos-15-intel, macos-26-intel]
+        default: macos-15-intel
 permissions: {}
 jobs:
   build:
@@ -34,11 +44,14 @@ jobs:
           no-cache: true
       - id: version
         env:
-          EVENT: ${{ github.event_name }}
-          TAG: ${{ github.ref_name }}
+          RELEASE: ${{ inputs.release }}
         run: |
           ver="$(node -p "require('./packages/cli/package.json').version")"
-          [ "$EVENT" != push ] || [ "$TAG" = "cli-v$ver" ] || { echo "tag $TAG does not match packages/cli/package.json $ver"; exit 1; }
+          if [ "$RELEASE" = true ]; then
+            [ "$GITHUB_REF" = refs/heads/main ] || { echo "a release is made from main, not from $GITHUB_REF"; exit 1; }
+            tag="$(git ls-remote --tags origin "refs/tags/cli-v$ver")"
+            [ -z "$tag" ] || { echo "the tag cli-v$ver exists already: raise the version"; exit 1; }
+          fi
           echo "version=$ver" >> "$GITHUB_OUTPUT"
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm build
@@ -70,9 +83,10 @@ jobs:
       - run: pnpm build && pnpm --filter ./packages/cli test
 
   sign-macos:
-    # an Intel Mac signs both files; the arm64 machines can be out of stock for hours (24 Dec 2026)
+    # an Intel Mac signs both files; the arm64 machines can be out of stock for hours (24 Dec 2026), and so can one kind
+    # of the Intel ones (28 Dec 2026): intel_mac asks for the other
     needs: build
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.intel_mac }}
     timeout-minutes: 10
     permissions: {}
     outputs:
@@ -108,7 +122,7 @@ jobs:
           - { asset: carbium-linux-x64-musl, runner: ubuntu-24.04, alpine: true }
           - { asset: carbium-linux-arm64, runner: ubuntu-24.04-arm }
           - { asset: carbium-linux-arm64-musl, runner: ubuntu-24.04-arm, alpine: true }
-          - { asset: carbium-darwin-x64, runner: macos-15-intel }
+          - { asset: carbium-darwin-x64, runner: '${{ inputs.intel_mac }}' }
           - { asset: carbium-windows-x64.exe, runner: windows-latest }
           - { asset: carbium-windows-arm64.exe, runner: windows-11-arm }
     runs-on: ${{ matrix.runner }}
@@ -282,8 +296,8 @@ jobs:
         run: Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\DiagOutputDir" -Filter *.log -ErrorAction SilentlyContinue | Get-Content -Tail 200
 
   release:
-    if: github.event_name == 'push'
-    needs: [test, sign-macos, smoke, winget]
+    if: inputs.release
+    needs: [build, test, sign-macos, smoke, winget]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -313,10 +327,10 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: cli-v${{ needs.build.outputs.version }}
         run: |
           if gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name' | grep -qxF "$TAG"; then
             echo "a release of $TAG exists already; delete that draft, then re-run this job"; exit 1
           fi
           pre=(); case "$TAG" in cli-v*-*) pre=(--prerelease) ;; esac
-          gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes "${pre[@]}" bin/carbium-* bin/SHA256SUMS bin/install.sh bin/THIRD-PARTY.txt winget/*.yaml
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "$TAG" --generate-notes "${pre[@]}" bin/carbium-* bin/SHA256SUMS bin/install.sh bin/THIRD-PARTY.txt winget/*.yaml
