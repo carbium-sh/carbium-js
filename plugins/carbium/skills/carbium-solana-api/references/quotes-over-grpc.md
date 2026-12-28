@@ -3,9 +3,9 @@
 Contents, with the line each part starts on in this file:
 
 - Fields: line 32
-- Refusals: line 43
-- Check, then sign: line 66
-- Make a client: line 70
+- Refusals: line 44
+- Check, then sign: line 67
+- Make a client: line 71
 
 Carbon Quotes serves `quote`, `swap`, `prices` and `health` over gRPC, with the key, quote plan, limits and answers of the JSON-RPC methods. A quote made on one can be swapped on the other: `Swap` takes a `quoteId` from JSON-RPC, and JSON-RPC's `swap` takes a `quote_id` from gRPC.
 
@@ -38,6 +38,7 @@ The fields are the JSON-RPC params and results in snake_case (`txVersion` is `tx
 - A field marked `optional` tells unset from 0. `slippage_bps` is required: unset is refused, never read as 0. `compute_unit_price_micro_lamports` at 0 is a price of 0; unset, it is the network's.
 - An unset field of an answer is one that JSON-RPC leaves out or answers as `null`: `price_usd` unset means no price, `rent_lamports` unset means not known.
 - An empty `dex` list means every venue, and an empty `mints` list the whole price table. If your code fills the list, check that it is not empty before you send it.
+- `fee_payer` on `SwapRequest` is the string form alone, the gasless swap to SOL. The object form, a payer that is not paid back, is JSON-RPC's `swap` only.
 - `more`, on `QuoteRequest` and `SwapRequest`, carries a param newer than your copy of the file, under its JSON-RPC name: `{"more":{"<name>":{"whole":1}}}`. A value is one of `text`, `flag`, `whole` and `fraction`, and a call takes at most 8. The rules for a name not listed (top of `references/quote-and-swap.md`) hold here too.
 
 #### Refusals
@@ -71,7 +72,7 @@ The transaction is the one JSON-RPC builds, and the rules of "Signing, sending a
 
 Each program quotes 0.01 SOL to USDC and builds the swap for the address in `WALLET`. It signs and sends nothing. The key comes from `CARBIUM_KEY`, and the contract from the copy of `proto/`.
 
-Node.js (`npm i @grpc/grpc-js@1.14.7 @grpc/proto-loader@0.8.1 protobufjs@8.8.1 @carbium/sdk@0.2.11`):
+Node.js (`npm i @grpc/grpc-js@1.14.7 @grpc/proto-loader@0.8.1 protobufjs@8.8.1 @carbium/sdk@0.2.13`):
 
 ```js
 // quotes.mjs

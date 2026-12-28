@@ -31,7 +31,7 @@ Endpoint: `POST https://services.carbium.sh` (port 443). One request is one JSON
 | `params` | A JSON array (positional), as agave expects. The exceptions take an object: `getPriorityFeeEstimate` and `qn_estimatePriorityFees` (or a one-element array holding it), the ten DAS methods (`getAsset` also takes `["<id>"]`), and `quote`, `swap` and `prices`. | 200 `-32602` `invalid params` |
 | Batch | 1 to 100 elements. An empty array `[]` is malformed. | 400 `-32600` `batch exceeds the cardinality cap` / `malformed json-rpc body` |
 | Compression | Send `accept-encoding: gzip` (or `zstd`). Bodies of 1,400 bytes or more come back compressed. Node `fetch` decodes gzip by itself. | (none) |
-| Connection | Reuse one keep-alive connection, and close it once it has rested for 110 s, as `keep-alive: timeout=110` on every HTTP/1.1 answer says. Node `fetch` does so by itself. An `https.Agent` needs both `keepAlive: true` and `timeout: 120_000`. | A call sent just as a connection ends after 600 s of rest gets `ECONNRESET` |
+| Connection | Reuse one keep-alive connection, and close it once it has rested for 110 s, as `keep-alive: timeout=110` on every HTTP/1.1 answer says. Node `fetch` does so by itself. An `https.Agent` needs both `keepAlive: true` and `timeout: 120_000`. | A call sent just as a connection ends, after 120 s of rest on port 443 and 600 s on port 2053, gets `ECONNRESET` |
 | CORS (browser) | Allowed request headers: `content-type, x-api-key, x-token, authorization, solana-client`. Readable response headers: `x-request-id, retry-after` only. A browser cannot read `retry-after-ms`. | (none) |
 
 Response headers to use:
