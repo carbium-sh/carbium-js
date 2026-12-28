@@ -230,8 +230,10 @@ already saw: dedupe on `(slot, signature)`); when it cannot resume (confirmed or
 a floor past the last slot or one that cannot be read, or no floor at all: nothing retained to replay), it re-seeds
 through `onReseed` before it goes live. A throw in `onUpdate` stops the stream: `done` rejects with a `CarbiumError`
 carrying the thrown error as its `cause`. Fields the service refuses (`tokenAccounts`, cuckoo filters,
-`includeUpdateParent`, `blockFooter`) are caught before any call. The seven unary calls (`getSlot`, `getBlockHeight`,
-`getLatestBlockhash`, `isBlockhashValid`, `getVersion`, `ping`, `subscribeReplayInfo`) are on the same object.
+`includeUpdateParent`, `blockFooter`), a `transactionsStatus` filter that names no account and no signature, and a
+`transactions` filter that names neither and sets neither `vote` nor `failed` are caught before any call. The seven
+unary calls (`getSlot`, `getBlockHeight`, `getLatestBlockhash`, `isBlockhashValid`, `getVersion`, `ping`,
+`subscribeReplayInfo`) are on the same object.
 `onUpdate` must not block: a reader that takes no frame for 10 s is cut.
 
 ## Webhooks

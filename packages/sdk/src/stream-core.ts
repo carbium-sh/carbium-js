@@ -33,9 +33,9 @@ export function buildRequest(filters: StreamFilters): SubscribeRequest {
       const t = f as { tokenAccounts?: unknown; cuckooAccountInclude?: unknown }
       if (t.tokenAccounts) throw refused(`${kind}.${name}.tokenAccounts`)
       if (t.cuckooAccountInclude) throw refused(`${kind}.${name}.cuckooAccountInclude`)
-      if (Object.values(f).every((v) => v === undefined || (Array.isArray(v) && v.length === 0))) {
-        throw new CarbiumError({ kind: 'request', message: `${kind}.${name} is a bare transaction filter: name accountInclude, accountRequired, accountExclude, signature, vote or failed` })
-      }
+      if (f.signature || f.accountInclude?.length || f.accountRequired?.length) continue
+      if (kind === 'transactionsStatus') throw new CarbiumError({ kind: 'request', message: `${kind}.${name} names no account and no signature: a status stream needs accountInclude, accountRequired or signature` })
+      if (typeof (f.vote ?? f.failed) !== 'boolean') throw new CarbiumError({ kind: 'request', message: `${kind}.${name} is a bare transaction filter: name accountInclude, accountRequired or signature, or set vote or failed` })
     }
   }
   for (const [name, f] of Object.entries(filters.blocks ?? {})) if ((f as { cuckooAccountInclude?: unknown }).cuckooAccountInclude) throw refused(`blocks.${name}.cuckooAccountInclude`)

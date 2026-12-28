@@ -61,7 +61,18 @@ test('buildRequest fills every map, keeps blockFooter empty, stringifies fromSlo
   assert.ok(refused({ accounts: { a: { cuckooAccountsFilter: {} } as never } }))
   assert.ok(refused({ blocks: { b: { cuckooAccountInclude: {} } as never } }))
   assert.ok(refused({ entry: { e: { includeUpdateParent: true } } }))
-  assert.ok(refused({ transactions: { bare: {} as never } }))
+  const why = (f: Parameters<typeof buildRequest>[0]): string => { try { buildRequest(f); return 'sent' } catch (e) { return isCarbiumError(e) && e.kind === 'request' ? e.message : String(e) } }
+  const P = ['675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8'], none = { accountInclude: [], accountExclude: [], accountRequired: [] }
+  // The service answers these only "filter not in v1 coverage": a status stream always names an account or a signature.
+  for (const f of [{}, none, { ...none, signature: '' }, { ...none, vote: false }, { ...none, failed: true }, { ...none, accountExclude: P }, { ...none, accountExclude: P, vote: false, failed: false }]) {
+    assert.equal(why({ transactionsStatus: { t: f as never } }), 'transactionsStatus.t names no account and no signature: a status stream needs accountInclude, accountRequired or signature', JSON.stringify(f))
+    assert.ok(refused({ slots: { s: {} }, transactionsStatus: { ok: { ...none, accountInclude: P }, t: f as never } }), 'beside other filters')
+  }
+  for (const f of [{}, none, { ...none, signature: '' }, { ...none, accountExclude: P }, { accountExclude: P } as never]) assert.equal(why({ transactions: { t: f as never } }), 'transactions.t is a bare transaction filter: name accountInclude, accountRequired or signature, or set vote or failed', JSON.stringify(f))
+  for (const f of [{ ...none, accountInclude: P }, { ...none, accountRequired: P }, { ...none, signature: '5' }]) {
+    assert.equal(why({ transactions: { t: f }, transactionsStatus: { t: { ...f, vote: false, accountExclude: P } } }), 'sent')
+  }
+  for (const f of [{ ...none, vote: false }, { ...none, failed: false }, { ...none, accountExclude: P, failed: true }]) assert.equal(why({ transactions: { t: f } }), 'sent', JSON.stringify(f))
   assert.ok(refused({ slots: { s: {} }, fromSlot: 1, commitment: 2 }))
   assert.ok(!refused({ slots: { s: {} }, fromSlot: 1, commitment: 0 }))
 })
@@ -233,7 +244,7 @@ test('a transactionsStatus update moves the resume point: after UNAVAILABLE the 
     },
     () => undefined,
   ], '50')
-  const rs = new CarbiumStream(client).subscribeWithReconnect({ transactionsStatus: { t: { vote: false, accountInclude: [], accountExclude: [], accountRequired: [] } } }, { onUpdate: () => undefined }, { random: () => 0 })
+  const rs = new CarbiumStream(client).subscribeWithReconnect({ transactionsStatus: { t: { vote: false, accountInclude: ['x'], accountExclude: [], accountRequired: [] } } }, { onUpdate: () => undefined }, { random: () => 0 })
   t.after(() => rs.close())
   await new Promise((r) => setTimeout(r, 2300))
   assert.equal(client.requests.length, 2)
