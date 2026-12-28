@@ -16,7 +16,7 @@ An account API key lets a script or an agent run the account on `https://carbium
 1. Send `Authorization: Bearer <c_acct_ key>` on every call.
 2. Start with `GET /v1/api-key`. It answers the key's own record (`access`, `scopes`, `expires_at`). Every answer to a live key also carries `x-api-key-expires`: an RFC 3339 time, or `never`. A 401 carries none.
 3. A key cannot make, list or revoke account API keys. A person makes one on the dashboard's ACCOUNT page (Create API key), or a session with `POST /v1/account/api-keys` (Calls, below), for example `{"name": "ci-agent", "access": "full", "expires_in_days": 90, "ip_allow": []}`. Store its `raw_key`, shown once, and never print it. An agent that signed in with its wallet makes its automation's key this way and keeps the wallet out of it.
-4. One key may make 600 calls in each 10-minute window; past that a call answers 429 with `Retry-After`, the seconds left in the window. An address that sends 20 wrong keys in 10 minutes (an IPv6 caller counts by its /64) gets 429 `too many wrong keys from this address` for the rest of that window, its right key included: never guess or cycle keys. An account holds 5 live account API keys, on every plan.
+4. One key may make 600 calls in each 10-minute window; past that a call answers 429 with `Retry-After`, the seconds left in the window. An address that sends 20 wrong keys in 10 minutes (an IPv6 caller counts by its /56) gets 429 `too many wrong keys from this address` for the rest of that window, its right key included: never guess or cycle keys. An account holds 5 live account API keys, on every plan.
 5. Store a service key's `raw_key` when you create or rotate it. A key cannot read it again: `POST /v1/keys/{id}/secret` takes a session.
 6. Card checkout, the billing portal, renewals and removing a module answer 401 to any account API key; `POST /v1/billing/crypto-intent` answers 403 to a Read only key and to a Full control key that asks for a plan or module instead of credits. Do not retry them: tell the person.
 
@@ -61,7 +61,7 @@ An account API key lets a script or an agent run the account on `https://carbium
 | `GET /v1/account/api-keys` | a session only | none | the live keys' records, newest first |
 | `DELETE /v1/account/api-keys/{id}` | a session only | none | {api_key_id, revoked}; a repeat answers the same |
 
-The webhook calls (`webhooks:read` lists and reads webhooks and their delivery logs, `webhooks:write` does the rest) are in [Webhooks](https://carbium.sh/skill/webhooks.md); adding credits with a Full control key is under Adding credits, above.
+The webhook calls (`webhooks:read` lists and reads webhooks and their delivery logs, `webhooks:write` does the rest) are in Webhooks (`references/webhooks.md`); adding credits with a Full control key is under Adding credits, above.
 
 Times in the usage reads are UTC.
 
