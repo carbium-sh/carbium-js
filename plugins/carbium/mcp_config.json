@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "@carbium/mcp@0.1.16",
+        "@carbium/mcp@0.1.17",
         "--carbium-sh-only"
       ],
       "enabledTools": [
