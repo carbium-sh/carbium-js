@@ -3,25 +3,25 @@
 Contents, with the line each part starts on in this file:
 
 - Agents: onboard yourself with only a Solana keypair: line 26
-- Sign in: line 238
-- Starter key and free credits: line 259
-- Keys: line 264
-- IP allowlist: line 276
-- Per-method caps: line 285
-- Plans and prices: line 304
-- Adding credits: line 321
-- Paying by card or in USDC or USDT: line 340
-- Renewals, low balance and invoices: line 350
-- Cancel a renewal: line 357
-- Delete the account: line 367
+- Sign in: line 246
+- Starter key and free credits: line 267
+- Keys: line 272
+- IP allowlist: line 284
+- Per-method caps: line 293
+- Plans and prices: line 312
+- Adding credits: line 329
+- Paying by card or in USDC or USDT: line 348
+- Renewals, low balance and invoices: line 358
+- Cancel a renewal: line 365
+- Delete the account: line 375
 
 Accounts, keys and payments live on the dashboard at `https://carbium.sh` (pages KEYS, MODULES and ACCOUNT); its keys work on `services.carbium.sh`. Every call below is its API on `https://carbium.sh`, and an agent can make them all with only a Solana keypair (Agents, below). A call takes the session (`Authorization: Bearer <session token>`) or, where the Calls table allows, an account API key (`Authorization: Bearer c_acct_...`); a service key (`c_serv_...`) is refused. A JSON body needs `Content-Type: application/json`, else the call answers 415 with the plain-text body `` Expected request with `Content-Type: application/json` ``; a call with no body needs no header. Errors come back as `{"error": "<code>", "message": "<text>"}`:
 
-- 400 `bad_request`: fix the body as the message says. A body that is not valid JSON answers 400, and one with a missing or wrong-typed field 422, each as plain text naming the problem.
+- 400 `bad_request`: fix the body as the message says. A body that is not valid JSON answers 400, and one with a missing or wrong-typed field 422, each as plain text naming the problem; the webhook calls and a key's allowlist answer 400 as JSON for both.
 - 401 `unauthorized`: sign in again. With an account API key: the key is unknown, revoked or expired, or the call is closed to keys.
 - 403 `forbidden`, 404 `not_found` (also for a key that is not on your account), 409 `conflict`: the message names the cause.
-- 429 `rate_limited`: back off, then retry. A 429 to an account API key carries `Retry-After` in seconds; the others carry no retry hint.
-- 503 `upstream`: make the same call again.
+- 429 `rate_limited`: back off, then retry. A 429 for more than 600 calls of an account API key, or 20 wrong keys from an address, in 10 minutes carries `Retry-After` in seconds; the others carry no retry hint.
+- 500 `internal`, 503 `upstream` or no answer: make the same call again. After a `POST` that makes a key or a webhook, list them first: it may be there.
 
 ### Agents: onboard yourself with only a Solana keypair
 
@@ -56,20 +56,21 @@ Limits an agent must know:
 - Sign up from the address you will call from. A sign-up from a Tor exit, a network on Spamhaus ASN-DROP or a subnet Carbium denied answers 403 `signup refused (tor_exit)`, `signup refused (asn_drop)` or `signup refused (subnet_denied)`.
 - A free account refused with `rate limit exceeded` at least 60 times an hour in 20 of the last 24 hours is suspended; its keys then answer 401 `api key suspended; contact support`.
 
-The whole sequence in one TypeScript file (its header says how to run it). `KEYPAIR` is a solana-keygen JSON file (unset: a new keypair). Add `PLAN=starter` (a Quote plan) or `TIER=dev` (an RPC tier) to buy that plan too, on carbium.sh only: it pays before the first call and sends the payment through `SOLANA_RPC` (any Solana RPC; `https://api.mainnet-beta.solana.com` when unset).
+The whole sequence in one TypeScript file (its header says how to run it). `KEYPAIR` is a solana-keygen JSON file (unset: a new keypair). The script saves the API key to a new file that only you can read, `KEY_FILE` (unset: the `KEYPAIR` path with `.carbium-key` after it), and prints the path, never the key. In a git repository, put `*.carbium-key` into `.gitignore` before you run it. It never writes over a file: to run it again, set `KEY_FILE` to a new path. Once the user has said yes to a plan and its price, add `PLAN=starter` (a Quote plan) or `TIER=dev` (an RPC tier) to buy it too, on carbium.sh only: it pays without asking again, before the first call, and sends the payment through `SOLANA_RPC` (any Solana RPC; `https://api.mainnet-beta.solana.com` when unset).
 
 ```ts
 // Onboard to Carbium with only a Solana keypair (the steps above).
 //   npm i @solana/kit@8.6.0 @noble/hashes@2.4.0
 //   KEYPAIR=~/agent.json node onboard.ts            free account, key and Quote plan (Node 22.18+ runs TypeScript as is)
-//   KEYPAIR=~/agent.json PLAN=starter node onboard.ts    and the Quote API Starter plan (or TIER=dev for an RPC tier)
+//   KEYPAIR=~/agent.json PLAN=starter node onboard.ts    and buys the Quote API Starter plan (or TIER=dev for an RPC tier): only after the user's yes
 import {
   address, createKeyPairSignerFromBytes, generateKeyPairSigner, getAddressEncoder, getBase58Decoder, getBase64EncodedWireTransaction,
   getBase64Encoder, getCompiledTransactionMessageDecoder, getProgramDerivedAddress, getTransactionDecoder, signBytes, signTransaction,
   type Address,
 } from "@solana/kit";
 import { blake3 } from "@noble/hashes/blake3.js";
-import { readFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 
 const DASH = process.env.CARBIUM_DASH ?? "https://carbium.sh";           // the account API
 const DOOR = process.env.CARBIUM_DOOR ?? "https://services.carbium.sh";  // the RPC door
@@ -163,6 +164,11 @@ const signer = process.env.KEYPAIR
   : await generateKeyPairSigner();
 const wallet = signer.address;
 
+// The new file your API key is saved to. Checked before the sign-up, so that the key has a place to go.
+const KEY_FILE = process.env.KEY_FILE || `${process.env.KEYPAIR ?? "trial"}.carbium-key`;
+if (lstatSync(KEY_FILE, { throwIfNoEntry: false })) throw new Error(`${KEY_FILE} exists and is not overwritten: set KEY_FILE to a new path`);
+accessSync(dirname(KEY_FILE), constants.W_OK | constants.X_OK);
+
 // 1. A one-use sign-up challenge (it lasts 300 s), solved locally.
 const { challenge, difficulty } = await call("/v1/signup/challenge");
 const nonce = solve(challenge, difficulty);
@@ -213,6 +219,8 @@ if (process.env.PLAN || process.env.TIER) {
 const key = (await call("/v1/keys", { session: session_token })).find((k: { revoked_at?: string | null }) => !k.revoked_at);
 if (!key) throw new Error("no live key on this account: make one with POST /v1/keys, then run again");
 const { raw_key } = await call(`/v1/keys/${key.key_id}/secret`, { session: session_token, post: true });
+writeFileSync(KEY_FILE, raw_key, { mode: 0o600, flag: "wx" }); // "wx": never over a file that is there
+console.log(JSON.stringify({ key_file: KEY_FILE })); // the path, never the key
 
 // 6. The free Quote plan, unless you bought a paid one above.
 if (!process.env.PLAN) await call("/v1/modules/quote", { session: session_token, body: { plan: "free" } });
@@ -233,7 +241,7 @@ console.log(JSON.stringify({ wallet, account_id: now.account_id, tier: now.tier,
 
 ```
 
-Never open more accounts for more free capacity (see [Acceptable use](https://carbium.sh/skill.md)).
+Never open more accounts for more free capacity (see Acceptable use (`SKILL.md`)).
 
 ### Sign in
 
@@ -308,7 +316,7 @@ The plans are FREE, DEV, BUSINESS (`buss` on the wire) and PRO, each by the mont
 - `plans[]`, one entry per paid plan: `tier`, `amount_minor` (US cents), `currency`, `period` (`month`), `sellable`, `recurring` (also sold as auto-renew), `card` (sold by card here) and `credit_grant` (the credits each paid month adds; `null` means unmetered).
 - `quote[]`: the Quote module's plans, with their `rps`.
 
-Never hard-code a price: read this endpoint. Per-plan rates and limits are in each area's part ([RPC](https://carbium.sh/skill/rpc.md), [WebSocket](https://carbium.sh/skill/websocket.md), [stream](https://carbium.sh/skill/stream.md), [quote](https://carbium.sh/skill/quote.md)).
+Never hard-code a price: read this endpoint. Per-plan rates and limits are in each area's part (RPC (`references/rpc.md`), WebSocket (`references/websocket.md`), stream (`references/carbon-stream.md`), quote (`references/quote-and-swap.md`)).
 
 - **Moving up:** at any time (card renewal limits: Paying, below); the unused part of the current term carries over by value.
 - **Same plan again:** extends its term.

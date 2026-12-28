@@ -11,12 +11,12 @@ Contents, with the line each part starts on in this file:
 - getSupply and getLargestAccounts: line 148
 - Point reads: getAccountInfo, getMultipleAccounts: line 156
 - History: getTransaction, getBlock, getSignaturesForAddress, getTransactionsForAddress: line 162
-- Commitment and minContextSlot: line 189
-- Batching: line 194
-- Sending and simulating: line 201
-- Limits: line 211
-- Error playbook: line 226
-- JavaScript clients: line 289
+- Commitment and minContextSlot: line 190
+- Batching: line 195
+- Sending and simulating: line 202
+- Limits: line 212
+- Error playbook: line 227
+- JavaScript clients: line 291
 
 Endpoint: `POST https://services.carbium.sh` (port 443). One request is one JSON object, or a JSON array of up to 100 objects for a batch. Every answer is JSON-RPC 2.0, and `id` echoes yours.
 
@@ -24,14 +24,14 @@ Endpoint: `POST https://services.carbium.sh` (port 443). One request is one JSON
 
 | Rule | Value | If broken |
 |---|---|---|
-| HTTP method | `POST` only. `GET`/`HEAD /livez` is the keyless health check (bodiless 204). `OPTIONS` is the CORS preflight (204). `GET /cq1/quote` is the old quote path: use the `quote` method ([Quote and router](https://carbium.sh/skill/quote.md)). Any other non-POST gets a bodiless 404. | 404 (no body) |
+| HTTP method | `POST` only. `GET`/`HEAD /livez` is the keyless health check (bodiless 204). `OPTIONS` is the CORS preflight (204). `GET /cq1/quote` is the old quote path: use the `quote` method (Quote and router (`references/quote-and-swap.md`)). Any other non-POST gets a bodiless 404. | 404 (no body) |
 | Credential | The full raw key (`c_serv_...`). Carriers, in read order: `x-api-key` header, `authorization: Bearer <key>`, first path segment `https://services.carbium.sh/<key>`, query `?api-key=` / `?api_key=` / `?apiKey=`, then `x-token` header. No key: `quote`, `swap`, `prices`, `health`, `getHealth`, `getVersion`, `getSlot`, `getBlockHeight`, `getEpochInfo`, `getLatestBlockhash`, `isBlockhashValid`, `getGenesisHash` only, 30 calls a minute per IP address (IPv6: per /56) in all, then 429 `PUBLIC_LIMITED`; batch calls each count, a batch over 30 gets 401 `KEY_REQUIRED`. | 401 `-32001` |
 | Body size | at most 50 KB (1 KB = 1,024 bytes) | HTTP 413, `-32600` `request body exceeds the byte cap` |
 | Key order | `"method"` must come BEFORE `"params"` in each request object, and must sit within the first 1,024 bytes of the object. A single `"method"` key per object. | HTTP 400 `-32600` `params before method` / `method beyond position cap` / `duplicate method key` |
 | `params` | A JSON array (positional), as agave expects. The exceptions take an object: `getPriorityFeeEstimate` and `qn_estimatePriorityFees` (or a one-element array holding it), the ten DAS methods (`getAsset` also takes `["<id>"]`), and `quote`, `swap` and `prices`. | 200 `-32602` `invalid params` |
 | Batch | 1 to 100 elements. An empty array `[]` is malformed. | 400 `-32600` `batch exceeds the cardinality cap` / `malformed json-rpc body` |
 | Compression | Send `accept-encoding: gzip` (or `zstd`). Bodies of 1,400 bytes or more come back compressed. Node `fetch` decodes gzip by itself. | (none) |
-| Connection | Reuse one keep-alive connection. Idle connections are held for 600 s. | (none) |
+| Connection | Reuse one keep-alive connection, and close it once it has rested for 110 s, as `keep-alive: timeout=110` on every HTTP/1.1 answer says. Node `fetch` does so by itself. An `https.Agent` needs both `keepAlive: true` and `timeout: 120_000`. | A call sent just as a connection ends after 600 s of rest gets `ECONNRESET` |
 | CORS (browser) | Allowed request headers: `content-type, x-api-key, x-token, authorization, solana-client`. Readable response headers: `x-request-id, retry-after` only. A browser cannot read `retry-after-ms`. | (none) |
 
 Response headers to use:
@@ -73,7 +73,7 @@ Cells are the admission charge against your rate bucket; credits are the billing
 
 The getSignaturesForAddress row is for a call the address index answers; a batch, or a page the index does not answer, runs at the getTransaction row's rate.
 
-Cache age: up to 150 ms for getSlot, getBlockHeight, getLatestBlockhash, getEpochInfo, isBlockhashValid, getSlotLeader, getMaxRetransmitSlot, getMaxShredInsertSlot, getHighestSnapshotSlot, getTransactionCount, getFeeForMessage, getRecentPrioritizationFees, getVoteAccounts, getBlockProduction and getAgGenesisCert; up to 1 s for getVersion, getIdentity, getGenesisHash, getEpochSchedule, getInflationGovernor, getInflationRate, getMinimumBalanceForRentExemption, getStakeMinimumDelegation, getBlockCommitment, minimumLedgerSlot, getFirstAvailableBlock and getClusterNodes. getBalance and getHealth are read live on every call. The DAS and quote methods have their own files: [DAS](https://carbium.sh/skill/das.md) and [Quote and router](https://carbium.sh/skill/quote.md).
+Cache age: up to 150 ms for getSlot, getBlockHeight, getLatestBlockhash, getEpochInfo, isBlockhashValid, getSlotLeader, getMaxRetransmitSlot, getMaxShredInsertSlot, getHighestSnapshotSlot, getTransactionCount, getFeeForMessage, getRecentPrioritizationFees, getVoteAccounts, getBlockProduction and getAgGenesisCert; up to 1 s for getVersion, getIdentity, getGenesisHash, getEpochSchedule, getInflationGovernor, getInflationRate, getMinimumBalanceForRentExemption, getStakeMinimumDelegation, getBlockCommitment, minimumLedgerSlot, getFirstAvailableBlock and getClusterNodes. getBalance and getHealth are read live on every call. The DAS and quote methods have their own files: DAS (`references/das.md`) and Quote and router (`references/quote-and-swap.md`).
 
 Bursts: each class bucket holds max(1,024 cells, one second of the plan's rate), 32,000 cells for PRO account reads and 150 cells for the DAS methods on every plan. An empty bucket refills at the class's plan rate. On FREE the shared network budget (see Limits) can stop a burst before the bucket is empty.
 
@@ -86,7 +86,7 @@ Credits: 1 per call, except:
 | getSignatureStatuses | 1 per call (up to 256 signatures); with `searchTransactionHistory: true`, 1 per signature |
 | getTokenAccountsByOwner, getTokenAccountsByDelegate | 1 for up to 20 rows, then +1 per row (10,000 rows = 9,981) |
 | getTransactionsForAddress | 1 for one descending page of signatures with no filter; any other call is a walk (see History) |
-| quote, swap, prices, health | 0 (the quote plan meters them; only the live price stream, `priceSubscribe` on WebSocket, costs credits: free to open, 20 per MiB sent; see [Quote and router](https://carbium.sh/skill/quote.md)) |
+| quote, swap, prices, health | 0 (the quote plan meters them; only the live price stream, `priceSubscribe` on WebSocket, costs credits: free to open, 20 per MiB sent; see Quote and router (`references/quote-and-swap.md`)) |
 
 ### Not served, refused or absent
 
@@ -98,7 +98,7 @@ Credits: 1 per call, except:
 | Compressed NFTs (Bubblegum) | absent from every DAS answer | Not indexed. No DAS method returns them; do not page looking for them. |
 | Any unknown name | 200 `-32601` `method not found`, reason `UNKNOWN_METHOD` | Check the spelling. The answer is final and costs nothing, so retrying the same name never changes it. |
 | `getLargestAccounts` with `filter: circulating\|nonCirculating` | 501 `-32004`, reason `UNSUPPORTED_SHAPE`, message begins `getLargestAccounts filter=circulating\|nonCirculating is not served` | Use the unfiltered form, or `getSupply` for the circulating and non-circulating totals. |
-| Enhanced-transactions REST, Metis REST paths | absent | Read `getTransaction`, `getSignaturesForAddress` or `getTransactionsForAddress`. For push, use WSS, the gRPC stream or a webhook (see [Webhooks](https://carbium.sh/skill/webhooks.md)). |
+| Enhanced-transactions REST, Metis REST paths | absent | Read `getTransaction`, `getSignaturesForAddress` or `getTransactionsForAddress`. For push, use WSS, the gRPC stream or a webhook (see Webhooks (`references/webhooks.md`)). |
 
 ### Priority fees: getPriorityFeeEstimate, qn_estimatePriorityFees
 
@@ -112,7 +112,7 @@ Single requests only. Both answer in micro-lamports per compute unit, from what 
 Rules:
 - Send scans as single requests. In a batch they get 400 `-32600` `scan index method is not batchable; send it as a single request` (`SCAN_NOT_BATCHABLE`).
 - In getProgramAccounts and the two token account scans, always set `encoding` to `base64`, `base64+zstd` or `jsonParsed`. With base58, any account over 128 bytes (every 165-byte token account, for example) gets 200 `-32600` `Encoded binary (base 58) data should be less than 128 bytes, please use Base64 encoding.`
-- A getProgramAccounts or token account scan result holds at most 10,000 accounts. Over that, the answer is 200 `-32012` `result exceeds this tier's 10000-account cap. 10000 is the page ceiling, not the program's total ...`. Narrow with `dataSize`/`memcmp` filters (gPA) or a `mint` filter (token scans). `dataSlice` does not reduce the row count. There is no paging.
+- A getProgramAccounts or token account scan result holds at most 10,000 accounts. Over that, the answer is 200 `-32012` `result exceeds this tier's 10000-account cap. 10000 is the page ceiling, not the program's total ...`. Narrow with `dataSize`/`memcmp` filters (gPA) or a `mint` filter (token scans). `dataSlice` does not reduce the row count. There is no paging. A scan that runs out of time first answers 200 `-32012` `scan stopped at its time limit: ...`: nobody counted its accounts, so narrow it the same way.
 - Program index lag: 429 `-32010` `scan index temporarily unavailable, retry`, reason `CHOT_INDEX_UNAVAILABLE`, `retryable: true`, `Retry-After` (no `retry-after-ms`). Back off (see the wrapper below) for at most 4 attempts, then surface the error.
 
 Accepted config keys (on the first three, any other key is dropped silently, as agave does, but for `sortResults` on getProgramAccounts, below):
@@ -139,7 +139,7 @@ How to read the 501 answer: `error.data.field` names what to change, `error.data
 
 `withContext: true` returns `{context:{slot, apiVersion}, value:[{pubkey, account}]}`. Without it, the answer is a bare array.
 
-Programs: every one in [scan-programs.txt](https://carbium.sh/scan-programs.txt), one a line: its id, who answers it, then its name where we know it. `index` is our own index, at your plan's full scan rate; `validator` is the validator, at the low rate of its own row in the rate table. Filter SPL Token by `dataSize: 165` plus `memcmp` owner at offset 32 or mint at offset 0.
+Programs: every one in [scan-programs.txt](https://carbium.sh/scan-programs.txt), one a line: its id, who answers it, then its name where we know it. `index` is our own index, at your plan's full scan rate; `validator` is the validator, at the low rate of its own row in the rate table. Filter SPL Token and Token-2022 by a 32-byte `memcmp` of the owner at offset 32, of the mint at offset 0, or both, and add any other filter beside them. `dataSize: 165` is optional there: it leaves out the Token-2022 accounts that carry extensions.
 
 Any other program gets 200 `-32010` `program not provisioned for scan; contact support to request provisioning for this program`, reason `PROGRAM_NOT_PROVISIONED`, at no credits. Do not retry; contact support to add the program.
 
@@ -174,15 +174,16 @@ Token scans are billed by rows (see the Credits table under Method catalogue). T
 - getTransaction config: `commitment`, `encoding`, `maxSupportedTransactionVersion`.
 - getSignaturesForAddress: `[address, {limit ≤1000, before, until, commitment, minContextSlot}]`, standard agave semantics. Page with `before` set to the last signature you received.
 - getTransactionsForAddress (Helius shape). Params: `[address, {limit 1..1000 (default 1000), transactionDetails: "signatures"|"full", sortOrder: "desc"|"asc", paginationToken, commitment, minContextSlot, encoding, maxSupportedTransactionVersion, filters: {slot:{gte,gt,lte,lt,eq}, blockTime:{...}, status:"succeeded"|"failed"|"any", tokenAccounts:"none"|"balanceChanged"|"all", tokenTransfer:{with, mint, direction:"in"|"out"|"any", amount:{gte,...}}}}]`.
-  - An address's history holds the transactions that name it, and a token payment names the recipient's token account. To read what a wallet was paid in a token, take its account from `getTokenAccountsByOwner` (`{"mint":"<mint>"}`) and ask this method, or `getSignaturesForAddress`, with that account. With `transactionDetails: "full"`, `meta.preTokenBalances` and `meta.postTokenBalances` hold the amounts. `tokenAccounts` and `tokenTransfer` choose among the transactions that name the address, and `tokenTransfer` reads that address as the wallet: leave it out when you ask with a token account.
-  - Result: `{"data":[...], "paginationToken": <string|null>, "historyFloor": <slot>}`. `historyFloor` is the ledger floor, as `getFirstAvailableBlock` reads it, and is left out when the API has not read it within the last 2 minutes. `paginationToken: null` means done. Pass a non-null token back to get the next page.
-  - In `full` mode, rows are `{slot, transactionIndex, blockTime, transaction, meta, version}`, and `droppedRows` counts bodies that could not be fetched.
-  - One call examines at most 25,000 signatures (`limit` with a token filter) and stops paging after 45 s (in `full` mode its body fetch can run to 67.5 s), then answers what it found, which can be fewer rows than `limit` or none, with a live `paginationToken`. Keep paging until `paginationToken` is null.
-  - Price: one descending page of signatures with no filter is one upstream call, 1 credit. Any other call (`transactionDetails: "full"`, `sortOrder: "asc"` or any filter) is a walk: 1 credit plus 1 for each upstream call after the first that answers (each page of up to 1,000 signatures, and each transaction fetched for `full` or a token filter). The API holds the walk's worst case before its first call and gives back the unused part: 25 pages for an ascending walk, or for one with a slot, blockTime or status filter but no token filter (otherwise 1 page), plus one fetch per row of `limit` for `full` or a token filter, so 25 credits for 25 pages and up to 1,025 at `limit` 1000. An account whose credits cannot cover that worst case gets 402 `credits exhausted`, unserved: lower `limit` when the walk fetches bodies, otherwise buy a plan or upgrade.
+  - A token payment into an account that exists names that token account, not its wallet. To read what a wallet was paid, ask this method with the wallet and `filters: {tokenAccounts: "balanceChanged"}`: the page then holds the transactions that name the wallet and those that changed the balance of a token account it owned, closed accounts included. `"all"` adds the ones that only touched such an account. With `"none"`, the default, a page holds only the transactions that name the address, as `getSignaturesForAddress` does: ask that one with the token account, from `getTokenAccountsByOwner`.
+  - `tokenTransfer` keeps the transactions that changed the address's own balance of one mint; the address may be a wallet or a token account. `direction` and `amount` (base units) are its net change of that mint in the transaction, `mint` names the mint, and `with` is a wallet or token account whose balance of the same mint changed the other way. With `transactionDetails: "full"`, `meta.preTokenBalances` and `meta.postTokenBalances` hold the amounts.
+  - Result: `{"data":[...], "paginationToken": <string|null>, "historyFloor": <slot>}`. `historyFloor` is the ledger floor, as `getFirstAvailableBlock` reads it, and is left out when the API has not read it within the last 2 minutes. `paginationToken: null` means done, down to `historyFloor`: this call reads no further back, one to two days. For older payments, up to 30 days, ask `getSignaturesForAddress` with each token account. A token account closed since is not in `getTokenAccountsByOwner`: its payments are missed unless you ask with its address. Below `historyFloor` `getTransaction` answers `null`, so you get signatures without amounts. A payment not found this way is unknown, never "not made". Pass a non-null token back to get the next page.
+  - In `full` mode, rows are `{slot, transactionIndex, blockTime, transaction, meta, version}`, and `droppedRows` counts rows left out because their transaction could not be fetched, with `tokenTransfer` too.
+  - One call examines at most 25,000 signatures (`limit` with `tokenTransfer`) and stops paging after 45 s (in `full` mode its body fetch can run to 67.5 s), then answers what it found, which can be fewer rows than `limit` or none, with a live `paginationToken`. Keep paging until `paginationToken` is null.
+  - Price: one descending page of signatures with no filter is one upstream call, 1 credit. Any other call (`transactionDetails: "full"`, `sortOrder: "asc"` or any filter) is a walk: 1 credit plus 1 for each upstream call after the first that answers (each page of up to 1,000 signatures, and each transaction fetched for `full` or `tokenTransfer`). The API holds the walk's worst case before its first call and gives back the unused part: 25 pages for an ascending walk, or for one with a slot, blockTime or status filter (otherwise, and with `tokenTransfer`, 1 page), plus one fetch per row of `limit` for `full` or `tokenTransfer`, so 25 credits for 25 pages and up to 1,025 at `limit` 1000. With a token filter it is never more than 1 credit plus `limit`, and `tokenAccounts` alone costs 1 credit a page of signatures. An account whose credits cannot cover that worst case gets 402 `credits exhausted`, unserved: lower `limit` when the walk fetches bodies, otherwise buy a plan or upgrade.
   - `sortOrder: "asc"` without a lower slot bound gets 200 `-32602` `sortOrder "asc" requires a lower slot bound (filters.slot.gte, .gt or .eq): ...`.
   - `sortOrder: "asc"` with a token filter (`filters.tokenAccounts` or `filters.tokenTransfer`) gets 200 `-32602` `sortOrder "asc" is not supported with a token filter ...` and costs 0 credits. Page descending instead.
   - An ascending walk that cannot reach its slot floor within 45 s or 25,000 signatures, or meets a page the validator does not answer, gets 200 `-32602` `this ascending walk did not reach its slot floor: ...` and is billed for the upstream calls it made. Raise `filters.slot.gte` and send it again (with `filters.slot.eq`, page descending instead); never resend it unchanged.
-  - A walk that read no history gets 200 `-32602` `the walk read no history: ...`, billed only for upstream calls that answered. Retry it; if it repeats, check the address and `paginationToken`.
+  - A walk that read no history gets 200 `-32602` `the walk read no history: ...`, billed only for upstream calls that answered. Retry it; if it repeats, check the address and `paginationToken`. With a token filter the message names the address history index: check the address, `commitment` and `paginationToken` instead of retrying.
   - `filters.signature` gets 200 `-32602` `filters.signature is not supported: ...`. Use `filters.slot` or `filters.blockTime` instead.
   - Not batchable.
 
@@ -229,7 +230,7 @@ API refusals. Every one carries `error.data.reason` and `retryable`:
 
 | HTTP | code | message | reason | Do |
 |---|---|---|---|---|
-| 401 / 403 | -32001 | any key refusal | UNKNOWN_KEY, KEY_SUSPENDED, KEY_REVOKED, KEY_BANNED, SCOPE_*_MISSING, EXPIRED_SESSION, IP_NOT_ALLOWED | Do not retry, except after `api key suspended: the plan term ended; renew on the dashboard`: the account moves to Free within about a minute, and then the key works at Free limits; renew on the dashboard to keep the plan. Each message and its fix: Key states in [Account](https://carbium.sh/skill/account.md). |
+| 401 / 403 | -32001 | any key refusal | UNKNOWN_KEY, KEY_SUSPENDED, KEY_REVOKED, KEY_BANNED, SCOPE_*_MISSING, EXPIRED_SESSION, IP_NOT_ALLOWED | Do not retry, except after `api key suspended: the plan term ended; renew on the dashboard`: the account moves to Free within about a minute, and then the key works at Free limits; renew on the dashboard to keep the plan. Each message and its fix: Key states (`references/cross-plane.md`). |
 | 400 | -32600 | `malformed json-rpc body` / `params before method` / `duplicate method key` / `method beyond position cap` / `batch exceeds the cardinality cap` | MALFORMED_BODY / PARAMS_BEFORE_METHOD / DUPLICATE_METHOD_KEY / METHOD_POSITION_CAP / BATCH_TOO_LARGE | Fix the body. |
 | 400 | -32600 | `scan index method is not batchable; send it as a single request` / `quote is not batchable` | SCAN_NOT_BATCHABLE / QUOTE_NOT_BATCHABLE | Send it single. |
 | 400 | -32600 | `a batch holds at most 2 calls that need a validator permit; split it` / `a batch holds more calls that need a compute permit than one key may run at once; split it` / `a batch holds more getBlock calls than the door runs at once; split it` | BATCH_PERMIT_CAP | Split the batch: in each, at most 2 calls that need a validator permit, 1 that needs a compute permit and 2 `getBlock`. |
@@ -267,6 +268,7 @@ Transport and API answers (no `data.reason`):
 | 425 | -32600 | `early data not permitted for non-idempotent method` | Resend after the TLS handshake. |
 | 200 | -32012 | `result exceeds this tier's 10000-account cap. ...` | Narrow the filters. Never retry unchanged. |
 | 200 | -32012 | `scan too large: ...` | The answer is over 32 MiB, or the accounts it matches hold over 128 MiB. Add a filter or a `dataSlice`. Never retry unchanged. |
+| 200 | -32012 | `scan stopped at its time limit: ...` | On a token program filter by the owner, the mint or both, elsewhere by a `dataSize` or a `memcmp`. Never retry unchanged. |
 | 200 | -32016 | `Minimum context slot has not been reached` + `data.contextSlot` | Wait, or lower minContextSlot. |
 | 200 | -32600 | `Encoded binary (base 58) data should be less than 128 bytes, please use Base64 encoding.` | Use base64. |
 
@@ -288,12 +290,13 @@ Validator answers (HTTP 200, agave's codes, passed through):
 
 ### JavaScript clients
 
-Fetch wrapper (Node 18+, no dependencies). It retries only what waiting can fix: a 429 unless `retryable: false`, a 5xx on a read (a 504 `gateway timeout` once, never `upstream_slow`), the validator's not-yet codes at HTTP 200 (`-32004` block not available, `-32014` block status not yet available, `-32016` minimum context slot not reached) and its `-32005` node behind, and `the walk read no history`. It waits the larger of the server's hint and 250 ms doubling to 4 s, plus 0 to 250 ms of jitter, for at most 4 attempts.
+Fetch wrapper (Node 18+, no dependencies). It retries only what waiting can fix: a 429 unless `retryable: false`, a 5xx on a read (a 504 `gateway timeout` once, never `upstream_slow`), the validator's not-yet codes at HTTP 200 (`-32004` block not available, `-32014` block status not yet available, `-32016` minimum context slot not reached) and its `-32005` node behind, and `the walk read no history` unless it names a token filter. It waits the larger of the server's hint and 250 ms doubling to 4 s, plus 0 to 250 ms of jitter, for at most 4 attempts.
 
 ```js
 // carbium-rpc.mjs
 const ENDPOINT = "https://services.carbium.sh";
-const KEY = process.env.CARBIUM_KEY; // full raw key, c_serv_...
+const KEY = process.env.CARBIUM_KEY?.trim(); // full raw key, c_serv_...
+if (/[^!-~]/.test(KEY ?? "")) throw new Error("CARBIUM_KEY holds a character no key has"); // fetch would print the key
 let nextId = 0;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -329,7 +332,7 @@ export async function rpc(method, params = [], { write = false, maxRetries = 3 }
       (res.status === 429 && e.data?.retryable !== false) ||
       (!write && (res.status === 502 || res.status === 503 || (res.status === 504 && e.message !== "upstream_slow" && attempt === 0))) ||
       (res.status === 200 && [-32004, -32005, -32014, -32016].includes(e.code)) ||
-      (res.status === 200 && e.code === -32602 && e.message?.startsWith("the walk read no history"));
+      (res.status === 200 && e.code === -32602 && e.message?.startsWith("the walk read no history") && !e.message.startsWith("the walk read no history: a token filter"));
     if (!retry || attempt >= maxRetries) throw new RpcError(res.status, e);
     await sleep(delayMs(res, attempt));
   }
@@ -383,7 +386,8 @@ for (;;) {
 
 ```js
 import { Connection, PublicKey } from "@solana/web3.js";
-const KEY = process.env.CARBIUM_KEY;
+const KEY = process.env.CARBIUM_KEY?.trim();
+if (/[^!-~]/.test(KEY ?? "")) throw new Error("CARBIUM_KEY holds a character no key has"); // fetch would print the key
 const connection = new Connection("https://services.carbium.sh", {
   commitment: "confirmed",
   httpHeaders: { "x-api-key": KEY }, // key stays out of the URL
@@ -399,7 +403,9 @@ web3.js retries 429 on its own (500 ms doubling, ignoring Retry-After). Pass `di
 
 ```js
 import { createSolanaRpc, address } from "@solana/kit";
-const rpc = createSolanaRpc("https://services.carbium.sh", { headers: { "x-api-key": process.env.CARBIUM_KEY } });
+const KEY = process.env.CARBIUM_KEY?.trim();
+if (/[^!-~]/.test(KEY ?? "")) throw new Error("CARBIUM_KEY holds a character no key has"); // fetch would print the key
+const rpc = createSolanaRpc("https://services.carbium.sh", { headers: { "x-api-key": KEY } });
 const slot = await rpc.getSlot({ commitment: "confirmed" }).send(); // bigint
 const { value: lamports } = await rpc.getBalance(address("vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg")).send();
 ```

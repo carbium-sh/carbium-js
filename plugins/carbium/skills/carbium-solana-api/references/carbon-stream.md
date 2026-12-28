@@ -15,7 +15,7 @@ Contents, with the line each part starts on in this file:
 - Unary helpers: line 202
 - Reading frames in JS (v8): line 216
 - Robust client (Node 20.18+, `@triton-one/yellowstone-grpc` v8): line 225
-- grpcurl (debugging only): line 311
+- grpcurl (debugging only): line 312
 
 A Yellowstone/Dragon's Mouth compatible Geyser gRPC stream of slots, accounts, transactions, transaction statuses, blocks, block metadata and entries. Filtering happens on the server. Every stream passes the same key, rate and credit checks as RPC: one key, one domain, TLS on port 9443.
 
@@ -103,7 +103,7 @@ A filter returns only what the feed carries.
 
   Any other account (a smaller vote account, a Meteora DLMM position or bin array, an account of a program that is not in the list) is admitted, then stays silent.
 - An owner filter on the System Program is every wallet that a transaction touches, about 2,000 updates a second. To follow some wallets, name them in `account`.
-- **No startup snapshot.** An account stream sends only writes made after it opens. Load the current state with RPC `getMultipleAccounts` (up to 100 keys per call on DEV and BUSINESS, 300 on PRO; see Point reads in the [RPC section](https://carbium.sh/skill/rpc.md)) first. Then apply stream updates, keeping the highest `(slot, writeVersion)` per pubkey.
+- **No startup snapshot.** An account stream sends only writes made after it opens. Load the current state with RPC `getMultipleAccounts` (up to 100 keys per call on DEV and BUSINESS, 300 on PRO; see Point reads in the RPC section (`references/rpc.md`)) first. Then apply stream updates, keeping the highest `(slot, writeVersion)` per pubkey.
 - **Blocks are program-scoped.** A `blocks` frame carries only the transactions that touch these programs: `675kPX9M…`, `CAMMCzo5…`, `CPMMoo8L…`, `whirLbMi…`, `LBUZKhRx…`, `Eo7WjKq6…`, `cpamdpZC…`, `pAMMBay6…`, `PhoeNiXZ…`. `executedTransactionCount` still states the full block count. For full blocks, use RPC `getBlock` with `maxSupportedTransactionVersion: 1`.
 
 ### Fields that are refused
@@ -225,12 +225,13 @@ Same endpoint and metadata, 1 credit per call, rate as in the limits table.
 ### Robust client (Node 20.18+, `@triton-one/yellowstone-grpc` v8)
 
 ```js
-// npm i @triton-one/yellowstone-grpc@8 @solana/kit
+// In a project of its own, since @carbium/sdk goes with version 10: npm i @triton-one/yellowstone-grpc@8.0.0 @solana/kit@8.7.0
 import Client, { CommitmentLevel } from "@triton-one/yellowstone-grpc";
 import { getBase58Decoder } from "@solana/kit";
 
 const ENDPOINT = "https://services.carbium.sh:9443";
-const KEY = process.env.CARBIUM_KEY;              // full key, never the c_serv_xxxx prefix
+const KEY = process.env.CARBIUM_KEY?.trim();      // full key, never the c_serv_xxxx prefix
+if (/[^!-~]/.test(KEY ?? "")) throw new Error("CARBIUM_KEY holds a character no key has"); // grpc-js (v1 to v4) would print the key
 const b58 = getBase58Decoder();
 
 // Every map and list must be present (the TS type requires it); empty ones are not sent on the wire.

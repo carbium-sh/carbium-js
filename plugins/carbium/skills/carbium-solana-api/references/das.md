@@ -4,11 +4,11 @@ Contents, with the line each part starts on in this file:
 
 - Quick start: line 15
 - A client with retries (Node 18+, global fetch): line 43
-- Rules: line 97
-- Limits: line 112
-- Coverage: line 130
-- Errors: line 146
-- Checklist: line 180
+- Rules: line 98
+- Limits: line 113
+- Coverage: line 131
+- Errors: line 147
+- Checklist: line 181
 
 The ten Digital Asset Standard methods are JSON-RPC calls on the RPC endpoint, `POST https://services.carbium.sh`, with the same key. Answers come from our own index of the chain's finalized state, in the field names and answer shapes of the Helius DAS API, so a DAS client switches by its URL alone. Send the key in the `x-api-key` header, or use `https://services.carbium.sh/?api-key=<KEY>` where a client takes only a URL.
 
@@ -45,7 +45,8 @@ curl -s "$URL" -H 'content-type: application/json' -H "x-api-key: $CARBIUM_KEY" 
 ```js
 // carbium-das.mjs
 const URL = "https://services.carbium.sh";
-const KEY = process.env.CARBIUM_KEY; // full raw key
+const KEY = process.env.CARBIUM_KEY?.trim(); // full raw key
+if (/[^!-~]/.test(KEY ?? "")) throw new Error("CARBIUM_KEY holds a character no key has"); // fetch would print the key
 
 // Codes that waiting can fix. -32022 and -32023 need a later run: do not loop on them. Every other code is final, and so are
 // two messages that ask for a smaller request.

@@ -14,7 +14,7 @@ Contents, with the line each part starts on in this file:
 - Errors inside an open socket (JSON-RPC replies to your request): line 184
 - Server close codes: line 222
 - Quick start: line 243
-- Robust client (Node, `npm i ws`): line 288
+- Robust client (Node, `npm i ws@8.23.4`): line 289
 
 Endpoint: `wss://services.carbium.sh` on port 443, the same domain and key as RPC. The wire protocol is Solana's (agave) pubsub: send `xSubscribe`, get back a numeric subscription id, then receive `xNotification` frames until you send `xUnsubscribe` or the socket closes.
 
@@ -53,7 +53,7 @@ A plain HTTP response with the body `{"error":{"message":"<text>"}}`, no JSON-RP
 | HTTP | `error.message` | Retry-After | Meaning | What to do |
 |---|---|---|---|---|
 | 401 | `missing api key` | no | No carrier found | Attach the key. Do not retry unchanged. |
-| 401 / 403 | any key refusal: `unknown api key`, `api key suspended: the plan term ended; renew on the dashboard`, `api key suspended; contact support`, `api key revoked`, `api key disabled; contact support`, `api key is not enabled for websocket`, or `client ip address is not on this api key's allowlist; add it on the dashboard or with PATCH /v1/keys/{id}/allowlist` | `1` on a 401 | The key, its scope or your address is refused | Do not retry, except after `api key suspended: the plan term ended; renew on the dashboard`: the account moves to Free within about a minute, and then the key works at Free limits; renew on the dashboard to keep the plan. Each message and its fix: Key states in [Account](https://carbium.sh/skill/account.md). |
+| 401 / 403 | any key refusal: `unknown api key`, `api key suspended: the plan term ended; renew on the dashboard`, `api key suspended; contact support`, `api key revoked`, `api key disabled; contact support`, `api key is not enabled for websocket`, or `client ip address is not on this api key's allowlist; add it on the dashboard or with PATCH /v1/keys/{id}/allowlist` | `1` on a 401 | The key, its scope or your address is refused | Do not retry, except after `api key suspended: the plan term ended; renew on the dashboard`: the account moves to Free within about a minute, and then the key works at Free limits; renew on the dashboard to keep the plan. Each message and its fix: Key states (`references/cross-plane.md`). |
 | 429 | `rate limit exceeded` | ≥ `1` s | More than 500 handshakes/s per account (burst 1024) | Wait Retry-After, then retry with jittered backoff. |
 | 429 | `connection or subscription cap exceeded` | `1` | The account already holds its tier's connection count (table below) | Close an unused socket, then retry with backoff. An uncleanly dropped socket holds its slot until the no-pong limit (about 5.5 minutes). |
 | 429 | `overloaded or draining` | `1` | The server is restarting or shedding load | Retry with jittered backoff (1–5 s). |
@@ -113,7 +113,7 @@ Commitment values accepted: `processed`, `confirmed`, `finalized`. The legacy na
 | `slotSubscribe` / `slotUnsubscribe` | `slotNotification` | none, or `[]` | none | 1 |
 | `rootSubscribe` / `rootUnsubscribe` | `rootNotification` | none, or `[]` | none | 1 |
 | `slotsUpdatesSubscribe` / `slotsUpdatesUnsubscribe` | `slotsUpdatesNotification` | none, or `[]` | none | 1 |
-| `priceSubscribe` / `priceUnsubscribe` | `priceNotification` | none, `[]`, or `[{"mints":[...]}]` with 1 to 1,000 mints | none | 0; needs the quote module, see [Quote and router](https://carbium.sh/skill/quote.md) |
+| `priceSubscribe` / `priceUnsubscribe` | `priceNotification` | none, `[]`, or `[{"mints":[...]}]` with 1 to 1,000 mints | none | 0; needs the quote module, see Quote and router (`references/quote-and-swap.md`) |
 | `blockSubscribe` / `blockUnsubscribe` | `blockNotification` | `["all" \| {"mentionsAccountOrProgram": pubkey}, opts?]` | `commitment` (`confirmed`/`finalized` only, default `finalized`), `encoding` (`json` default, `base64`, `base58`), `transactionDetails` (`full` default, `signatures`, `none`), `showRewards` (default `true`), `maxSupportedTransactionVersion` | 10 |
 | `getVersion` | (reply only) | none | none | 0 |
 
@@ -235,7 +235,7 @@ Every close the server starts carries a code and a reason string. Close codes ar
 | 1012 | `stream_gap_reseed_required` | The upstream feed lost continuity. Your subscriptions are gone and anything in the gap is lost. | Reconnect, resubscribe, and **re-read all derived state over RPC** before trusting new notifications. |
 | 1008 | `credits_exhausted` | The per-byte meter could not debit the account | Reconnect once after about 5 s. If the subscribes answer `-32002`, stop and buy a plan or upgrade; if `CREDITS_PENDING`, wait `retryAfterMs` and resend. |
 | 1008 | `key_revoked` | The socket's key was revoked, rotated or deleted, or its account was deleted (the socket closes within about 2 s) | Stop. Reconnect only with a live key. |
-| 1008 | `key_suspended` | The socket's key or its account was suspended | Stop. A reconnect is refused with the reason (see [Key states](https://carbium.sh/skill/account.md)): renew, or contact support. |
+| 1008 | `key_suspended` | The socket's key or its account was suspended | Stop. A reconnect is refused with the reason (see Key states (`references/cross-plane.md`)): renew, or contact support. |
 | 1008 | `key_banned` | The socket's key or its account was disabled | Stop and contact support. |
 | 1000 | (empty) | Echo of your own close | Nothing. |
 | 1006 | (no close frame) | Network drop, a frame you sent over 65,536 bytes, a server write stalled over 10 s, or a refused handshake seen from a browser or the Node global WebSocket | Reconnect with exponential backoff (0.5 s doubling to 30 s, with jitter). |
@@ -265,7 +265,8 @@ const ws = new WebSocket("wss://services.carbium.sh", ["api-key." + key]);
 
 ```js
 import { Connection, PublicKey } from "@solana/web3.js";
-const KEY = process.env.CARBIUM_KEY;
+const KEY = process.env.CARBIUM_KEY?.trim();
+if (/[^!-~]/.test(KEY ?? "")) throw new Error("CARBIUM_KEY holds a character no key has"); // fetch would print the key
 const conn = new Connection("https://services.carbium.sh", {
   httpHeaders: { "x-api-key": KEY }, // a header keeps the key out of URLs and logs
   wsEndpoint: "wss://services.carbium.sh/?api-key=" + KEY, // web3.js cannot set WebSocket headers
@@ -285,14 +286,14 @@ const slots = await subs.slotNotifications().subscribe({ abortSignal: abort.sign
 for await (const n of slots) console.log(n.slot); // the loop throws when the socket drops: re-create the subscription
 ```
 
-### Robust client (Node, `npm i ws`)
+### Robust client (Node, `npm i ws@8.23.4`)
 
 It reconnects with backoff, resubscribes and handles every close code and refusal above.
 
 
 ```js
 // carbium-ws.mjs: a reconnecting subscription client for wss://services.carbium.sh
-// Node 18+, `npm i ws`.
+// Node 18+, `npm i ws@8.23.4`.
 import WebSocket from "ws";
 
 const URL = "wss://services.carbium.sh";

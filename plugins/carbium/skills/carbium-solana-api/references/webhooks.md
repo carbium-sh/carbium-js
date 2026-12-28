@@ -8,7 +8,7 @@ Contents, with the line each part starts on in this file:
 - Retries and statuses: line 109
 - Delivery log and test event: line 129
 
-Each finalized transaction that touches one of your Solana addresses arrives at your HTTPS address as a signed `POST`. Manage webhooks at `https://carbium.sh` with the dashboard session (`Authorization: Bearer <session token>`) or an account API key (both in [Account](https://carbium.sh/skill/account.md)), never a service key. Send JSON bodies with `Content-Type: application/json`.
+Each finalized transaction that touches one of your Solana addresses arrives at your HTTPS address as a signed `POST`. Manage webhooks at `https://carbium.sh` with the dashboard session (`Authorization: Bearer <session token>`) or an account API key (both in Account (`references/account-and-billing.md`)), never a service key. Send JSON bodies with `Content-Type: application/json`.
 
 ### Rules an agent must follow
 
@@ -34,7 +34,7 @@ Each finalized transaction that touches one of your Solana addresses arrives at 
 
 | Field | | Rule |
 |---|---|---|
-| `key_id` | required | One of the account's live API keys. Deliveries are billed under it. |
+| `key_id` | required | One of the account's live API keys, by the number `GET /v1/keys` gives, not the key itself. Deliveries are billed under it. |
 | `url` | required | `https://` on port 443, a public host name (an IP address is refused), no user, password or fragment, at most 2,048 characters. |
 | `addresses` | required | base58, 1 up to the plan's cap; a program id counts as an address. An event is sent when a transaction names one of them, or changes the balance of a token account one of them owns, so a wallet also gets its token payments. Each event is 1 credit, and a transaction is one event per webhook however many of its addresses match. A touch without a balance change does not count for the owner. On `PATCH`, the whole new list. The System, Token, Token-2022, Associated Token, ComputeBudget and Vote programs are refused. |
 | `name` | optional | At most 48 characters. |
@@ -55,30 +55,30 @@ An unknown field is a 400. A webhook reads as `webhook_id`, `key_id`, `name`, `u
 | 409 | `account is not active` | Resolve the account first. |
 | 409 | `a test of this webhook is in flight` | One test per webhook at a time: wait for its answer. |
 | 429 | `too many webhook changes` | More than 120 creates, edits, tests, rotations and deletes of one account in 10 minutes. Wait up to 10 minutes and send it again; reads are never held. |
-| 503 | | The service did not answer: retry the same call. |
+| 500, 503, no answer | | For a read, a `PATCH` or a `DELETE` send the same call again. After `POST /v1/webhooks` read `GET /v1/webhooks` first: the webhook may be there, and a second one sends and bills every event twice. Its secret was in the lost answer, so rotate it. |
 
 ### Delivery
 
 | Part | What |
 |---|---|
 | `webhook-id` | The event's id, the same on every try. |
-| `webhook-timestamp` | Unix seconds. |
+| `webhook-timestamp` | Unix seconds of this try; each try is signed again. |
 | `webhook-signature` | `v1,` plus the base64 HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}` under the secret's bytes: the base64 text after `whsec_`, decoded. Two signatures, separated by a space, while a rotated secret's day runs: accept either. |
-| Body | A JSON array of one transaction in the shape `getTransaction` returns: `slot`, `blockTime` (`null` until known), `indexWithinBlock`, `transaction`, `meta` and `version`, as a Helius raw webhook sends. An address loaded from a lookup table counts; vote transactions are never sent; `tx_status` filters by result. Each try is a new connection with no `User-Agent` header. |
+| Body | A JSON array of one transaction in the shape `getTransaction` returns in its `json` encoding, version 1 transactions included: `slot`, `blockTime` (`null` until known), `indexWithinBlock`, `transaction`, `meta` and `version`, as a Helius raw webhook sends. An address loaded from a lookup table counts; vote transactions are never sent; `tx_status` filters by result. Each try is a new connection with no `User-Agent` header. |
 | Over 64 KB | A body past 65,536 bytes arrives in a short form: `slot`, `blockTime`, `indexWithinBlock`, `signature`, `err`, `status` and `truncated: true`. Read the rest with `getTransaction`. |
 
 Create, receive and verify (Node 18+, no package):
 
 ```
-# 1 create (session token or account API key, never a service key)
-curl -s https://carbium.sh/v1/webhooks -H 'Authorization: Bearer <session token>' \
+# 1 create (CARBIUM_SESSION: a session token or an account API key, never a service key)
+curl -s https://carbium.sh/v1/webhooks -H "Authorization: Bearer $CARBIUM_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{"key_id":<your key_id>,"url":"https://example.com/hook","addresses":["<base58 address>"]}'
 # -> {"webhook":{"webhook_id":7,"status":"active",...},"secret":"whsec_..."}
 # the secret is shown once: store it
 
 # 2 test, once parts 3 and 4 answer on your url
-curl -s -X POST https://carbium.sh/v1/webhooks/7/test -H 'Authorization: Bearer <session token>'
+curl -s -X POST https://carbium.sh/v1/webhooks/7/test -H "Authorization: Bearer $CARBIUM_SESSION"
 # -> {"event_id":"evt_test_...","outcome":"delivered","http_status":200,"reason":"","latency_ms":102,...}
 
 // 3 receive (save parts 3 and 4 as receive.mjs): keep the RAW body, answer 200 at once, work after
@@ -113,7 +113,7 @@ function verify(secret, h, raw) {
 - Events over your plan's deliveries a second, or sent while the account is out of credits, wait in the queue and spend no try. The queue holds 10,000 events or 64 MiB per webhook; past that the oldest are dropped.
 - A webhook takes at most 200 transactions of one slot, the first in block order; the rest of that slot are not sent.
 - A paused webhook keeps its queue and captures nothing new; a delete or the switch-off drops the queue.
-- A long outage on our side, or the chain not finalizing for more than 1,024 slots, can skip transactions without notice: reconcile with `getSignaturesForAddress`, for a wallet with each of its token accounts too (`getTokenAccountsByOwner`), and `getTransaction`.
+- A long outage on our side, or the chain not finalizing for more than 1,024 slots, can skip transactions without notice: reconcile with `getTransactionsForAddress`, for a wallet with `filters: {tokenAccounts: "balanceChanged"}` so its token payments are listed too; `transactionDetails: "full"` answers what the webhook would have sent. It reads one to two days back, to its `historyFloor`: for a longer gap ask `getSignaturesForAddress`, up to 30 days, with each token account too. A token account closed since is not in `getTokenAccountsByOwner`: its payments are missed unless you ask with its address. Below `historyFloor` `getTransaction` answers `null`, so you get signatures without amounts. A payment not found this way is unknown, never "not made".
 
 | `status` | `status_reason` | What to do |
 |---|---|---|

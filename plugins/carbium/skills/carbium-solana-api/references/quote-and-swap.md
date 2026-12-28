@@ -2,26 +2,28 @@
 
 Contents, with the line each part starts on in this file:
 
-- `quote`: params: line 40
-- Venue families (`dex` labels): line 60
-- `quote`: result: line 105
-- On-chain router fee (`platformFee`): line 138
-- Integrator fee (`integratorFee`): line 153
-- `quote`: errors: line 165
-  - `-32051` `error.data.why`: what an agent can act on: line 189
-- `swap`: params: line 220
-- `swap`: result: line 229
-- Signing, sending and confirming: line 263
-- Adding a tip or an instruction of your own: line 272
-- `swap`: refusals: line 276
-- Moving off `GET /cq1/quote`: line 307
-- `prices`: line 322
-- `priceSubscribe`: line 332
-- `health`: line 350
-- Quote plans and what counts: line 354
-- Agent checklist (quote plane): line 372
+- `quote`: params: line 42
+- Venue families (`dex` labels): line 62
+- `quote`: result: line 107
+- On-chain router fee (`platformFee`): line 140
+- Integrator fee (`integratorFee`): line 155
+- `quote`: errors: line 167
+  - `-32051` `error.data.why`: what an agent can act on: line 191
+- `swap`: params: line 222
+- `swap`: result: line 231
+- Signing, sending and confirming: line 265
+- Adding a tip or an instruction of your own: line 274
+- `swap`: refusals: line 278
+- Moving off `GET /cq1/quote`: line 309
+- `prices`: line 324
+- `priceSubscribe`: line 334
+- `health`: line 352
+- Quote plans and what counts: line 356
+- Agent checklist (quote plane): line 374
 
-The quote plane uses JSON-RPC 2.0 over HTTPS at `POST https://services.carbium.sh`, on RPC's endpoint with RPC's key carriers, or with no key at 30 calls a minute per IP address. It has four verbs: `quote`, `swap`, `prices` and `health`. `POST /quote` is not an endpoint, so put the method name in the JSON body. `GET /cq1/quote` is the old path: move to `quote` (see Moving off `GET /cq1/quote`).
+Links from this file to other files: #quotes-over-grpc-carbon-quotes is in references/quotes-over-grpc.md.
+
+The quote plane uses JSON-RPC 2.0 over HTTPS at `POST https://services.carbium.sh`, on RPC's endpoint with RPC's key carriers, or with no key at 30 calls a minute per IP address. It has four verbs: `quote`, `swap`, `prices` and `health`, served over gRPC too ([Quotes over gRPC](#quotes-over-grpc-carbon-quotes)). `POST /quote` is not an endpoint, so put the method name in the JSON body. `GET /cq1/quote` is the old path: move to `quote` (see Moving off `GET /cq1/quote`).
 
 Rules an agent must follow:
 - Send one quote-plane call per HTTP request. A batch that contains `quote`, `swap` or `prices` is refused whole with HTTP 400 `-32600 "quote is not batchable"`, and each element of the batch gets that error. A batch with `health` gets the same, with `-32602`.
@@ -137,16 +139,16 @@ Example: 0.01 SOL to USDC.
 
 ### On-chain router fee (`platformFee`)
 
-The router fee is 5 bps (0.05%): an on-chain fee inside the transaction your software signs and sends. `destAmountOut` is what you receive.
+The router fee is 5 bps (0.05%). Only between two different coins of these six, USDC, USDT, PYUSD, USDG, USD1 and USDS, it is 2 bps (0.02%). It is an on-chain fee inside the transaction your software signs and sends: `platformFee.feeBps` names the rate, and `destAmountOut` is what you receive.
 
 | Route | Fee | How the quote shows it |
 |---|---|---|
 | SOL in (`src_mint` = wSOL) | `floor(amount_in × 5 / 10000)` lamports, taken before the route | `srcAmountIn` = `amount_in` (gross). The hop-0 `inAmount` values add up to `amount_in − fee`. Example: 10,000,000 in gives a fee of 5,000 and the leg routes 9,995,000. |
 | SOL out (`dst_mint` = wSOL) | `floor(gross_out × 5 / 10000)` lamports | `destAmountOut` and `minAmountOut` are net of the fee. The last leg's `outAmount` is gross. Example: leg out 9,144,480, fee 4,572, `destAmountOut` 9,139,908. |
-| USDC or USDT out (no wSOL at either end) | `floor(gross_out × 5 / 10000)` in `dst_mint` | `platformFee.mint` is `dst_mint`; `destAmountOut` and `minAmountOut` are net of the fee. Example: 5 USDC -> USDT, gross 5,004,236, fee 2,502, `destAmountOut` 5,001,734. |
-| Any other token route (no wSOL at either end, destination not USDC or USDT) | `floor(amount_in × 5 / 10000)` in `src_mint`, taken before the route | `platformFee.mint` is `src_mint`. `srcAmountIn` = `amount_in` (gross); the hop-0 `inAmount` values add up to `amount_in − fee`. |
+| USDC or USDT out (no wSOL at either end) | `floor(gross_out × feeBps / 10000)` in `dst_mint` | `platformFee.mint` is `dst_mint`; `destAmountOut` and `minAmountOut` are net of the fee. Example: 5 USDC -> USDT at 2 bps, gross 5,003,342, fee 1,000, `destAmountOut` 5,002,342. |
+| Any other token route (no wSOL at either end, destination not USDC or USDT) | `floor(amount_in × feeBps / 10000)` in `src_mint`, taken before the route | `platformFee.mint` is `src_mint`. `srcAmountIn` = `amount_in` (gross); the hop-0 `inAmount` values add up to `amount_in − fee`. |
 
-The fee is 0, and the quote carries no `platformFee`, in two cases: when it rounds down to 0 atoms (a fee base under 2,000 atoms at 5 bps: `amount_in` when the fee comes off the input, the gross output when it comes off the output), and on a route with no wSOL at either end and a destination other than USDC or USDT, when the input is a Token-2022 mint with a transfer hook program set (an empty hook still pays), frozen by default, or non-transferable. With SOL at either end, or USDC or USDT out, such a token still pays the fee.
+The fee is 0, and the quote carries no `platformFee`, in two cases: when it rounds down to 0 atoms (a fee base under 2,000 atoms at 5 bps, under 5,000 at 2 bps: `amount_in` when the fee comes off the input, the gross output when it comes off the output), and on a route with no wSOL at either end and a destination other than USDC or USDT, when the input is a Token-2022 mint with a transfer hook program set (an empty hook still pays), frozen by default, or non-transferable. With SOL at either end, or USDC or USDT out, such a token still pays the fee.
 
 The fee is paid inside the router instruction of the built transaction, at the quoted bps; there is no separate transfer instruction for it. On SOL out, and on USDC or USDT out with no SOL in, it is a share of the output the route actually delivers, so a fill better than the quote pays slightly more than `platformFee.amount` and a worse one (slippage, or a reroute) slightly less.
 
@@ -172,8 +174,8 @@ Send `integrator_fee_bps` with `integrator_fee_account` on `quote`, and the tran
 | 400 | -32602 | `the quote upstream refused the request` | The router refused this request; `error.data.code` says why (`amount_exceeds_max_fill`: past what one transaction fills; quote at most `error.data.max_amount_in`). Change it before resending. |
 | 400 | -32052 | `dex names a venue family the quote upstream does not have` | `error.data.known_dex` lists the labels the router serves now: pin one of them or leave out `dex`. |
 | 400 | -32600 | `quote is not batchable` | Send one quote per request. |
-| 401 | -32001 | `unknown api key` / `api key is not enabled for quote` / other key states (see [Key states](https://carbium.sh/skill/account.md)) | Fix the key. Do not retry. |
-| 403 | -32050 | `module not enabled for this account` | The account lacks the quote module. Add it (see the [retry table](https://carbium.sh/skill/account.md)). Do not retry until it is added. |
+| 401 | -32001 | `unknown api key` / `api key is not enabled for quote` / other key states (see Key states (`references/cross-plane.md`)) | Fix the key. Do not retry. |
+| 403 | -32050 | `module not enabled for this account` | The account lacks the quote module. Add it (see the retry table (`references/cross-plane.md`)). Do not retry until it is added. |
 | 429 | -32005 | `rate limit exceeded` | Over your rate. A call that fits within 1 s waits and is served instead of getting this. Wait `retry-after-ms` (or `Retry-After`), then retry. |
 | 429 | -32005 | `quote lane capacity exceeded: quote_lane` | More than 8 quote-plane calls were in flight on this key and none finished within 3 s. Lower your concurrency, wait `retry-after-ms` (100), then retry. |
 | 429 | -32005 | `free tier limit for your network reached: …` / `free tier at capacity on this node: …` / `free quote plan at capacity: …` | Free quote plan only. Wait `Retry-After`, or buy a plan. Free keys on one network share 20 req/s (/24, /56 on IPv6). |
@@ -287,7 +289,7 @@ On a build without `fee_payer` you may add instructions before you sign. Put the
 | -32098 | 200 | `swap route's token hook admits only a wallet holding its gate token` | As for `quote`'s `-32098`: final for this wallet. |
 | -32099 | 200 | `swap route has a hook account the builder cannot derive` | Final: stop for this token. |
 | -32055 | 200 | `swap route needs more accounts than the quote's account cap` | Already re-routed once under the cap. Quote again with a higher `maxAccounts` (at most 64) or a smaller `amount_in`. |
-| -32093 | 200 or 503 | `swap upstream refused for an unmapped reason` | `error.data` = `{status, code}`. At HTTP 200, act on `error.data.code` (rules at the top; with `xmm: 0` after `xmm_leg_unlandable`). At HTTP 503, retry with backoff. |
+| -32093 | 200 or 503 | `swap upstream refused for an unmapped reason`; for `lamports_short`, `the wallet does not hold enough SOL for this swap` | `error.data` = `{status, code}`. At HTTP 200, act on `error.data.code` (rules at the top; with `xmm: 0` after `xmm_leg_unlandable`). At HTTP 503, retry with backoff. |
 | -32094 | 503 | `swap upstream returned a floor that is not the one sent` | Retry once with backoff. If it repeats, quote again. |
 | -32065 | 200 | `swap quote floor is zero` | Final for this quote: its floor is zero at this amount and slippage. Quote a larger `amount_in` or a wider `slippage_bps`. |
 | -32056, -32058 … -32064, -32066 … -32073, -32075 … -32080 | 503 | the build disagrees with its quote | Quote again. |
