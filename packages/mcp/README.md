@@ -34,7 +34,7 @@ Claude Code, from the command line:
 claude mcp add carbium --env CARBIUM_KEY="$CARBIUM_KEY" -- npx -y @carbium/mcp
 ```
 
-Claude Code, a shared `.mcp.json` at the project root, reading `${CARBIUM_KEY}` from your environment:
+Claude Code, a shared `.mcp.json` at the project root, reading `CARBIUM_KEY` from your environment:
 
 ```json
 {
@@ -43,7 +43,7 @@ Claude Code, a shared `.mcp.json` at the project root, reading `${CARBIUM_KEY}` 
       "type": "stdio",
       "command": "npx",
       "args": ["-y", "@carbium/mcp"],
-      "env": { "CARBIUM_KEY": "${CARBIUM_KEY}" }
+      "env": { "CARBIUM_KEY": "${CARBIUM_KEY:-}" }
     }
   }
 }
@@ -89,7 +89,7 @@ VS Code with Copilot, `.mcp.json` at the workspace root or `~/.copilot/mcp-confi
       "type": "stdio",
       "command": "npx",
       "args": ["-y", "@carbium/mcp"],
-      "env": { "CARBIUM_KEY": "${CARBIUM_KEY}" },
+      "env": { "CARBIUM_KEY": "${CARBIUM_KEY:-}" },
       "tools": ["*"]
     }
   }
@@ -130,7 +130,7 @@ tools. It runs as a non-root user and works with `--read-only`.
     "carbium": {
       "command": "docker",
       "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.17"],
-      "env": { "CARBIUM_KEY": "${CARBIUM_KEY}" }
+      "env": { "CARBIUM_KEY": "${CARBIUM_KEY:-}" }
     }
   }
 }
