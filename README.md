@@ -26,6 +26,21 @@ Add the MCP server to your editor:
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Carbium-0098FF?style=flat-square)](https://insiders.vscode.dev/redirect/mcp/install?name=carbium&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40carbium%2Fmcp%22%5D%7D)
 [![Add to Kiro](https://kiro.dev/images/add-to-kiro.svg)](https://kiro.dev/launch/mcp/add?name=carbium&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40carbium%2Fmcp%22%5D%7D)
 
+It answers quotes, prices, token data, the docs search and eight Solana read methods without a key, at up to 30 calls a
+minute per IP address. Keys from [carbium.sh](https://carbium.sh) go into its environment and add the rest:
+
+| Tool | What it does | Key |
+|---|---|---|
+| `carbium_docs_search` | searches Carbium's own guide: methods, limits, errors | none |
+| `carbium_tokens` | token names, symbols, decimals, logos and volume | none |
+| `carbium_dca` | recurring buys: reads, and unsigned transactions to open, change or close a plan | none |
+| `carbium_swap` | quotes, prices, and one unsigned swap transaction for your own wallet | none |
+| `carbium_rpc` | Solana read methods | none for eight of them, `CARBIUM_KEY` for all |
+| `carbium_das` | the coins and NFTs a wallet holds, and asset data | `CARBIUM_KEY` |
+| `carbium_account` | usage, keys, webhooks and invoices of your account | `CARBIUM_ACCOUNT_KEY` |
+
+The setup for each client and every option: https://github.com/carbium-sh/carbium-js/tree/main/packages/mcp
+
 Each package has its own version and its own releases. Nothing here holds a private key, signs or sends: swap and DCA
 builds return an unsigned transaction for your own wallet.
 
