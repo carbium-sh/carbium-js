@@ -40,8 +40,6 @@ try {
 ## RPC, DAS and the quote plane
 
 ```ts
-const carbium = createCarbium({ apiKey })
-
 // Standard Solana methods and the fee extras take positional params, as on the wire.
 const balance = await carbium.rpc.getBalance('So11111111111111111111111111111111111111112')
 const { value: accounts } = await carbium.rpc.getMultipleAccounts([a, b], { encoding: 'base64' })
@@ -279,7 +277,7 @@ import { CarbiumAccount } from '@carbium/sdk/account'
 
 const account = new CarbiumAccount({ apiKey: process.env.CARBIUM_ACCOUNT_KEY ?? '' })
 const keys = await account.keys.list()
-const { webhook, secret } = await account.webhooks.create({ key_id: keys[0]!.key_id, url: 'https://hooks.example.com/carbium', addresses: [wallet] })
+const { webhook, secret } = await account.webhooks.create({ key_id: keys[0]!.key_id, url: 'https://hooks.example.com/carbium', addresses: [wallet.address] })
 const result = await account.webhooks.test(webhook.webhook_id) // read result.outcome
 ```
 

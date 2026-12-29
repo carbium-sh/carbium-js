@@ -15,7 +15,7 @@ const C = `import type { Carbium, ResultOf } from '@carbium/sdk'; declare const 
 /** What each block assumes from the text around it, keyed by the block's first line. The block itself is never edited. */
 const DECLARES: Record<string, string> = {
   "import { createCarbium, isCarbiumError } from '@carbium/sdk'": '',
-  'const carbium = createCarbium({ apiKey })': `import { createCarbium } from '@carbium/sdk'; declare const apiKey: string, a: string, b: string, mint: string, owner: string`,
+  '// Standard Solana methods and the fee extras take positional params, as on the wire.': `${C}; declare const a: string, b: string, mint: string, owner: string`,
   "const capped = await carbium.quote.quote({ src_mint: SOL, dst_mint: USDC, amount_in: '100000000', slippage_bps: 50, maxAccounts: 32, integrator_fee_bps: 25, integrator_fee_account: treasury })": `${C}; declare const SOL: string, USDC: string, treasury: string`,
   "const quote = await carbium.quote.quote({ src_mint: SOL, dst_mint: USDC, amount_in: '100000000', slippage_bps: 50 })": `${C}; import type { KeyPairSigner } from '@solana/kit'; declare const SOL: string, USDC: string, wallet: KeyPairSigner`,
   "import { createCarbium, quoteRefusals, swapBalanceRefusals, swapRefusals } from '@carbium/sdk'": `${C}; import type { KeyPairSigner } from '@solana/kit'; declare const asked: import('@carbium/sdk').QuoteParams, wallet: KeyPairSigner, quote: ResultOf<'quote'>, swap: ResultOf<'swap'>, myRpc: string`,
@@ -25,7 +25,7 @@ const DECLARES: Record<string, string> = {
   'const socket = carbium.socket({ onReseed: ({ gap }) => reloadStateOverRpc() })': `${C}; declare const pubkey: string; declare function reloadStateOverRpc(): void`,
   "import { CarbiumStream } from '@carbium/sdk/stream'": 'declare const apiKey: string, programId: string; declare function handle(tx: unknown): void; declare function reloadOverRpc(): Promise<void>',
   "import { verifyWebhook } from '@carbium/sdk/webhooks'": `import type { IncomingMessage } from 'node:http'; declare const rawBody: Uint8Array, request: IncomingMessage`,
-  "import { CarbiumAccount } from '@carbium/sdk/account'": 'declare const wallet: string',
+  "import { CarbiumAccount } from '@carbium/sdk/account'": `import type { KeyPairSigner } from '@solana/kit'; declare const wallet: KeyPairSigner`,
   "import { CarbiumDca } from '@carbium/sdk/dca'": 'declare const USDC: string, SOL: string, owner: string, signedBase64: string',
   "import { CarbiumTokens } from '@carbium/sdk/tokens'": 'declare const mints: string[], mint: string',
 }
