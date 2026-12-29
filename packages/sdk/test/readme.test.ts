@@ -3,9 +3,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { createPublicKey, verify } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const SDK = fileURLToPath(new URL('..', import.meta.url))
 const PACKAGES = ['sdk', 'cli', 'mcp']
@@ -66,6 +67,36 @@ test('every ts and js block of the three READMEs type-checks against the built S
   // file line 1 holds the declares, so file line n is README line (block line + n - 2)
   const out = `${r.stdout}${r.stderr}`.replace(/[^\s(]*\b(\w+)-(\d+)\.ts\((\d+),(\d+)\)/g, (_m, pkg: string, start: string, l: string, c: string) => `packages/${pkg}/README.md:${Number(start) + Number(l) - 2}:${c}`)
   assert.equal(r.status, 0, out || String(r.error))
+})
+
+test('the two signing blocks of the SDK README sign: run with a throwaway key on a made-up unsigned transaction, nothing sent', async (t) => {
+  // A type check does not see a missing await: web3.js 3 signs asynchronously and serialize() does not wait for it.
+  const dir = mkdtempSync(join(SDK, 'test', '.readme-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const { generateKeyPair } = await import('@solana/kit')
+  const { Keypair } = await import('@solana/web3.js')
+  const kit = await generateKeyPair()
+  const web3 = await Keypair.generate()
+  const signers = [
+    { from: '@solana/kit', name: 'keyPair', key: kit, publicKey: new Uint8Array(await crypto.subtle.exportKey('raw', kit.publicKey)) },
+    { from: '@solana/web3.js', name: 'keypair', key: web3, publicKey: web3.publicKey.toBytes() },
+  ]
+  for (const s of signers) {
+    const block = blocks.find((b) => b.pkg === 'sdk' && b.code.includes(`from '${s.from}'`))
+    assert.ok(block, `packages/sdk/README.md has no block that imports ${s.from}`)
+    // One signature (all zero), then a v0 message: header, one account (the signer), blockhash, no instructions, no tables.
+    const unsigned = Buffer.concat([Buffer.from([1]), Buffer.alloc(64), Buffer.from([0x80, 1, 0, 0, 1]), s.publicKey, Buffer.alloc(32), Buffer.from([0, 0])])
+    const lines = block.code.split('\n')
+    const file = join(dir, `sign-${s.name}.mjs`)
+    writeFileSync(file, [...lines.filter((l) => l.startsWith('import ')), `export default async function ({ carbium, swap, ${s.name} }) {`, ...lines.filter((l) => !l.startsWith('import ')), '}'].join('\n'))
+    let wire = ''
+    const carbium = { rpc: { sendTransaction: async (sent: string) => { wire = sent; return 'not sent' } } }
+    const run = (await import(pathToFileURL(file).href)).default
+    await run({ carbium, swap: { transaction: unsigned.toString('base64') }, [s.name]: s.key })
+    const bytes = Buffer.from(wire, 'base64')
+    const pub = createPublicKey({ format: 'jwk', key: { kty: 'OKP', crv: 'Ed25519', x: Buffer.from(s.publicKey).toString('base64url') } })
+    assert.ok(verify(null, bytes.subarray(65), pub, bytes.subarray(1, 65)), `packages/sdk/README.md:${block.line}: the block sends a transaction its key has not signed`)
+  }
 })
 
 test('every json block of the three READMEs parses', () => {

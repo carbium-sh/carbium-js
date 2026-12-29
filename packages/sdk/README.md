@@ -152,7 +152,7 @@ With `@solana/web3.js` 3:
 ```ts
 import { VersionedTransaction } from '@solana/web3.js'
 const tx = VersionedTransaction.deserialize(Buffer.from(swap.transaction, 'base64'))
-tx.sign([keypair])
+await tx.sign([keypair])
 const signature = await carbium.rpc.sendTransaction(Buffer.from(tx.serialize()).toString('base64'), { encoding: 'base64', skipPreflight: true })
 ```
 
