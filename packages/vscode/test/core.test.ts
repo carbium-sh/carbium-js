@@ -155,6 +155,8 @@ test('a quote reads as amount out, minimum out, route and price impact above the
     'Price impact  0.05% below market value, fees included',
     'Router fee    0.0005 SOL, 0.05%',
   ])
+  const { platformFee: _, ...free } = JSON.parse(QUOTE) as Record<string, unknown>
+  assert.equal(summary('quote', free, ASKED).at(-1), 'Router fee    none', 'USDC to USDT carries no platformFee')
   const bare = JSON.parse(QUOTE) as Record<string, unknown>
   delete bare['srcAmountUsd']
   assert.match(summary('quote', { ...bare, outputMint: 'Unknown1' }, { ...ASKED, dst_mint: 'Unknown1' }).join('\n'), /59592354 base units of Unknown1[^]*add "usd": true/)

@@ -53,7 +53,7 @@ function quoteLines(q: unknown, params: unknown): string[] {
     `Minimum out   ${amount(field(q, 'minAmountOut'), to)}, at ${percent(field(q, 'slippageBps'))} slippage`,
     `Route         ${legs.map((l, i) => (legs.length > 1 ? `hop ${i + 1}: ` : '') + l.join(', ')).join('; ') || 'not given'}`,
     `Price impact  ${Number.isFinite(impact) ? `${Math.abs(impact).toFixed(2)}% ${impact < 0 ? 'above' : 'below'} market value, fees included` : field(q, 'usdUnavailable') ? 'no market price for this pair right now' : 'add "usd": true to the params to see it'}`,
-    ...(field(q, 'platformFee', 'amount') ? [`Router fee    ${amount(field(q, 'platformFee', 'amount'), field(q, 'platformFee', 'mint') ?? '')}, ${percent(field(q, 'platformFee', 'feeBps'))}`] : []),
+    ...(field(q, 'platformFee', 'amount') ? [`Router fee    ${amount(field(q, 'platformFee', 'amount'), field(q, 'platformFee', 'mint') ?? '')}, ${percent(field(q, 'platformFee', 'feeBps'))}`] : ['Router fee    none']),
   ]
 }
 

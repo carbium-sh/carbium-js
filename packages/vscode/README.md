@@ -32,11 +32,11 @@ A `.carbium.jsonc` file is a list of requests. The editor knows 78 methods over 
 
 ```text
 // Quote         1 SOL to USDC
-// Amount out    59.841373 USDC
-// Minimum out   59.542166 USDC, at 0.50% slippage
-// Route         m-dlmm 56%, pancakeswap-v3 44%
+// Amount out    59.461095 USDC
+// Minimum out   59.163789 USDC, at 0.50% slippage
+// Route         pancakeswap-v3 100%
 // Price impact  0.00% below market value, fees included
-// Router fee    0.0005 SOL, 0.05%
+// Router fee    0.0002 SOL, 0.02%
 ```
 
 It stands above the full JSON. If the answer is for another pair, takes more than you asked or allows more slippage, the first line says not to use it.
