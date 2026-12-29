@@ -71,7 +71,7 @@ Carbon Stream is our Yellowstone gRPC stream. In a request file its method is `c
 - It asks before a filter that costs 10 credits to start. Whole programs, all transactions, blocks and entries need the BUSINESS plan.
 - After five lost connections in a row, or when nothing arrives for 45 seconds, it stops and says why.
 
-To build your own, **Carbium: New Carbon Stream Client** opens a TypeScript client with reconnect and resume built in. That client runs on macOS and linux-x64.
+To build your own, **Carbium: New Carbon Stream Client** opens a TypeScript client with reconnect and resume built in. That client needs Node 22.18 or later, on macOS or linux-x64.
 
 ## Your account in the side bar
 

@@ -13,7 +13,8 @@ services do not serve is not here.
 npm install @carbium/sdk
 ```
 
-Deno: `deno add jsr:@carbium/sdk`. To update: `npm install @carbium/sdk@latest`; each version's notes are at
+Deno: `deno add jsr:@carbium/sdk`. Deno takes a version once it is 24 hours old; `--minimum-dependency-age=0` after
+`add` skips the wait. To update: `npm install @carbium/sdk@latest`; each version's notes are at
 https://github.com/carbium-sh/carbium-js/releases.
 
 ## Quick start

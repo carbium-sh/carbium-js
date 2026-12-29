@@ -14,7 +14,7 @@ Docs: https://carbium.sh/docs. The machine-readable guide is https://carbium.sh/
 Install them from npm:
 
 ```sh
-npm install @carbium/sdk      # the SDK, also on JSR: deno add jsr:@carbium/sdk
+npm install @carbium/sdk      # the SDK, also on JSR
 npm install @carbium/ai-sdk ai zod   # the tools for the AI SDK
 npm install -g carbium        # the command line; binaries, Homebrew and Scoop: https://carbium.sh/sdk/cli
 npx -y @carbium/mcp           # the MCP server, started by your MCP client: https://carbium.sh/sdk/mcp

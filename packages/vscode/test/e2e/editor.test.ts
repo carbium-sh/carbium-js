@@ -400,7 +400,7 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
   })
   step('New Carbon Stream Client opens the client', async () => {
     await carbium('newStreamClient', 'New Carbon Stream Client')
-    await ed.sees(/DEV plan or above, and Node on macOS or linux-x64/)
+    await ed.sees(/DEV plan or above, and Node 22\.18 or later on macOS or linux-x64/)
   })
   step('the MCP server is listed and starts with the stored keys', async () => {
     await ed.command('MCP: List Servers')
