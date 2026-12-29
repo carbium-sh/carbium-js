@@ -143,7 +143,7 @@ export default function Chat() {
   })
   const asking = messages.at(-1)?.parts.some((part) => part.type === 'tool-buildTransaction' && part.state === 'approval-requested')
   return (
-    <main>
+    <main style={{ overflowWrap: 'anywhere' }}>
       {messages.flatMap(({ id, role, parts }) => parts.map((part, i) => {
         const key = `${id}-${i}`
         if (part.type === 'text') return <p key={key}>{role}: {part.text}</p>
