@@ -6,6 +6,11 @@ import { createServer } from './tools.ts'
 import { VERSION } from './version.ts'
 
 const env = process.env
+// A client that cannot fill in a variable hands over its text (${NAME}, ${env:NAME}, $NAME): that is no value, so it
+// counts as not set. A text that holds a key, however it is wrapped, is not one of these and is refused below.
+const UNFILLED = /^(?!.*c_(serv|acct)_)(\$\{((env|input):)?[A-Za-z_][\w.-]*(:-)?\}|\$[A-Z_][A-Z0-9_]*)$/
+const unfilled = Object.keys(env).filter((name) => name.startsWith('CARBIUM_') && UNFILLED.test(env[name] ?? ''))
+for (const name of unfilled) delete env[name]
 const apiKey = env['CARBIUM_KEY'] || undefined
 const accountKey = env['CARBIUM_ACCOUNT_KEY'] || undefined
 const allowWrites = env['CARBIUM_MCP_ALLOW_WRITES'] === '1'
@@ -14,6 +19,7 @@ const redactor = new Redactor()
 redactor.add(apiKey)
 redactor.add(accountKey)
 const log = (line: string): void => void process.stderr.write(`carbium-mcp: ${redactor.text(line)}\n`)
+for (const name of unfilled) log(`${name} holds a variable your MCP client did not fill in, so it counts as not set`)
 
 if (apiKey && !/^c_serv_[A-Za-z0-9]+$/.test(apiKey)) {
   log('CARBIUM_KEY must be a full service key (c_serv_…); an account key (c_acct_…) goes in CARBIUM_ACCOUNT_KEY')

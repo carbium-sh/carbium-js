@@ -25,7 +25,8 @@ it names, so change the tag to update. Each version's notes are at https://githu
 
 The key goes in the server's environment, never in a URL. Without any key five tools work: the three on the
 public hosts, and `carbium_swap` and the public methods of `carbium_rpc` at 30 calls a minute per IP address. Each client
-reads its own file and its own variable syntax.
+reads its own file and its own variable syntax. A variable your client cannot fill in counts as no key, and the server
+says so on stderr.
 
 Claude Code, from the command line:
 
