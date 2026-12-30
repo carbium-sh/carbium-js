@@ -68,6 +68,40 @@ test('the bin over stdio: with no key it lists five tools and says the public li
   assert.ok(door.seen.some((s) => s.url === '/rpc'), 'the planted door was called')
 })
 
+test('a variable the client did not fill in counts as not set, and says so', async () => {
+  for (const text of ['${CARBIUM_KEY}', '${env:CARBIUM_KEY}', '${CARBIUM_KEY:-}', '$CARBIUM_KEY', '${input:carbium-key}']) {
+    const r = await drive({ CARBIUM_KEY: text, CARBIUM_ACCOUNT_KEY: text }, [init, inited, list])
+    assert.match(r.stderr, /CARBIUM_KEY holds a variable your MCP client did not fill in, so it counts as not set/, text)
+    assert.match(r.stderr, /CARBIUM_ACCOUNT_KEY holds a variable/, text)
+    assert.match(r.stderr, /service key none .*; account key none; writes off/, text)
+    assert.match(r.stdout, /"carbium_swap"/, text)
+    assert.doesNotMatch(r.stdout, /"carbium_account"/, text)
+  }
+  const other = await drive({ CARBIUM_MCP_ALLOW_WRITES: '${CARBIUM_MCP_ALLOW_WRITES}', CARBIUM_ENDPOINT: '${CARBIUM_ENDPOINT}' }, [])
+  assert.match(other.stderr, /CARBIUM_ENDPOINT holds a variable/)
+  assert.match(other.stderr, /writes off/)
+  const empty = await drive({ CARBIUM_KEY: '', CARBIUM_ACCOUNT_KEY: '' }, [])
+  assert.doesNotMatch(empty.stderr, /holds a variable/)
+  assert.match(empty.stderr, /service key none .*; account key none/)
+})
+
+test('a wrong key still stops the server, also one written where a variable name belongs', async () => {
+  const planted = 'c_serv_' + 'PLANTEDwrapped000000'
+  for (const text of [`\${env:${planted}}`, `\${${planted}}`, `\${CARBIUM_KEY:-${planted}}`, `$${planted}`, `\${CARBIUM_KEY}${planted}`, '${CARBIUM_KEY:-abc}', '${CARBIUM_KEY}x', 'c_serv_abc-def', 'c_serv_', 'your c_serv_ key', ' ']) {
+    const r = await drive({ CARBIUM_KEY: text }, [])
+    assert.equal(r.code, 2, text)
+    assert.match(r.stderr, /CARBIUM_KEY must be a full service key/, text)
+    assert.doesNotMatch(r.stderr, /PLANTEDwrapped/, text)
+  }
+  const wrapped = 'c_acct_' + 'PLANTEDwrapped000000'
+  for (const text of ['c_acct_abc def', `\${env:${wrapped}}`, `\${${wrapped}}`]) {
+    const account = await drive({ CARBIUM_ACCOUNT_KEY: text }, [])
+    assert.equal(account.code, 2, text)
+    assert.match(account.stderr, /CARBIUM_ACCOUNT_KEY must be an account API key/, text)
+    assert.doesNotMatch(account.stderr, /PLANTEDwrapped/, text)
+  }
+})
+
 test('--version prints the version; a malformed key is refused with exit 2 and no key in the message', async () => {
   const v = await drive({}, [])
   const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }

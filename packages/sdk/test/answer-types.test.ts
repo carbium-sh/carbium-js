@@ -89,7 +89,7 @@ test('a simulation answer carries the balances before and after, token balances 
 
 test('the balance may answer unlimited, and the quote usage carries refused_by, resp_bytes, peak (its at null when nothing was served) and plan (carbium.sh, 13 Dec)', () => {
   const balance: Balance = { granted: 0, used: 0, remaining: 0, runway_secs: null, unlimited: true }
-  const quiet: QuoteUsage = { hours_span: 1, hours_known: 1, unknown: [], lines: [], peak: { rps: 0, at: null, tried_rps: 0, by_method: {} }, plan: { name: 'free', rps: null } }
+  const quiet: QuoteUsage = { hours_span: 1, hours_known: 1, unknown: [], lines: [], peak: { rps: 0, at: null, tried_rps: 0, by_method: {} }, plan: { name: 'free', rps: null }, month: { used: 41, limit: 1_300_000, added_left: 0, resets_at: '2027-02-01T00:00:00Z', applies_from: null } }
   const line: QuoteUsageLine = { method: 'quote', upstream: '', calls: 0, failed: 0, refused: 3, refused_by: { rate: 3 }, credits_charged: 0, resp_bytes: 0, p50_ms: null, p99_ms: null }
   assert.equal(balance.unlimited, true)
   assert.equal(quiet.peak?.at, null)

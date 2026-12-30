@@ -135,6 +135,10 @@ test('each refusal is one plain line with its next step', async () => {
   assert.match(limited.text, /30 calls a minute with no key are used up\. Wait 40 s/)
   assert.deepEqual(explain(await refused('getSlot', undefined, UNKNOWN), 'getSlot').actions, ['keys'])
   assert.match(explain(new CarbiumError({ kind: 'credits', httpStatus: 402, message: 'x' }), 'getSlot').text, /credits of this account are used up/)
+  const month = explain(new CarbiumError({ kind: 'credits', httpStatus: 402, reason: 'FREE_QUOTES_SPENT', message: 'x' }), 'quote')
+  assert.match(month.text, /^quote: this month's quotes of the free quote plan are used up: do not retry/)
+  assert.deepEqual(month.actions, ['modules'])
+  assert.match(explain(new CarbiumError({ kind: 'rate_limit', httpStatus: 429, reason: 'QUOTES_SPENT', message: 'x' }), 'quote').text, /up to 10 quote and prices calls a second until the 1st/)
   assert.match(explain(new CarbiumError({ kind: 'rate_limit', httpStatus: 429, reason: 'RATE_LIMITED', retryAfterMs: 1500, message: 'x' }), 'getSlot').text, /rate limit of your plan is reached\. Wait 2 s/)
   assert.match(explain(new CarbiumError({ kind: 'auth', httpStatus: 401, code: -32001, message: 'api key is not enabled for quote' }), 'quote').text, /no quote scope/)
   // the labels that would work stayed in error.data
@@ -153,8 +157,10 @@ test('a quote reads as amount out, minimum out, route and price impact above the
     'Minimum out   59.294392 USDC, at 0.50% slippage',
     'Route         pancakeswap-v3 64%, pancakeswap-v3 27%, r-clmm 9%',
     'Price impact  0.05% below market value, fees included',
-    'Router fee    0.0005 SOL, 0.05%',
+    'Router fee    0.0002 SOL, 0.02%',
   ])
+  const { platformFee: _, ...free } = JSON.parse(QUOTE) as Record<string, unknown>
+  assert.equal(summary('quote', free, ASKED).at(-1), 'Router fee    none', 'USDC to USDT carries no platformFee')
   const bare = JSON.parse(QUOTE) as Record<string, unknown>
   delete bare['srcAmountUsd']
   assert.match(summary('quote', { ...bare, outputMint: 'Unknown1' }, { ...ASKED, dst_mint: 'Unknown1' }).join('\n'), /59592354 base units of Unknown1[^]*add "usd": true/)

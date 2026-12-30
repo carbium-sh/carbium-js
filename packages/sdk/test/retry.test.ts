@@ -88,6 +88,17 @@ test('402 -32002 credits exhausted is never retried, even with a Retry-After hea
   assert.match(error.message, /credits exhausted \(x-request-id: rid-1\)/)
 })
 
+test("the month's quotes used up: the free plan's 402 is sent once, a paid plan's 429 waits the hint", async () => {
+  const ask = (c: ReturnType<typeof createCarbium>) => c.quote.quote({ src_mint: 'a', dst_mint: 'b', amount_in: '1', slippage_bps: 50 })
+  const free = new PlantedServer([rpcErr(402, -32002, "this month's quotes of the free plan are used up", { reason: 'FREE_QUOTES_SPENT' }), rpcOk({ quoteId: 'q1' })])
+  const { error } = await run(free, ask)
+  assert.deepEqual([free.seen.length, error?.kind, error?.reason, error?.retryable], [1, 'credits', 'FREE_QUOTES_SPENT', false])
+  const paid = new PlantedServer([rpcErr(429, -32005, "this month's quotes of your plan are used up", { reason: 'QUOTES_SPENT' }, { 'retry-after-ms': '600' }), rpcOk({ quoteId: 'q1' })])
+  const { result } = await run(paid, ask)
+  assert.deepEqual([paid.seen.length, (result as { quoteId: string }).quoteId], [2, 'q1'])
+  assert.ok(paid.gap(0) >= 600 && paid.gap(0) < 1200, `waited ${paid.gap(0)} ms`)
+})
+
 test('200 -32002 (a failed preflight, no reason) is a node error and is not retried', async () => {
   const s = new PlantedServer([rpcErr(200, -32002, 'Transaction simulation failed: Blockhash not found', { err: 'BlockhashNotFound', logs: [] }), rpcOk(1)])
   const { error } = await run(s, (c) => c.rpc.simulateTransaction('AQ==', { encoding: 'base64' }))

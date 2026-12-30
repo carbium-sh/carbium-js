@@ -322,6 +322,8 @@ test('T7: a refusal says what to do next', async (t) => {
   for (const [reply, why] of [
     [rpcErr(429, -32029, 'slow down', { reason: 'PUBLIC_LIMITED' }, { 'retry-after': '45' }), /slow down.*Next: rate limited: wait 45000 ms before calling again, or set CARBIUM_KEY/],
     [rpcErr(401, -32001, 'no key', { reason: 'KEY_REQUIRED' }), /no key.*Next: set CARBIUM_KEY to a service key, free at/],
+    [rpcErr(402, -32002, 'no more', { reason: 'FREE_QUOTES_SPENT' }), /no more.*Next: this month's quotes of the free quote plan are used up: do not retry/],
+    [rpcErr(429, -32005, 'slower', { reason: 'QUOTES_SPENT' }), /slower.*Next: this month's quotes of your quote plan are used up: up to 10 quote and prices calls a second/],
     [rpcErr(402, -32002, 'empty'), /empty.*Next: the account is out of credits: do not retry/],
     [rpcErr(200, -32093, 'refused', { code: 'lamports_short' }), /refused.*Next: final \(lamports_short\)/],
     // the plain reason and the most a curve pays stayed in error.data

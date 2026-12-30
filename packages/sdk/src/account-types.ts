@@ -13,6 +13,8 @@ export interface ServiceKey {
   max_connections: number | null
   max_inflight: number | null
   ip_allow: string[]
+  /** Why the service changed the key's status, or null. */
+  status_reason?: string | null
   created_at: string | null
   rotated_at: string | null
   revoked_at: string | null
@@ -203,6 +205,17 @@ export interface QuoteUsagePlan {
   name: string
   rps: number | null
 }
+/** The quote and prices calls of this calendar month (UTC) of all keys together, against the quote plan's number; swap calls are not counted. */
+export interface QuoteUsageMonth {
+  used: number
+  /** null when the plan has no number. */
+  limit: number | null
+  /** Bought quotes that are left: used after the plan's number, kept from month to month. */
+  added_left: number
+  resets_at: string
+  /** The day the number begins to count; null once it does. */
+  applies_from: string | null
+}
 export interface QuoteUsage {
   hours_span: number
   hours_known: number
@@ -212,6 +225,7 @@ export interface QuoteUsage {
   /** The busiest second, or null. A peak up to twice plan.rps is the burst; "rate" refusals mean the limit. */
   peak?: QuoteUsagePeak | null
   plan?: QuoteUsagePlan | null
+  month?: QuoteUsageMonth | null
 }
 export interface AccountTerm {
   tier: string
@@ -262,6 +276,8 @@ export interface Payment {
   credits_granted: number | null
   /** True for a credits block, which has no months. */
   credits?: boolean
+  /** The quotes a quotes block added; it has no months either. */
+  quotes?: number
   reference: string
   payer: string | null
   mint: string | null
@@ -281,6 +297,8 @@ export interface ModulePlan {
   card: boolean
   rps: number
   rpm: number
+  /** Quotes a calendar month, from 1 January 2027. */
+  quotes_month?: number
 }
 /** A module with its plans and what the account holds. */
 export interface ModuleInfo {
@@ -351,6 +369,8 @@ export interface CryptoIntent {
   term?: Record<string, unknown>
   /** A credits block: the running plan's name and how many blocks. */
   credits?: string
+  /** A quotes block: the running quote plan's name. */
+  quotes?: string
   blocks?: number
   signature?: string
   tx?: string

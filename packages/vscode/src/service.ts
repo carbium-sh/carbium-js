@@ -1,7 +1,7 @@
 import { checkCost, Redactor } from '@carbium/mcp'
 import { CarbiumError, createCarbium, isCarbiumError, SUBSCRIPTIONS, type ClientOptions, type MethodName, type SubscriptionName, type WebSocketConstructor } from '@carbium/sdk'
 import WebSocket from 'ws'
-import { refusalLine, routerHint } from '../../mcp/src/refusal.ts'
+import { refusalLine, routerHint, spentHint } from '../../mcp/src/refusal.ts'
 import { field, parseExact } from './exact.ts'
 import { costly } from './filters.ts'
 import { OFFERED } from './schema.ts'
@@ -91,6 +91,8 @@ export function explain(e: unknown, method: string): Refusal {
   if (scope) return say(`This key has no ${scope} scope. Add it to the key on carbium.sh.`, 'service-keys', 'keys')
   if (e.kind === 'auth') return say(`${method}: the key was refused (${e.message}).`, 'keys')
   if (e.kind === 'account' && e.httpStatus === 401) return say('The account key was refused: it is unknown, revoked or past its end date. Set a new one.', 'keys')
+  const spent = spentHint(e)
+  if (spent) return say(`${method}: ${spent}.`, 'modules')
   if (e.kind === 'credits' || e.reason?.toUpperCase() === 'CREDITS_EXHAUSTED') return say('The credits of this account are used up. Add credits or change the plan on carbium.sh.', 'plans')
   if (PLAN_RATE.has(e.reason ?? '')) return say(`${method}: the rate limit of your plan is reached.${wait(e)}, or see the plans.`, 'plans')
   if (e.httpStatus === 429) return say(`${method}: ${e.message}.${wait(e)}.`)

@@ -76,7 +76,7 @@ export const SAMPLE = `// Click Run above a request: the answer opens beside thi
 `
 
 export const STREAM_CLIENT = `// Carbon Stream (Yellowstone gRPC): every update as it lands, with reconnect and resume built in.
-// Needs a key with the grpc scope on the DEV plan or above, and Node on macOS or linux-x64 for this client.
+// Needs a key with the grpc scope on the DEV plan or above, and Node 22.18 or later on macOS or linux-x64.
 //   npm install @carbium/sdk @triton-one/yellowstone-grpc
 //   CARBIUM_KEY=<your service key> node carbon-stream.ts
 import { CarbiumStream } from '@carbium/sdk/stream'

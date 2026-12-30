@@ -16,7 +16,7 @@ export const FULL_ACCOUNT = mark('acct', `${SENTINEL}e5`)
 export const SOL = 'So11111111111111111111111111111111111111112'
 export const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
 /** The result part of a quote services.carbium.sh gave, with the pair's market values. */
-export const QUOTE = `{"srcAmountIn":"1000000000","destAmountOut":"59592354","minAmountOut":"59294392","slippageBps":50,"swapMode":"BaseIn","inputMint":"${SOL}","outputMint":"${USDC}","routePlan":[{"hop":0,"percent":"64","swapInfo":{"label":"pancakeswap-v3"}},{"hop":0,"percent":"27","swapInfo":{"label":"pancakeswap-v3"}},{"hop":0,"percent":"9","swapInfo":{"label":"r-clmm"}}],"quoteId":"368cb34407ecfa32ab1a84b6c0fc1983","platformFee":{"amount":"500000","feeBps":5,"mint":"${SOL}"},"srcAmountUsd":59.62,"dstAmountUsd":59.592354}`
+export const QUOTE = `{"srcAmountIn":"1000000000","destAmountOut":"59592354","minAmountOut":"59294392","slippageBps":50,"swapMode":"BaseIn","inputMint":"${SOL}","outputMint":"${USDC}","routePlan":[{"hop":0,"percent":"64","swapInfo":{"label":"pancakeswap-v3"}},{"hop":0,"percent":"27","swapInfo":{"label":"pancakeswap-v3"}},{"hop":0,"percent":"9","swapInfo":{"label":"r-clmm"}}],"quoteId":"368cb34407ecfa32ab1a84b6c0fc1983","platformFee":{"amount":"200000","feeBps":2,"mint":"${SOL}"},"srcAmountUsd":59.62,"dstAmountUsd":59.592354}`
 export const ACCOUNT_INFO = '{"context":{"slot":400000000},"value":{"lamports":1141440,"data":["","base64"],"owner":"11111111111111111111111111111111","executable":false,"rentEpoch":18446744073709551615,"space":0}}'
 
 const RESULTS: Record<string, string> = {

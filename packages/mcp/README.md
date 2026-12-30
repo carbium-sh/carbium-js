@@ -25,7 +25,8 @@ it names, so change the tag to update. Each version's notes are at https://githu
 
 The key goes in the server's environment, never in a URL. Without any key five tools work: the three on the
 public hosts, and `carbium_swap` and the public methods of `carbium_rpc` at 30 calls a minute per IP address. Each client
-reads its own file and its own variable syntax.
+reads its own file and its own variable syntax. A variable your client cannot fill in counts as no key, and the server
+says so on stderr.
 
 Claude Code, from the command line:
 
@@ -33,7 +34,7 @@ Claude Code, from the command line:
 claude mcp add carbium --env CARBIUM_KEY="$CARBIUM_KEY" -- npx -y @carbium/mcp
 ```
 
-Claude Code, a shared `.mcp.json` at the project root, reading `${CARBIUM_KEY}` from your environment:
+Claude Code, a shared `.mcp.json` at the project root, reading `CARBIUM_KEY` from your environment:
 
 ```json
 {
@@ -42,7 +43,7 @@ Claude Code, a shared `.mcp.json` at the project root, reading `${CARBIUM_KEY}` 
       "type": "stdio",
       "command": "npx",
       "args": ["-y", "@carbium/mcp"],
-      "env": { "CARBIUM_KEY": "${CARBIUM_KEY}" }
+      "env": { "CARBIUM_KEY": "${CARBIUM_KEY:-}" }
     }
   }
 }
@@ -88,7 +89,7 @@ VS Code with Copilot, `.mcp.json` at the workspace root or `~/.copilot/mcp-confi
       "type": "stdio",
       "command": "npx",
       "args": ["-y", "@carbium/mcp"],
-      "env": { "CARBIUM_KEY": "${CARBIUM_KEY}" },
+      "env": { "CARBIUM_KEY": "${CARBIUM_KEY:-}" },
       "tools": ["*"]
     }
   }
@@ -128,8 +129,8 @@ tools. It runs as a non-root user and works with `--read-only`.
   "mcpServers": {
     "carbium": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.17"],
-      "env": { "CARBIUM_KEY": "${CARBIUM_KEY}" }
+      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.18"],
+      "env": { "CARBIUM_KEY": "${CARBIUM_KEY:-}" }
     }
   }
 }
@@ -138,7 +139,7 @@ tools. It runs as a non-root user and works with `--read-only`.
 | Variable | What it is | Tools it enables |
 |---|---|---|
 | none | | `carbium_docs_search`, `carbium_tokens`, `carbium_dca`; `carbium_swap` and the public methods of `carbium_rpc`, at 30 calls a minute per IP address |
-| `CARBIUM_KEY` | a service key (`c_serv_…`) from the carbium.sh dashboard | every method of `carbium_rpc`, `carbium_das`, `carbium_swap`. For quotes at your plan's limits add the free Quote module on [the MODULES page](https://carbium.sh/modules): a new key does not have it, and until then `carbium_swap` asks without the key and says so once |
+| `CARBIUM_KEY` | a service key (`c_serv_…`) from the carbium.sh dashboard | every method of `carbium_rpc`, `carbium_das`, `carbium_swap`. For quotes at your plan's limits add the free Quote module on [the MODULES page](https://carbium.sh/modules): a new key does not have it, and until then `carbium_swap` asks without the key and says so once. From 1 January 2027 every quote plan has a [number of quotes a month](https://carbium.sh/pricing.md) |
 | `CARBIUM_ACCOUNT_KEY` | an account API key (`c_acct_…`) | `carbium_account` |
 | `CARBIUM_MCP_ALLOW_WRITES=1` | with an account key of full access | `carbium_account_write` |
 

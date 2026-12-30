@@ -33,6 +33,16 @@ const FIXES: Readonly<Record<string, string>> = {
   swap_tag_unroutable: 'this route has no tagged form: pin dex, change the amount, or quote without swapTag',
 }
 
+const SPENT: Readonly<Record<string, string>> = {
+  FREE_QUOTES_SPENT: "this month's quotes of the free quote plan are used up: do not retry. They start again on the 1st at 00:00 UTC, or take a quote plan on https://carbium.sh/modules",
+  QUOTES_SPENT: "this month's quotes of your quote plan are used up: up to 10 quote and prices calls a second until the 1st at 00:00 UTC. Slow down, or add quotes on https://carbium.sh/modules",
+}
+
+/** What to do when a quote plan's quotes of the month are used up, by error.data.reason: neither credits nor the plan's own rate. */
+export function spentHint(e: Pick<CarbiumError, 'reason'>): string | undefined {
+  return e.reason && Object.hasOwn(SPENT, e.reason) ? SPENT[e.reason] : undefined
+}
+
 /**
  * A router refusal at HTTP 200 (-32093, error.data.code): the guide names the codes that are final (the token_* codes,
  * lamports_short, payer_absent and payer_not_system: the wallet cannot pay; with fee_payer the gasless_payer_* codes) and

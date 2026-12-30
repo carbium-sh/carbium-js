@@ -5,7 +5,7 @@
 export type CarbiumErrorKind =
   /** 401/403: the key is unknown, suspended, revoked, lacks the plane or module, or the address is not allowed. */
   | 'auth'
-  /** 402: credits exhausted. Waiting never helps. */
+  /** 402: the credits are used up, or, with reason FREE_QUOTES_SPENT, the free quote plan's quotes of this month. Sending again does not help. */
   | 'credits'
   /** 429: a rate, slot or load refusal, or credits still loading. Waiting helps. */
   | 'rate_limit'

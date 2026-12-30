@@ -555,7 +555,7 @@ export interface Quote {
   outputMint: Base58
   routePlan: RouteLeg[]
   quoteId: string
-  /** The router fee; absent when feeSkipped names why none is taken. */
+  /** The router fee, at most 5 bps, set by the pair; absent when none is taken: the pair has none, it rounds to 0, or feeSkipped names why. */
   platformFee?: { amount: string; feeBps: number; mint: Base58 }
   /** Only when the route carries no router fee: 'waived', user_pubkey is on Carbium's fee list; 'no_sol', none is due on this route. */
   feeSkipped?: 'waived' | 'no_sol'

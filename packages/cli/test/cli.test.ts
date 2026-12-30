@@ -811,6 +811,20 @@ test('with no key at the public limit: the answer is retried at the service\'s p
   noKey(keyed, 'keyed getSlot')
 })
 
+test("the month's quotes used up: exit 4, and what to do speaks of quotes, never of credits", async (t) => {
+  for (const [status, code, reason, says] of [
+    [402, -32002, 'FREE_QUOTES_SPENT', /do not retry\. They start again on the 1st/],
+    [429, -32005, 'QUOTES_SPENT', /up to 10 quote and prices calls a second until the 1st/],
+  ] as const) {
+    const { run } = await door(t, { quoteRefused: { status, error: { code, message: "this month's quotes are used up", data: { reason } } } })
+    const r = await run(['quote', 'a', 'b', '1'], ENV)
+    assert.equal(r.status, 4, r.stderr)
+    const todo = /what to do: (.*)/.exec(r.stderr)?.[1] ?? ''
+    assert.match(todo, says)
+    assert.doesNotMatch(todo, /credit/)
+  }
+})
+
 test('login --email: terms, proof of work, PIN, a minted read key and the revealed service key, all stored', async (t) => {
   const { door: d, run, dir } = await door(t)
   const r = await run(['login', '--email', 'a@b.c', '--accept-terms', '--json'], {}, '123456\n')
