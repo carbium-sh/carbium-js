@@ -20,7 +20,7 @@ async function acceptTerms(ctx: Ctx): Promise<string> {
   return terms.version
 }
 
-async function solvePow(ctx: Ctx): Promise<ProofOfWork> {
+export async function solvePow(ctx: Ctx): Promise<ProofOfWork> {
   const { solveProofOfWork } = await import('../pow.ts')
   const { challenge, difficulty } = await CarbiumSession.signupChallenge(ctx.sessionOptions())
   ctx.err(`solving the proof of work (${difficulty} bits, about a second)`)

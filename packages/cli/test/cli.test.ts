@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { PARTNER_QUESTIONS } from '../../mcp/test/helpers/door.ts'
 import { CliDoor, FakeSocket, FakeStream, WALLET_MESSAGE, closedUrl, type CliDoorOptions } from './helpers/door.ts'
 import { main, allCommands } from '../dist/main.mjs'
 
@@ -635,6 +636,37 @@ test('wallet sign-in takes a base58 signature 88 characters long (it was read as
   assert.equal((await run(['login', '--wallet', w.pubkey], {}, b64 + '\n')).status, 0)
 })
 
+const PARTNER = JSON.stringify({ kind: 'maker', name: 'Ada', message: 'Hats for all', details: { felt: 'wool', sheep: 'Mine' } })
+test('partners request shows the whole request and sends it only after a yes: with the account key, or without one with a solved challenge', async (t) => {
+  const { door: d, run } = await door(t)
+  const sent = () => d.seen.filter((s) => s.method === 'POST' && s.url === '/v1/partners')
+  const asked = await run(['partners', 'questions', 'maker', '--json'], {})
+  const maker = JSON.parse(asked.stdout) as { common: Array<{ id: string; required: boolean }>; details: Array<{ id: string }> }
+  assert.deepEqual([maker.details.map((f) => f.id), maker.common.map((f) => [f.id, f.required])], [['felt', 'sheep', 'sizes'], [['name', true], ['website', false], ['message', true]]], 'a hat maker may leave the website out')
+  assert.deepEqual(JSON.parse((await run(['partners', 'questions', '--json'], {})).stdout), { kinds: [{ id: 'maker', name: 'Hat maker' }, { id: 'other', name: 'Something else' }], common: PARTNER_QUESTIONS.common })
+  const no = await run(['partners', 'request', '--answers', PARTNER], ENV)
+  assert.equal(no.status, 5, no.stderr)
+  assert.match(no.stderr, /A partner request to Carbium, in your name\nKind: Hat maker\nYour name: Ada\nWhat shall we do\?: Hats for all\nFelt: Wool\nWhose sheep\?: Mine\nSent with: carbium \d[\d.]*\n/)
+  assert.equal(sent().length, 0, 'nothing goes out without a yes')
+  const yes = await run(['partners', 'request', '--answers', '-', '-y', '-q', '--json'], ENV, PARTNER)
+  assert.equal(yes.status, 0, yes.stderr)
+  assert.match(yes.stderr, /Whose sheep\?: Mine/, 'the text shows with -q too')
+  const body = JSON.parse(sent()[0]!.body) as { id: string; pow?: unknown; source: string }
+  assert.deepEqual([(JSON.parse(yes.stdout) as { reference: string }).reference, body.pow, sent()[0]!.headers['authorization']], [body.id.slice(0, 8), undefined, `Bearer ${ACCOUNT}`])
+  assert.match(body.source, /^carbium \d/)
+  const visitor = await run(['partners', 'request', '--answers', PARTNER, '-y'], {})
+  assert.equal(visitor.status, 0, visitor.stderr)
+  const second = JSON.parse(sent()[1]!.body) as { id: string; pow: { challenge: string; nonce: number } }
+  assert.deepEqual([second.id, second.pow.challenge, typeof second.pow.nonce, sent()[1]!.headers['authorization']], [body.id, 'chal', 'number', undefined])
+  for (const [answers, why] of [['{"kind":"maker","name":"Ada","message":"Hats for all","details":{"felt":"wool"}}', /still open: sheep/], ['{"kind":"bank"}', /kind is one of maker, other/], ['[]', /usage: carbium partners request/], [JSON.stringify({ kind: 'maker', name: 'Ada', message: { note: ACCOUNT }, details: { felt: 'none' } }), /message: a text or a list of texts is needed/], [JSON.stringify({ kind: 'maker', name: 'Ada', message: 'Hats for all', details: { felt: 'none', sizes: [{ note: ACCOUNT }] } }), /sizes: a text or a list of texts is needed/], [JSON.stringify({ kind: 'maker', name: 'Ada', message: `my key is ${ACCOUNT}`, details: { felt: 'none' } }), /message: holds a key/], [JSON.stringify({ kind: 'maker', name: 'Ada', message: 'Hats for all', details: ['wool'] }), /the answers are one object/], ['x', /not valid JSON|Unexpected token/]] as const) {
+    const r = await run(['partners', 'request', '--answers', '-', '-y'], ENV, answers)
+    noKey(r, 'partners request')
+    assert.equal(r.status, 2, r.stderr)
+    assert.match(r.stderr, why)
+  }
+  assert.equal(sent().length, 2)
+})
+
 test('every command path runs against the local servers: one fixture each, the planted keys never print, nothing sends', async (t) => {
   // known positives: both checks fire on a planted leak and a planted send
   assert.throws(() => noKey({ stdout: `x ${SERVICE}`, stderr: '' }, 'planted'))
@@ -669,6 +701,7 @@ test('every command path runs against the local servers: one fixture each, the p
     'keys list': [{}], 'keys create': [{ args: ['--name', 'x'] }], 'keys rotate': [{ args: ['42'] }], 'keys revoke': [{ args: ['42'] }], 'keys delete': [{ args: ['42'] }], 'keys rename': [{ args: ['1', 'n'] }], 'keys scope': [{ args: ['1', 'rpc,das'] }], 'keys caps': [{ args: ['1'] }, { args: ['1', '--set', 'das=5'] }], 'keys allowlist': [{ args: ['1'] }, { args: ['1', '--add', '203.0.113.7'] }], 'keys limits': [{ args: ['1', '--max-inflight', '0'] }],
     'webhooks list': [{}], 'webhooks get': [{ args: ['3'] }], 'webhooks deliveries': [{ args: ['3'] }], 'webhooks create': [{ args: ['--key-id', '1', '--url', 'https://h.test/x', '--address', 'a', '--secret-file', '{home}/wh.secret'] }], 'webhooks update': [{ args: ['3', '--name', 'n'] }], 'webhooks pause': [{ args: ['3'] }], 'webhooks resume': [{ args: ['3'] }], 'webhooks test': [{ args: ['3'] }], 'webhooks rotate': [{ args: ['3', '--secret-file', '{home}/rot.secret'] }], 'webhooks delete': [{ args: ['3'] }],
     usage: [{}, { args: ['--daily'] }, { args: ['--hourly'] }, { args: ['--latency'] }, { args: ['--load'] }, { args: ['--quote'] }], balance: [{}], account: [{}], 'account invoices': [{}], 'account payments': [{}], 'account crypto-intent': [{ args: ['5'] }], modules: [{}], 'modules enable': [{ args: ['quote'] }], plans: [{}],
+    'partners questions': [{}, { args: ['maker'] }], 'partners request': [{ args: ['--answers', PARTNER, '-y'] }],
     'dca quote': [{ args: ['a', 'b', '1'] }], 'dca positions': [{ args: ['o'] }], 'dca history': [{ args: ['o'] }], 'dca position': [{ args: ['p'] }], 'dca health': [{}],
     'dca build open': [{ args: ['--owner', 'o', '--in', 'a', '--out', 'b', '--cycles', '2', '--total', '10', '--frequency', 'daily'] }], 'dca build update': [{ args: ['--owner', 'o', '--position', 'p', '--pause'] }], 'dca build withdraw': [{ args: ['--owner', 'o', '--position', 'p', '--amount', '0'] }], 'dca build close': [{ args: ['--owner', 'o', '--position', 'p'] }],
     'tokens lookup': [{ args: ['m'] }], 'tokens search': [{ args: ['sol', '--no-token22'] }], 'tokens batch': [{ args: ['a', 'b'] }], 'tokens image': [{ args: ['m'] }],

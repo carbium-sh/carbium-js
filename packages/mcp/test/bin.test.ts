@@ -56,7 +56,7 @@ test('the bin over stdio: with no key it lists five tools and says the public li
     { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'carbium_account', arguments: { action: 'whoami' } } },
     { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'carbium_rpc', arguments: { method: 'getBalance' } } },
   ])
-  assert.equal(tools(keyed.stdout).length, 8)
+  assert.equal(tools(keyed.stdout).length, 9)
   assert.match(keyed.stderr, /service key set; account key set; writes on/)
   assert.doesNotMatch(keyed.stderr, /c_(serv|acct)_/, 'the log names no part of a key')
   for (const text of [keyed.stdout, keyed.stderr]) {

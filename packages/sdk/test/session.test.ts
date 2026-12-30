@@ -36,6 +36,18 @@ test('terms, challenge, PIN and wallet sign-in use the documented routes and bod
   for (const x of s.seen) assert.equal(x.headers.authorization, undefined, 'no bearer on the open routes')
 })
 
+test('the partner questions need no key, and neither does a request with a solved challenge', async (t) => {
+  const field = { id: 'sheep', label: 'Whose sheep?', type: 'short', required: true, when: { field: 'felt', is: ['wool'] } }, felt = { id: 'felt', label: 'Felt', type: 'one', required: true, choices: [{ id: 'wool', label: 'Wool' }] }
+  const s = new PlantedServer([{ status: 200, body: { version: 1, common: [], kinds: [{ id: 'maker', name: 'Hat maker', heading: 'Your hats', fields: [felt, field] }] } }, { status: 202, body: { id: 'i', reference: 'r', kind: 'maker' } }])
+  t.after(() => s.stop())
+  const o = { baseUrl: await s.start() }
+  const q = await CarbiumSession.partnerQuestions(o)
+  assert.deepEqual([q.kinds[0]?.fields[0]?.choices?.[0]?.label, q.kinds[0]?.fields[1]?.when?.is], ['Wool', ['wool']])
+  await CarbiumSession.partnerRequest({ id: 'i', kind: 'maker', name: 'Ada', email: 'a@b.c', company: 'Hats', message: 'Hats for all', pow: { challenge: 'abc', nonce: 7 } }, o)
+  assert.deepEqual(s.seen.map((x) => [x.method, x.url, x.headers.authorization]), [['GET', '/v1/partners', undefined], ['POST', '/v1/partners', undefined]])
+  assert.deepEqual((JSON.parse(s.seen[1]!.body) as { pow: unknown }).pow, { challenge: 'abc', nonce: 7 })
+})
+
 test('a session mints and revokes account API keys, lists keys and reveals a secret with its bearer token', async (t) => {
   const s = new PlantedServer([
     { status: 200, body: { api_key_id: 9, name: 'carbium-cli', prefix: 'c_acct_AbCd', access: 'read', scopes: [], ip_allow: [], created_at: 'x', expires_at: null, last_used_at: null, raw_key: 'c_acct_' + 'RAW' } },

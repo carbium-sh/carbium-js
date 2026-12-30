@@ -108,7 +108,7 @@ test('the bundled server lists its tools with schemas an older editor takes', as
   for await (const chunk of server.stdout) if ((out += chunk).includes('"id":2') && out.endsWith('\n')) break
   server.kill()
   const { tools } = (JSON.parse(out.trim().split('\n').at(-1)!) as { result: { tools: Array<{ name: string; inputSchema: Record<string, unknown> }> } }).result
-  assert.deepEqual(tools.map((x) => x.name).sort(), ['carbium_account', 'carbium_das', 'carbium_docs_search', 'carbium_rpc', 'carbium_swap'])
+  assert.deepEqual(tools.map((x) => x.name).sort(), ['carbium_account', 'carbium_das', 'carbium_docs_search', 'carbium_partner', 'carbium_rpc', 'carbium_swap'])
   assert.deepEqual(tools.map((x) => x.inputSchema['$schema'] ?? 'http://json-schema.org/draft-07/schema#').filter((s) => s !== 'http://json-schema.org/draft-07/schema#'), [])
   assert.doesNotMatch(JSON.stringify(tools), /prefixItems|\$dynamicRef|unevaluated/)
 })

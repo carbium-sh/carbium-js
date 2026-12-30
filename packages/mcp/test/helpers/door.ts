@@ -21,6 +21,24 @@ export interface DoorOptions {
   unservedShape?: boolean
 }
 
+/** Questions made up for the tests, in the form of GET /v1/partners. */
+export const PARTNER_QUESTIONS = {
+  version: 1,
+  common: [
+    { id: 'name', label: 'Your name', type: 'short', required: true },
+    { id: 'website', label: 'Website', type: 'url', required: true, optional_for: ['maker'] },
+    { id: 'message', label: 'What shall we do?', type: 'long', required: true, min: 5, max: 4000, last: true },
+  ],
+  kinds: [
+    { id: 'maker', name: 'Hat maker', heading: 'Your hats', fields: [
+      { id: 'felt', label: 'Felt', type: 'one', required: true, choices: [{ id: 'wool', label: 'Wool' }, { id: 'none', label: 'No felt' }] },
+      { id: 'sheep', label: 'Whose sheep?', type: 'short', required: true, when: { field: 'felt', is: ['wool'] } },
+      { id: 'sizes', label: 'Sizes', type: 'many', required: false, choices: [{ id: 's', label: 'Small' }, { id: 'l', label: 'Large' }] },
+    ] },
+    { id: 'other', name: 'Something else', heading: 'You', fields: [] },
+  ],
+}
+
 /** What services.carbium.sh answers with no key; every other method gets 401 KEY_REQUIRED. */
 export const PUBLIC_METHODS: readonly string[] = ['quote', 'swap', 'prices', 'health', 'getHealth', 'getVersion', 'getSlot', 'getBlockHeight', 'getEpochInfo', 'getLatestBlockhash', 'isBlockhashValid', 'getGenesisHash']
 
@@ -73,6 +91,12 @@ export function plantedDoor(o: DoorOptions): PlantedServer {
     if (p === '/v1/keys' && req.method === 'GET') return { status: 200, body: [{ key_id: 1, prefix: 'c_serv_AbCd', name: 'default', tier: 'free', scope: ['rpc', 'ws'], status: 'active', per_method_caps: [], max_connections: 5, max_inflight: 2, ip_allow: [], created_at: 'x', rotated_at: null, revoked_at: null }] }
     if (p.endsWith('/secret')) return { status: 200, body: { available: true, raw_key: 'c_serv_' + 'REVEALED00000000000000' } }
     if (p === '/v1/account/api-keys' && req.method === 'POST') return { status: 200, body: { api_key_id: 9, name: 'carbium-cli', prefix: 'c_acct_Zz99', access: JSON.parse(req.body).access, scopes: [], ip_allow: [], created_at: 'x', expires_at: null, last_used_at: null, raw_key: 'c_acct_' + 'MINTED0000000000000000' } }
+    if (p === '/v1/partners' && req.method === 'GET') return { status: 200, body: PARTNER_QUESTIONS }
+    if (p === '/v1/partners') {
+      const b = JSON.parse(req.body) as { id: string; kind: string; message?: string }
+      if ((b.message ?? '').length < 5) return { status: 400, body: { error: 'bad_request', message: 'What shall we do?: at least 5 characters', code: 'too_short', field: 'message', reason: 'at least 5 characters' } }
+      return { status: 202, body: { id: b.id, reference: b.id.slice(0, 8), kind: b.kind } }
+    }
     if (p === '/v1/terms') return { status: 200, body: { version: 'v1', url: 'https://example.test/terms' } }
     if (p === '/v1/signup/challenge') return { status: 200, body: { challenge: 'chal', difficulty: 4 } }
     if (p === '/v1/login/pin') return { status: 200, body: { pin_token: 'pt' } }

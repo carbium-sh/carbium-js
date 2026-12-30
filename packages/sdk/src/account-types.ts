@@ -396,3 +396,58 @@ export interface AccountApiKeyActivity {
   request_id: string | null
   detail: unknown
 }
+/** One question of the partner form (GET /v1/partners). */
+export interface PartnerField {
+  id: string
+  label: string
+  /** short, long, email, url (https), one (a choice), many (choices), address, addresses, date (YYYY-MM-DD) or amount; more may come. */
+  type: string
+  required: boolean
+  /** The kinds that may leave it out. */
+  optional_for?: string[]
+  /** Least and most characters. */
+  min?: number
+  max?: number
+  max_items?: number
+  /** Asked only while that earlier answer is one of these. */
+  when?: { field: string; is: string[] }
+  choices?: Array<{ id: string; label: string }>
+  /** The choice that goes with no other. */
+  alone?: string
+  last?: boolean
+}
+export interface PartnerKind {
+  id: string
+  name: string
+  heading: string
+  fields: PartnerField[]
+}
+/** The questions of carbium.sh/partners: the common ones, and those of each kind of partner. */
+export interface PartnerQuestions {
+  version: number
+  common: PartnerField[]
+  kinds: PartnerKind[]
+}
+/** A partner request (POST /v1/partners): the answers to the questions, in the sender's own name. */
+export interface PartnerRequest {
+  /** A UUID you make, for example crypto.randomUUID(): the same id sent again answers as the first time and makes no second request. */
+  id: string
+  /** The id of one of the kinds. */
+  kind: string
+  name: string
+  email: string
+  company: string
+  website?: string
+  handle?: string
+  message: string
+  /** The answers to the fields of the kind, by their id: a text, or a list of texts for many and addresses. */
+  details?: Record<string, string | number | string[]>
+  /** What sent it, up to 40 characters. */
+  source?: string
+}
+export interface PartnerRequestAccepted {
+  id: string
+  /** Names the request to support. */
+  reference: string
+  kind: string
+}

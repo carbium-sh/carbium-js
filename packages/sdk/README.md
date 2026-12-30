@@ -303,6 +303,23 @@ modules, card payments and making account keys stay on the dashboard.
 `usage.quote({ group: 'key' })` answers one line per day, service key and kind of call: `key_id` says which key used the
 quotes, `failed_by` why calls failed (`{ lamports_short: 19 }`). `key_id` is null for a key rotated or deleted since.
 
+Ask to work with Carbium, as on https://carbium.sh/partners. `partnerQuestions` needs no key and gives what each kind of partner is asked. The request
+goes to Carbium in your name, so read it before you send it:
+
+```ts
+import { CarbiumAccount, CarbiumSession } from '@carbium/sdk/account'
+
+const { common, kinds } = await CarbiumSession.partnerQuestions() // each question: id, label, type, required, choices
+const account = new CarbiumAccount({ apiKey: process.env.CARBIUM_ACCOUNT_KEY ?? '' })
+const { reference } = await account.partners.request({
+  id: crypto.randomUUID(), // keep it: the same id sent again makes no second request, a changed answer needs a new one
+  kind: 'other', name: 'Ada Example', email: 'ada@example.com', company: 'Example Labs', website: 'https://example.com',
+  message: 'We would like to show your quotes in our app.', details: { subject: 'Quotes in our app' },
+})
+```
+
+A 400 names the first wrong answer in the error's `data`: `code`, `field` and `reason`.
+
 ## DCA API
 
 ```ts

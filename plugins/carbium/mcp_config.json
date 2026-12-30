@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "@carbium/mcp@0.1.18",
+        "@carbium/mcp@0.1.19",
         "--carbium-sh-only"
       ],
       "enabledTools": [
@@ -13,6 +13,7 @@
         "carbium_swap",
         "carbium_das",
         "carbium_account",
+        "carbium_partner",
         "carbium_account_write"
       ]
     }

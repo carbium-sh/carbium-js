@@ -276,6 +276,23 @@ test('a full account key buys credits: createCryptoIntent posts credits, blocks 
   assert.deepEqual(JSON.parse(s.seen[0]!.body), { credits: 'dev', blocks: 2, payer: W })
 })
 
+test('a partner request goes out once with the key; a 400 names the field, and a 503 is not sent again', async (t) => {
+  const request = { id: '6f1c1b7e-6f0f-4a53-9a0e-2f1f6f1d8f10', kind: 'maker', name: 'Ada', email: 'ada@example.com', company: 'Hats', message: 'Hats for all', details: { felt: 'wool', sizes: ['s', 'l'] } }
+  const s = new PlantedServer([
+    { status: 202, body: { id: request.id, reference: '6f1c1b7e', kind: 'maker' } },
+    { status: 400, body: { error: 'bad_request', message: 'Felt: one of wool, none', code: 'choice', field: 'felt', reason: 'one of wool, none' } },
+    { status: 503, body: { error: 'upstream', message: 'requests cannot be taken right now' } },
+  ])
+  t.after(() => s.stop())
+  const a = new CarbiumAccount({ apiKey: ACCT, baseUrl: await s.start() })
+  assert.equal((await a.partners.request(request)).reference, '6f1c1b7e')
+  assert.deepEqual([s.seen[0]?.method, s.seen[0]?.url, s.seen[0]?.headers.authorization], ['POST', '/v1/partners', `Bearer ${ACCT}`])
+  assert.deepEqual(JSON.parse(s.seen[0]!.body), request)
+  await assert.rejects(a.partners.request(request), isKind('account', (e) => { const d = e.data as Record<string, unknown>; return e.httpStatus === 400 && !e.retryable && d['code'] === 'choice' && d['field'] === 'felt' && d['reason'] === 'one of wool, none' }))
+  await assert.rejects(a.partners.request(request), isKind('account', (e) => e.httpStatus === 503))
+  assert.equal(s.seen.length, 3)
+})
+
 test('account API: a 429 with no retry hint (the sign-up registration cap) is not retryable, one with Retry-After is (account.md)', async (t) => {
   const s = new PlantedServer([
     { status: 429, body: { error: 'rate_limited', message: 'registration cap (ip)' } },
