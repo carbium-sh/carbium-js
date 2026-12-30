@@ -63,7 +63,7 @@ function paramsFrom(ctx: Ctx, positional: string[]): unknown[] {
   return positional.map(value)
 }
 
-function readStdin(ctx: Ctx): string {
+export function readStdin(ctx: Ctx): string {
   const stdin = ctx.io.stdin as (NodeJS.ReadableStream & { fd?: number }) | undefined
   if (!stdin) throw new CliError(EXIT.usage, 'no stdin')
   return readFileSync(stdin.fd ?? 0, 'utf8')

@@ -413,7 +413,7 @@ for (const version of VERSIONS) describe(`VS Code ${version}`, () => {
     assert.ok(env.split('\0').includes('CARBIUM_MCP_ALLOW_WRITES=') && env.split('\0').includes('CARBIUM_ENDPOINT='), 'nothing of the shell reaches the server')
     assert.ok(env.includes(`CARBIUM_KEY=${SERVICE}`) && env.includes(`CARBIUM_ACCOUNT_KEY=${ACCOUNT}`))
     const log = (): string => execFileSync('find', [join(at.root, 'user/logs'), '-path', '*mcpServer.carbium*', '-type', 'f', '-exec', 'cat', '{}', '+'], { encoding: 'utf8' })
-    await until('the tools', () => /Discovered 5 tools/.test(log()))
+    await until('the tools', () => /Discovered 6 tools/.test(log()))
     await new Promise((r) => setTimeout(r, 3000)) // the editor checks their schemas after that line
     assert.doesNotMatch(log(), /invalid JSON schemas/)
     assert.match(log(), /service key set; account key set/)

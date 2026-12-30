@@ -5,7 +5,7 @@
 import { checkEndpoint } from './endpoint.ts'
 import { CarbiumError } from './errors.ts'
 import { httpJson, retryAfterHeaderMs, type HttpAnswer } from './http.ts'
-import type { Account, AccountApiKey, AccountApiKeyActivity, Balance, CreatedKey, CreatedWebhook, CreateWebhookRequest, CreditsIntentRequest, CryptoIntent, DailyUsageRow, HourlyUsageRow, Invoice, KeyLimits, KeyLimitsView, KeyLoad, KeyScope, KeysUsage, LatencyRow, MethodCap, MethodCapView, ModuleInfo, Payment, Plans, QuoteUsage, RotatedKey, RotatedWebhookSecret, ServiceKey, UpdateWebhookRequest, Webhook, WebhookDelivery, WebhookTestResult } from './account-types.ts'
+import type { Account, AccountApiKey, AccountApiKeyActivity, Balance, CreatedKey, CreatedWebhook, CreateWebhookRequest, CreditsIntentRequest, CryptoIntent, DailyUsageRow, HourlyUsageRow, Invoice, KeyLimits, KeyLimitsView, KeyLoad, KeyScope, KeysUsage, LatencyRow, MethodCap, MethodCapView, ModuleInfo, PartnerQuestions, PartnerRequest, PartnerRequestAccepted, Payment, Plans, QuoteUsage, RotatedKey, RotatedWebhookSecret, ServiceKey, UpdateWebhookRequest, Webhook, WebhookDelivery, WebhookTestResult } from './account-types.ts'
 
 export interface AccountOptions {
   /** An account API key, c_acct_… (made on the dashboard). Never a service key. */
@@ -162,6 +162,15 @@ export class CarbiumAccount {
     enableFree: (module: string, plan?: string, o: Signal = {}): Promise<ModuleInfo> => this.#call('modules.enableFree', 'POST', `/v1/modules/${encodeURIComponent(module)}`, plan === undefined ? {} : { plan }, o),
   }
 
+  /** Ask to work with Carbium. The questions are public: CarbiumSession.partnerQuestions(). */
+  readonly partners = {
+    /**
+     * POST /v1/partners: one request, sent to Carbium in the sender's name; any account key may, five a day per account. 400 names the
+     * first wrong answer in the error's data: code, field and reason. After a lost answer send the same id again.
+     */
+    request: (request: PartnerRequest, o: Signal = {}): Promise<PartnerRequestAccepted> => this.#call('partners.request', 'POST', '/v1/partners', request, o),
+  }
+
   /** GET /v1/api-key: this account API key's own record. */
   self(o: Signal = {}): Promise<AccountApiKey> {
     return this.#call('self', 'GET', '/v1/api-key', undefined, o)
@@ -247,6 +256,16 @@ export class CarbiumSession {
   /** GET /v1/plans (public): every plan's tier or name, price in US cents a month, whether it is sold, and its credit grant. */
   static plans(options: SessionOptions = {}): Promise<Plans> {
     return open('plans', 'GET', '/v1/plans', undefined, options)
+  }
+
+  /** GET /v1/partners (public): the questions of carbium.sh/partners, by kind of partner. */
+  static partnerQuestions(options: SessionOptions = {}): Promise<PartnerQuestions> {
+    return open('partnerQuestions', 'GET', '/v1/partners', undefined, options)
+  }
+
+  /** POST /v1/partners without an account: as CarbiumAccount partners.request, with a solved signupChallenge, five a day per address. */
+  static partnerRequest(request: PartnerRequest & { pow: ProofOfWork }, options: SessionOptions = {}): Promise<PartnerRequestAccepted> {
+    return open('partnerRequest', 'POST', '/v1/partners', request, options)
   }
 
   /** GET /v1/signup/challenge: a one-use proof-of-work puzzle, good for 300 s; every pinStart takes a new one, and so does a first wallet sign-in. */

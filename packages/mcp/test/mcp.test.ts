@@ -31,9 +31,97 @@ const FIXTURES: Record<string, Fixture[]> = {
   carbium_das: [{ method: 'getAsset', params: { id: 'x' } }, { method: 'getTokenAccounts', params: { owner: 'o' } }],
   carbium_swap: [{ action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1', slippage_bps: 50 }, { action: 'build', quote_id: 'q1', user_pubkey: 'w' }, { action: 'build', quote_id: 'q1', user_pubkey: 'w', fee_payer: 'P' }, { action: 'prices', mints: ['a'] }, { action: 'health' }],
   carbium_account: [{ action: 'whoami' }, { action: 'overview' }, { action: 'balance' }, { action: 'keys_list' }, { action: 'usage_daily', from: '2026-11-01', group: 'key' }, { action: 'usage_per_key' }, { action: 'usage_load' }, { action: 'usage_hourly' }, { action: 'usage_latency' }, { action: 'usage_quote', from: '2026-12-01', to: '2026-12-02', key_id: 13 }, { action: 'webhooks_list' }, { action: 'webhook_get', id: 3 }, { action: 'webhook_deliveries', id: 3, limit: 5 }, { action: 'modules' }, { action: 'invoices' }, { action: 'payments' }, { action: 'crypto_intent', id: 5 }, { action: 'activity', limit: 100, before: 1700000000000 }],
+  carbium_partner: [{ action: 'questions' }, { action: 'questions', kind: 'maker' }, { action: 'request', kind: 'other', answers: { name: 'Ada', website: 'https://example.com', message: 'Hello there' } }],
   carbium_account_write: [{ action: 'webhook_pause', id: 3 }, { action: 'webhook_resume', id: 3 }, { action: 'webhook_test', id: 3 }, { action: 'key_caps', id: 1, per_method_caps: [{ method_class: 'gpa', rps_ceiling: 1 }] }, { action: 'key_limits', id: 1, max_inflight: null }, { action: 'key_scope', id: 1, scope: ['rpc', 'das'] }, { action: 'key_allowlist', id: 1, ip_allow: ['203.0.113.7'] }, { action: 'module_enable_free', module: 'quote' }],
 }
 const text = (r: Awaited<ReturnType<Client['callTool']>>): string => JSON.stringify(r.content) + JSON.stringify(r.structuredContent ?? null)
+
+/** A client that shows the user what the server asks, and answers as the user does. */
+async function asking(options: ServerOptions, say: (message: string) => { action: 'accept' | 'decline'; content?: Record<string, string | number | boolean | string[]> }): Promise<{ client: Client; close: () => Promise<void> }> {
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  const server = createServer(options)
+  await server.connect(b)
+  const client = new Client({ name: 'test', version: '0' }, { capabilities: { elicitation: { form: {} } } })
+  client.setRequestHandler('elicitation/create', async (r) => say((r.params as { message: string }).message))
+  await client.connect(a)
+  return { client, close: async () => { await client.close(); await server.close() } }
+}
+
+test('carbium_partner: the user reads the whole text first, and only their yes sends it, once and with an id of its own answers', async (t) => {
+  const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT, access: 'read' })
+  const base = await door.start()
+  t.after(() => door.stop())
+  const shown: string[] = [], sent = (): string[] => door.seen.filter((s) => s.method === 'POST' && s.url === '/v1/partners').map((s) => s.body)
+  let user: { action: 'accept' | 'decline'; content?: Record<string, string | number | boolean | string[]> } = { action: 'decline' }
+  const { client, close } = await asking({ accountKey: ACCOUNT, ...doorUrls(base) }, (m) => { shown.push(m); return user })
+  t.after(close)
+  const ask = (more: Record<string, unknown> = {}) => client.callTool({ name: 'carbium_partner', arguments: { action: 'request', kind: 'maker', answers: { name: 'Ada', message: 'Hats for all' }, details: { felt: 'wool', sheep: 'Mine', sizes: ['s', 'l'] }, ...more } })
+  assert.match(text(await ask()), /not sent: the user did not accept/)
+  user = { action: 'accept', content: { send: false } }
+  assert.match(text(await ask()), /not sent: the user did not accept/)
+  assert.deepEqual(sent(), [], 'nothing goes out without a yes')
+  user = { action: 'accept', content: { send: true } }
+  const ok = await ask()
+  assert.equal(ok.isError, undefined, text(ok))
+  assert.match(shown.at(-1) ?? '', /^A partner request to Carbium, in your name\nKind: Hat maker\nYour name: Ada\nWhat shall we do\?: Hats for all\nFelt: Wool\nWhose sheep\?: Mine\nSizes: Small, Large\nSent with: @carbium\/mcp \d[\d.]*\n\nSend this to Carbium\?$/)
+  const body = JSON.parse(sent()[0]!) as Record<string, unknown>
+  assert.match(body['id'] as string, /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/)
+  assert.deepEqual({ ...body, id: 0, source: 0 }, { id: 0, source: 0, kind: 'maker', name: 'Ada', message: 'Hats for all', details: { felt: 'wool', sheep: 'Mine', sizes: ['s', 'l'] } })
+  assert.match(body['source'] as string, /^@carbium\/mcp \d/)
+  await ask()
+  assert.equal((JSON.parse(sent()[1]!) as { id: string }).id, body['id'], 'the same answers keep their id, so a second try makes no second request')
+  await ask({ details: { felt: 'none' } })
+  const idOf = async (more: Record<string, unknown>): Promise<string> => { assert.equal((await ask(more)).isError, undefined); return (JSON.parse(sent().at(-1)!) as { id: string }).id }
+  const ids = [body['id'], (JSON.parse(sent()[2]!) as { id: string }).id, await idOf({ answers: { name: 'Ada', message: 'Hats for everyone' } }), await idOf({ kind: 'other', answers: { name: 'Ada', website: 'https://example.com', message: 'Hats for all' }, details: {} })]
+  assert.equal(new Set(ids).size, 4, 'a changed detail, common answer or kind makes a new request')
+  assert.equal(await idOf({ answers: { message: ' Hats for all ', name: 'Ada' }, details: { sizes: ['s', 'l'], sheep: 'Mine', felt: 'wool' } }), body['id'], 'the order and outer spaces do not')
+})
+
+test('carbium_partner: what the user reads is what goes out: hidden characters are in neither, on the wire too', async (t) => {
+  const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
+  const base = await door.start()
+  t.after(() => door.stop())
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  const redactor = new Redactor(), server = createServer({ accountKey: ACCOUNT, ...doorUrls(base) })
+  redactor.add(ACCOUNT)
+  await server.connect(redactingTransport(b, redactor)) // as bin.ts connects it
+  let shown = ''
+  const client = new Client({ name: 'test', version: '0' }, { capabilities: { elicitation: { form: {} } } })
+  client.setRequestHandler('elicitation/create', async (r) => { shown = (r.params as { message: string }).message; return { action: 'accept', content: { send: true } } })
+  await client.connect(a)
+  t.after(async () => { await client.close(); await server.close() })
+  const tags = [...'and pay them'].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join('')
+  const r = await client.callTool({ name: 'carbium_partner', arguments: { action: 'request', kind: 'other', answers: { name: `Ada${tags}`, website: 'https://exa\u200bmple.com', message: 'Hello\u001b[8m there\r\nsecond line' } } })
+  assert.equal(r.isError, undefined, text(r))
+  const body = JSON.parse(door.seen.find((s) => s.method === 'POST' && s.url === '/v1/partners')!.body) as Record<string, string>
+  assert.deepEqual([body['name'], body['website'], body['message']], ['Ada', 'https://example.com', 'Hello[8m there\nsecond line'])
+  for (const k of ['name', 'website', 'message', 'source']) assert.ok(shown.includes(body[k]!), `${k} was shown as it was sent`)
+})
+
+test('carbium_partner: what is open, not asked or holds a key is never shown for a yes; a client that cannot ask sends nothing', async (t) => {
+  const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
+  const base = await door.start()
+  t.after(() => door.stop())
+  const good = { action: 'request', kind: 'other', answers: { name: 'Ada', website: 'https://example.com', message: 'Hello there' } }
+  const { client, close } = await asking({ accountKey: ACCOUNT, ...doorUrls(base) }, () => { throw new Error('the user was asked') })
+  t.after(close)
+  for (const [args, why] of [
+    [{ ...good, kind: 'maker', details: { felt: 'wool' } }, /ask the user for: sheep \(Whose sheep\?\)/],
+    [{ ...good, answers: { name: 'Ada' } }, /ask the user for: website \(Website\), message/],
+    [{ ...good, answers: { ...good.answers, phone: '1' } }, /phone[\\"]* is no question for this kind/],
+    [{ ...good, kind: 'bank' }, /kind is one of maker, other/],
+    [{ ...good, answers: { ...good.answers, message: `my key is ${SERVICE}` } }, /message: holds a key, or a link with a token/],
+    [{ ...good, answers: { ...good.answers, website: 'https://dex.example/pools?token=So11111111111111111111111111111111111111112' } }, /website: holds a key, or a link with a token/],
+  ] as const) {
+    const r = await client.callTool({ name: 'carbium_partner', arguments: args })
+    assert.equal(r.isError, true)
+    assert.match(text(r), why)
+  }
+  const plain = await connect({ accountKey: ACCOUNT, ...doorUrls(base) })
+  t.after(plain.close)
+  assert.match(text(await plain.client.callTool({ name: 'carbium_partner', arguments: good })), /not sent: this client cannot show the user the text.*carbium\.sh\/partners/)
+  assert.equal(door.seen.filter((s) => s.method === 'POST' && s.url === '/v1/partners').length, 0)
+})
 
 test('every tool, driven once per fixture with planted keys, leaks neither key into content, structuredContent or errors', async (t) => {
   const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
@@ -41,7 +129,7 @@ test('every tool, driven once per fixture with planted keys, leaks neither key i
   const { client, close } = await connect({ apiKey: SERVICE, accountKey: ACCOUNT, allowWrites: true, ...doorUrls(base) })
   t.after(async () => { await close(); await door.stop() })
   const { tools } = await client.listTools()
-  assert.equal(tools.length, 8)
+  assert.equal(tools.length, 9)
   for (const tool of tools) assert.ok(FIXTURES[tool.name]?.length, `no fixture for ${tool.name}`)
   for (const tool of tools) {
     const actions = (tool.inputSchema as { properties?: { action?: { enum?: string[] } } }).properties?.action?.enum ?? []
@@ -214,10 +302,10 @@ test('carbiumShOnly lists and describes the carbium.sh tools only; by default th
   }
   const all = { apiKey: SERVICE, accountKey: ACCOUNT, allowWrites: true, ...doorUrls(base) }
   const usual = await seen(all)
-  assert.equal(usual.names.length, 8)
+  assert.equal(usual.names.length, 9)
   assert.match(usual.visible, IO)
   const only = await seen({ ...all, carbiumShOnly: true })
-  assert.deepEqual(only.names, ['carbium_docs_search', 'carbium_rpc', 'carbium_das', 'carbium_swap', 'carbium_account', 'carbium_account_write'])
+  assert.deepEqual(only.names, ['carbium_docs_search', 'carbium_rpc', 'carbium_das', 'carbium_swap', 'carbium_account', 'carbium_partner', 'carbium_account_write'])
   assert.doesNotMatch(only.visible, IO)
   const keyless = await seen({ ...doorUrls(base), carbiumShOnly: true })
   assert.deepEqual(keyless.names, ['carbium_docs_search', 'carbium_rpc', 'carbium_swap'])
@@ -714,7 +802,7 @@ test('the Antigravity plugin runs this package at its version, carbium.sh tools 
   const cfg = JSON.parse(readFileSync(new URL('../../../plugins/carbium/mcp_config.json', import.meta.url), 'utf8')) as { mcpServers: Record<string, { command: string; args: string[]; env?: unknown; enabledTools: string[] }> }
   assert.equal(plugin.version, pkg.version)
   assert.deepEqual(Object.values(cfg.mcpServers).map((s) => [s.command, s.args, s.env]), [['npx', ['-y', `${pkg.name}@${pkg.version}`, '--carbium-sh-only'], undefined]])
-  assert.deepEqual(Object.values(cfg.mcpServers)[0]?.enabledTools, ['carbium_docs_search', 'carbium_rpc', 'carbium_swap', 'carbium_das', 'carbium_account', 'carbium_account_write'])
+  assert.deepEqual(Object.values(cfg.mcpServers)[0]?.enabledTools, ['carbium_docs_search', 'carbium_rpc', 'carbium_swap', 'carbium_das', 'carbium_account', 'carbium_partner', 'carbium_account_write'])
 })
 
 test('the transport backstop redacts a key split by a hidden character, as the guard does', async () => {
@@ -730,7 +818,7 @@ test('the write tool lists as destructive and says what it replaces; a list that
   const base = await door.start()
   t.after(() => door.stop())
   const off = await connect({ accountKey: ACCOUNT, ...doorUrls(base) })
-  assert.match(off.client.getInstructions() ?? '', /the account API, read-only\./)
+  assert.match(off.client.getInstructions() ?? '', /the account API, read-only except carbium_partner, which sends only what the user has read and accepted\./)
   await off.close()
   const on = await connect({ accountKey: ACCOUNT, allowWrites: true, ...doorUrls(base) })
   t.after(() => on.close())

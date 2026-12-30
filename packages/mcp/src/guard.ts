@@ -37,7 +37,7 @@ export class Redactor {
 
 // Characters that steer a reader without showing: controls, and what Unicode says to ignore (zero-widths, bidi overrides,
 // soft hyphen, variation selectors, tags).
-const HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\uFFF9-\uFFFB]|\p{Default_Ignorable_Code_Point}/gu
+export const HIDDEN: RegExp = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\uFFF9-\uFFFB]|\p{Default_Ignorable_Code_Point}/gu
 // [field name, cap, keeps line breaks]: the one-line fields are flattened, a docs section (text) keeps its lines.
 const CAPS: ReadonlyArray<[RegExp, number, 'lines'?]> = [
   [/^(name|title)$/i, 64],

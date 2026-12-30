@@ -140,7 +140,7 @@ tools. It runs as a non-root user and works with `--read-only`.
 |---|---|---|
 | none | | `carbium_docs_search`, `carbium_tokens`, `carbium_dca`; `carbium_swap` and the public methods of `carbium_rpc`, at 30 calls a minute per IP address |
 | `CARBIUM_KEY` | a service key (`c_serv_…`) from the carbium.sh dashboard | every method of `carbium_rpc`, `carbium_das`, `carbium_swap`. For quotes at your plan's limits add the free Quote module on [the MODULES page](https://carbium.sh/modules): a new key does not have it, and until then `carbium_swap` asks without the key and says so once. From 1 January 2027 every quote plan has a [number of quotes a month](https://carbium.sh/pricing.md) |
-| `CARBIUM_ACCOUNT_KEY` | an account API key (`c_acct_…`) | `carbium_account` |
+| `CARBIUM_ACCOUNT_KEY` | an account API key (`c_acct_…`) | `carbium_account`, `carbium_partner` |
 | `CARBIUM_MCP_ALLOW_WRITES=1` | with an account key of full access | `carbium_account_write` |
 
 Started with the argument `--carbium-sh-only`, the server lists and describes only the carbium.sh tools: `carbium_tokens`
@@ -157,6 +157,7 @@ and `carbium_dca` are left out, and no instruction or description names them. Wi
 | `carbium_das` | the ten DAS methods with one params object (Helius field names) | service |
 | `carbium_swap` | quote (with `user_pubkey`, a wallet on Carbium's fee list is quoted with no router fee; `usd` true adds the USD values; `dex` pins up to 64 venue labels; `maxAccounts` caps the accounts; `integrator_fee_bps` with `integrator_fee_account` adds your own fee), prices, health, and `build`: one unsigned swap transaction for `user_pubkey`; with `fee_payer` (a payer on Carbium's list), a gasless swap into SOL that the payer and the wallet both sign, its answer carrying `feePayer`, `gaslessAdvanceLamports` and `gaslessReimburseLamports` | none, or service (Quote module and quote scope) |
 | `carbium_account` | whoami, overview, balance, keys_list, usage (daily, per key, load, hourly, latency, quote), webhooks, modules, invoices, payments, crypto_intent, activity | account |
+| `carbium_partner` | the questions of [carbium.sh/partners](https://carbium.sh/partners), and one request: your client shows you the whole text, and it goes to Carbium in your name only when you accept it there | account |
 | `carbium_account_write` | webhook pause, resume and test; key caps, limits, scope and allowlist (each replaces the whole list; an empty cap list or allowlist, or a range wider than /8 (IPv4) or /16 (IPv6), is refused); enable a free module plan. Listed as destructive | account, full access, writes on |
 
 Costly shapes state their cost and need `confirm_cost: true`: `getTokenAccountsByOwner` or `ByDelegate` without a

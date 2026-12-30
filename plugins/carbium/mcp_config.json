@@ -13,6 +13,7 @@
         "carbium_swap",
         "carbium_das",
         "carbium_account",
+        "carbium_partner",
         "carbium_account_write"
       ]
     }
