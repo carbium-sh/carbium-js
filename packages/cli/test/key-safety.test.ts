@@ -186,12 +186,12 @@ test('a lock that cannot be taken away ends the wait after a minute with an erro
 })
 
 for (const [when, call] of [['before it writes', "'openSync'"], ['before it replaces the file', "'renameSync'"]] as const) {
-  test(`a command stopped for seven seconds ${when} loses no key another one saved meanwhile`, { skip: Boolean(process.env['CARBIUM_TEST_RUNTIME']) }, async (t) => {
+  test(`a command stopped ${when} until another one has saved loses neither key`, { skip: Boolean(process.env['CARBIUM_TEST_RUNTIME']) }, async (t) => {
     const s = setup(t, file1(saved({})))
-    const stall = join(s.dir, 'stall.mjs')
+    const stall = join(s.dir, 'stall.mjs'), go = join(s.dir, 'go')
     writeFileSync(stall, `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'
       const real = fs[${call}]; let first = true
-      fs[${call}] = (...a) => { if (first && String(a[0]).endsWith('.tmp')) { first = false; fs.writeSync(2, 'stopped'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 7000) } return real(...a) }
+      fs[${call}] = (...a) => { if (first && String(a[0]).endsWith('.tmp')) { first = false; fs.writeSync(2, 'stopped'); while (!fs.existsSync(${JSON.stringify(go)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50) } return real(...a) }
       syncBuiltinESMExports()`)
     const save = (name: string, value: string, preload: string[] = []) => {
       const child = spawn(process.execPath, [...preload, BIN, 'keys', 'save', name], { env: { PATH: process.env['PATH'] ?? '', CARBIUM_CONFIG_DIR: s.dir, CARBIUM_NO_UPDATE_NOTIFIER: '1' }, stdio: ['pipe', 'ignore', 'pipe'] })
@@ -205,7 +205,9 @@ for (const [when, call] of [['before it writes', "'openSync'"], ['before it repl
     const b = await save('b', GOOD).done
     assert.equal(b[0], 0, b[1])
     assert.deepEqual(s.names(), { b: GOOD })
+    writeFileSync(go, '')
     const end = await a.done
+    rmSync(go)
     assert.equal(end[0], 0, end[1])
     assert.deepEqual(s.names(), { b: GOOD, a: OLD })
     assert.deepEqual(readdirSync(s.dir).sort(), ['credentials.json', 'stall.mjs'])
