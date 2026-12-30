@@ -146,6 +146,64 @@ tools. It runs as a non-root user and works with `--read-only`.
 Started with the argument `--carbium-sh-only`, the server lists and describes only the carbium.sh tools: `carbium_tokens`
 and `carbium_dca` are left out, and no instruction or description names them. Without it, every tool above is listed.
 
+## Strands Agents
+
+[Strands Agents](https://strandsagents.com) starts this server through its own MCP client and gives its tools to your
+agent. `npx` runs the server, so the machine needs Node 22.12 or later for Python too. The examples need no Carbium key
+and no model: they list the tools and ask for a quote, 1 SOL to USDC.
+
+Python (`pip install strands-agents`):
+
+```python
+from mcp import StdioServerParameters, stdio_client
+from strands import Agent
+from strands.tools.mcp import MCPClient
+
+carbium = MCPClient(lambda: stdio_client(
+    StdioServerParameters(command="npx", args=["-y", "@carbium/mcp"])
+))
+
+agent = Agent(tools=[carbium])
+print(agent.tool_names)
+print(agent.tool.carbium_swap(
+    action="quote",
+    src_mint="So11111111111111111111111111111111111111112",
+    dst_mint="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    amount_in=1_000_000_000,
+))
+```
+
+TypeScript (`npm install @strands-agents/sdk @modelcontextprotocol/client`):
+
+```ts
+import { Agent, McpClient } from '@strands-agents/sdk'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+
+const carbium = new McpClient({
+  transport: () => new StdioClientTransport({ command: 'npx', args: ['-y', '@carbium/mcp'] }),
+})
+
+const agent = new Agent({ tools: [carbium] })
+await agent.initialize()
+console.log(agent.tools.map((tool) => tool.name))
+const quote = await agent.tool.carbium_swap!.invoke({
+  action: 'quote',
+  src_mint: 'So11111111111111111111111111111111111111112',
+  dst_mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+  amount_in: 1_000_000_000,
+})
+console.log(JSON.stringify(quote))
+await carbium.disconnect()
+```
+
+With a [model provider](https://strandsagents.com/docs/user-guide/sdk/model-providers/) set up, ask in plain words:
+`agent("How much USDC do I get for 1 SOL?")` in Python, `await agent.invoke('How much USDC do I get for 1 SOL?')` in
+TypeScript, before the disconnect.
+
+The MCP client does not pass your shell's own variables on to the server, so hand it the key yourself: add
+`env={"CARBIUM_KEY": os.environ["CARBIUM_KEY"]}` to `StdioServerParameters` (with `import os`), or
+`env: { CARBIUM_KEY: process.env.CARBIUM_KEY! }` beside `args` in TypeScript.
+
 ## Tools
 
 | Tool | What it does | Key |
