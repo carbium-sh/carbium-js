@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3
+
+- **The router fee stands in every quote**, also when it is none, as between USDC and USDT.
+- **Quotes of the month:** when they are used up, the editor says so and links your quote plan.
+- **The stream client it writes** names the Node version it needs.
+
 ## 0.2.2
 
 - **A Carbon Stream filter says what it lacks.** A status filter names an account or a signature. One that names neither is held back, and the line under it lists the three fields that fix it.
