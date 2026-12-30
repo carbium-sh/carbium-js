@@ -139,7 +139,7 @@ tools. It runs as a non-root user and works with `--read-only`.
 | Variable | What it is | Tools it enables |
 |---|---|---|
 | none | | `carbium_docs_search`, `carbium_tokens`, `carbium_dca`; `carbium_swap` and the public methods of `carbium_rpc`, at 30 calls a minute per IP address |
-| `CARBIUM_KEY` | a service key (`c_serv_…`) from the carbium.sh dashboard | every method of `carbium_rpc`, `carbium_das`, `carbium_swap`. For quotes at your plan's limits add the free Quote module on [the MODULES page](https://carbium.sh/modules): a new key does not have it, and until then `carbium_swap` asks without the key and says so once |
+| `CARBIUM_KEY` | a service key (`c_serv_…`) from the carbium.sh dashboard | every method of `carbium_rpc`, `carbium_das`, `carbium_swap`. For quotes at your plan's limits add the free Quote module on [the MODULES page](https://carbium.sh/modules): a new key does not have it, and until then `carbium_swap` asks without the key and says so once. From 1 January 2027 every quote plan has a [number of quotes a month](https://carbium.sh/pricing.md) |
 | `CARBIUM_ACCOUNT_KEY` | an account API key (`c_acct_…`) | `carbium_account` |
 | `CARBIUM_MCP_ALLOW_WRITES=1` | with an account key of full access | `carbium_account_write` |
 

@@ -48,7 +48,9 @@ Without a key you get 30 calls a minute per IP address, and one tool call can us
 [carbium.sh](https://carbium.sh) adds the wallet and account reads. For limits of your own on quotes, prices and
 transactions, also add the free Quote module on the [MODULES page](https://carbium.sh/modules): a new key does not have
 it. Until you do, the tools ask for quotes and prices without the key, and the `note` of each answer says so. They try the
-key again every five minutes. Set the key on your server:
+key again every five minutes. From 1 January 2027 every quote plan has a [number of quotes a
+month](https://carbium.sh/pricing.md). Past it the free plan stops until the 1st and a paid plan slows to 10 a second; the
+tool's error says which. Set the key on your server:
 
 ```sh
 CARBIUM_KEY=your_service_key

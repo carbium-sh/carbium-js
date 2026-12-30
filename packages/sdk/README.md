@@ -76,6 +76,11 @@ Quote with `quote`. The old REST path `GET /cq1/quote` is no longer offered, and
 With a key, the quote plane needs the account's quote module (free plan) and the quote scope on the key. With no key
 it answers at the limit above.
 
+From 1 January 2027 every quote plan has a number of quotes a month (https://carbium.sh/pricing.md). Past it, `quote`
+and `prices` on the free plan answer 402 with `reason` `FREE_QUOTES_SPENT` until the 1st of the next month, 00:00 UTC,
+or until you take a paid quote plan. On a paid plan they go on at up to 10 a second, once the quotes you added are used
+too, and above that answer 429 `QUOTES_SPENT`. The account client's `usage.quote()` says in `month` how many are used.
+
 ```ts
 const quote = await carbium.quote.quote({ src_mint: SOL, dst_mint: USDC, amount_in: '100000000', slippage_bps: 50 })
 const swap = await carbium.quote.swap({ quote_id: quote.quoteId, user_pubkey: wallet.address })
@@ -96,6 +101,11 @@ it.
 
 A quote with no route under `maxAccounts` answers `-32055` (kind `route`): change the ask, a retry gives the same
 answer.
+
+Carbium's router fee depends on the pair: 0 between USDC and USDT and when SOL or USDC buys SPDR
+(`SPDRqi64yCd5seujmhHs6sdzCkkS5BqgJ4BN3arDDWA`), 0.02% between SOL and USDC and between any other two of USDC, USDT,
+PYUSD, USDG, USD1 and USDS, 0.05% for every other pair. `platformFee` in the quote names it, and is absent when no fee
+is taken: also on a very small amount, and for some Token-2022 tokens.
 
 Name the wallet that will sign with `user_pubkey`: a wallet on Carbium's fee list is quoted with no router fee
 (`platformFee` absent, `feeSkipped: 'waived'`) unless you ask an integrator fee, and a buy of a token whose hook admits
@@ -184,7 +194,7 @@ load two copies of the class).
 
 The retry policy is the one published at https://carbium.sh/skill/account.md ("One retry and backoff policy") and applies to every HTTP call on services.carbium.sh: wait the larger of the server's hint
 (`retry-after-ms`, else `retryAfterMs` in the error's data, else `Retry-After`) and 250 ms doubling to 4 s, plus up to 250 ms of jitter; a hint is never cut, and a hint over `maxHintMs` (30 s by default) is not waited for: the error comes back at once with it in `retryAfterMs`;
-at most 4 attempts unless the published row says otherwise; a 500, 502, 503 or 504 on a read is retried (a 504 once), except a 502 `response too large`, a 504 `upstream_slow` and the 503s that say no quote service stands behind the endpoint (`quote upstream not configured`, `swap upstream not configured`, `quote plane upstream not configured`). `sendTransaction`, 401, 402 (credits exhausted), 403, bad params (apart from `getTransactionsForAddress`'s `-32602` "the walk read no history", which is retried unless it names a token filter: then check the address, the commitment and the pagination token), unknown methods and every
+at most 4 attempts unless the published row says otherwise; a 500, 502, 503 or 504 on a read is retried (a 504 once), except a 502 `response too large`, a 504 `upstream_slow` and the 503s that say no quote service stands behind the endpoint (`quote upstream not configured`, `swap upstream not configured`, `quote plane upstream not configured`). `sendTransaction`, 401, 402 (credits, or the free plan's quotes of the month, used up), 403, bad params (apart from `getTransactionsForAddress`'s `-32602` "the walk read no history", which is retried unless it names a token filter: then check the address, the commitment and the pagination token), unknown methods and every
 answer marked `retryable: false` are never retried. `createCarbium({ retry: false })` turns retries off, and
 `{ retry: { maxAttempts } }` lowers the attempt count. In a batch, a call that comes back with `HISTORY_INDEX_UNAVAILABLE` or `das upstream timed out`
 (neither is charged) is sent again alone within the same attempts, unless the batch holds a `sendTransaction`; if it still fails, its error stays in its own result. Keys never appear in error messages, data or logs.

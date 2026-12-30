@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { createCarbium, CarbiumAccount, CarbiumDca, CarbiumTokens, isCarbiumError, redactSecrets, type Carbium, type SessionOptions, type AccountApiKey } from '@carbium/sdk'
 import { quotePlane, type NoQuotes, type QuotePlane } from '../../mcp/src/quotes.ts'
-import { refusalLine, routerHint } from '../../mcp/src/refusal.ts'
+import { refusalLine, routerHint, spentHint } from '../../mcp/src/refusal.ts'
 import { Store, usedServiceKey, type Profile } from './config.ts'
 import { updateCheck } from './update.ts'
 import { VERSION } from './version.ts'
@@ -216,7 +216,7 @@ export function helpFor(commands: Command[], path: string[]): string {
   if (!path.length) {
     lines.push('', 'global options:')
     for (const [name, o] of Object.entries(GLOBAL)) lines.push(`  --${name}${o.value ? ' ' + o.value : ''}${o.short ? `, -${o.short}` : ''}  ${o.help}`)
-    lines.push('', 'exit codes: 0 ok, 1 service error, 2 usage, 3 no key or refused, 4 credits or rate limit, 5 confirmation needed, 130 interrupted')
+    lines.push('', 'exit codes: 0 ok, 1 service error, 2 usage, 3 no key or refused, 4 credits, quotes or rate limit, 5 confirmation needed, 130 interrupted')
   }
   return lines.join('\n')
 }
@@ -460,7 +460,7 @@ function report(e: unknown, ctx: Ctx): number {
     else {
       const lines = [`carbium: ${e.kind} error${e.reason ? ` ${e.reason}` : e.code !== null ? ` ${e.code}` : ''}: ${e.message}`, `  retryable: ${e.retryable ? 'yes' : 'no'}${e.retryAfterMs ? `, after ${e.retryAfterMs} ms` : ''}${e.httpStatus ? `  http: ${e.httpStatus}` : ''}${e.requestId ? `  request id: ${e.requestId}` : ''}`]
       const min = e.kind === 'request' ? (e.data as { min_amount_in?: unknown } | null | undefined)?.min_amount_in : undefined
-      const hint = (typeof min === 'string' && /^\d+$/.test(min)) || (Number.isSafeInteger(min) && (min as number) >= 0) ? `send at least ${min} base units of the source mint, or clearly more` : refused ? `the service refused the account key or session (revoked, expired or unknown): ${ACCOUNT_HINT}` : (routerHint(e) ?? (ctx.quotes.without && e.reason === 'PUBLIC_LIMITED' ? `wait the time shown, or ${toAdd(ctx.quotes.without)}` : hintFor(e.message)))
+      const hint = (typeof min === 'string' && /^\d+$/.test(min)) || (Number.isSafeInteger(min) && (min as number) >= 0) ? `send at least ${min} base units of the source mint, or clearly more` : refused ? `the service refused the account key or session (revoked, expired or unknown): ${ACCOUNT_HINT}` : (spentHint(e) ?? routerHint(e) ?? (ctx.quotes.without && e.reason === 'PUBLIC_LIMITED' ? `wait the time shown, or ${toAdd(ctx.quotes.without)}` : hintFor(e.message)))
       const named = refusalLine(e)
       if (named) lines.push(`  details: ${named}`)
       if (hint) lines.push(`  what to do: ${hint}`)

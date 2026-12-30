@@ -285,6 +285,22 @@ test('with no key at the public limit: the tool answers an error that names the 
   assert.equal(Object.hasOwn(body, 'data'), false, 'no error data field the guide names, so no data key')
 })
 
+test("the month's quotes used up: the hint speaks of quotes, never of credits", async (t) => {
+  for (const [status, code, reason, says] of [
+    [402, -32002, 'FREE_QUOTES_SPENT', /do not retry\. They start again on the 1st/],
+    [429, -32005, 'QUOTES_SPENT', /up to 10 quote and prices calls a second until the 1st/],
+  ] as const) {
+    const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT, quoteRefused: { status, error: { code, message: "this month's quotes are used up", data: { reason } } } })
+    const base = await door.start()
+    const { client, close } = await connect({ apiKey: SERVICE, ...doorUrls(base) })
+    t.after(async () => { await close(); await door.stop() })
+    const r = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1' } })
+    const { hint } = JSON.parse((r.content as Array<{ text: string }>)[0]!.text.replace('[carbium-mcp] error: ', '')) as { hint: string }
+    assert.match(hint, says)
+    assert.doesNotMatch(hint, /credit/)
+  }
+})
+
 test('a quote refused as too small carries the error data the guide acts on and a hint naming the least amount in (data was dropped)', async (t) => {
   const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT, quoteDust: true })
   const base = await door.start()

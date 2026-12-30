@@ -135,6 +135,10 @@ test('each refusal is one plain line with its next step', async () => {
   assert.match(limited.text, /30 calls a minute with no key are used up\. Wait 40 s/)
   assert.deepEqual(explain(await refused('getSlot', undefined, UNKNOWN), 'getSlot').actions, ['keys'])
   assert.match(explain(new CarbiumError({ kind: 'credits', httpStatus: 402, message: 'x' }), 'getSlot').text, /credits of this account are used up/)
+  const month = explain(new CarbiumError({ kind: 'credits', httpStatus: 402, reason: 'FREE_QUOTES_SPENT', message: 'x' }), 'quote')
+  assert.match(month.text, /^quote: this month's quotes of the free quote plan are used up: do not retry/)
+  assert.deepEqual(month.actions, ['modules'])
+  assert.match(explain(new CarbiumError({ kind: 'rate_limit', httpStatus: 429, reason: 'QUOTES_SPENT', message: 'x' }), 'quote').text, /up to 10 quote and prices calls a second until the 1st/)
   assert.match(explain(new CarbiumError({ kind: 'rate_limit', httpStatus: 429, reason: 'RATE_LIMITED', retryAfterMs: 1500, message: 'x' }), 'getSlot').text, /rate limit of your plan is reached\. Wait 2 s/)
   assert.match(explain(new CarbiumError({ kind: 'auth', httpStatus: 401, code: -32001, message: 'api key is not enabled for quote' }), 'quote').text, /no quote scope/)
   // the labels that would work stayed in error.data

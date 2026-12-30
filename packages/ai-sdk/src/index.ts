@@ -7,7 +7,7 @@ import { CarbiumTokens, createCarbium, isCarbiumError, LIMITS, quoteRefusals, sw
 import { tool, type Tool } from 'ai'
 import { z } from 'zod'
 import { clean, dataResult, Redactor } from '../../mcp/src/guard.ts'
-import { refusalLine, routerHint } from '../../mcp/src/refusal.ts'
+import { refusalLine, routerHint, spentHint } from '../../mcp/src/refusal.ts'
 
 export interface CarbiumToolsOptions {
   /** A service key (c_serv_…), for getWallet and the account reads and, with the free Quote module on its account, limits of your own for quotes. Default: the CARBIUM_KEY environment variable. */
@@ -150,6 +150,8 @@ const resolved = (t: Partial<Token>): boolean => t.decimals !== undefined && (t.
 function hint(e: unknown, more: string): string | undefined {
   if (!isCarbiumError(e)) return undefined
   if (e.reason === 'KEY_REQUIRED') return NEEDS_KEY
+  const spent = spentHint(e)
+  if (spent) return spent
   if (e.reason === 'PUBLIC_LIMITED' || e.kind === 'rate_limit' || (e.kind === 'tokens' && e.httpStatus === 429)) {
     return `rate limited: wait ${e.retryAfterMs ? `${e.retryAfterMs} ms` : 'a minute'} before calling again${e.reason === 'PUBLIC_LIMITED' ? `, or ${more}` : ''}`
   }

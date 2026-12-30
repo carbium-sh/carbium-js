@@ -99,6 +99,7 @@ Your keys join when the editor's chat starts the server from this extension. A c
 | Plan, usage and webhooks in the panel | a Read only account key (`c_acct_`) |
 
 - Calls with no key share 30 calls a minute per IP address.
+- From 1 January 2027 every quote plan has a [number of quotes a month](https://carbium.sh/pricing.md).
 - A service key spends the account's credits. The extension asks before a request that can cost many.
 - The extension reads only: it does not send transactions, change webhooks or make keys. It refuses an account key that can change your account.
 - Carbon Stream and webhooks need the DEV plan or above, and live prices need a quote plan that has them.

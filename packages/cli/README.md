@@ -64,7 +64,9 @@ carbium login --key          # pasted at a hidden prompt, or piped: carbium logi
 carbium login --wallet <pubkey>
 
 # then, with your service key: every method, at your plan's limits (quotes and prices need the free Quote module for that:
-# carbium modules enable quote --plan free, or https://carbium.sh/modules; until then they are asked without the key)
+# carbium modules enable quote --plan free, or https://carbium.sh/modules; until then they are asked without the key).
+# From 1 January 2027 a quote plan has a number of quotes a month: carbium usage --quote (with your account login)
+# says in month how many are used.
 carbium rpc getBalance <pubkey> '{"commitment":"confirmed"}' --json
 carbium das getAssetsByOwner ownerAddress=<pubkey> limit=10
 carbium quote So11111111111111111111111111111111111111112 EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v 100000000
@@ -135,8 +137,8 @@ offered. Expensive shapes (token scans without a mint, up to 9,981 credits; a `g
 credits, that is `full` or `tokenTransfer` at a `limit` near 1000; a full `getBlock`) stop with their cost unless you pass `--confirm-cost`.
 
 Destructive commands (`revoke`, `rotate`, `delete`) ask for confirmation on a terminal and need `-y` otherwise.
-Exit codes: 0 ok, 1 service error, 2 usage, 3 a key is needed or was refused, 4 credits or rate limit, 5 confirmation needed, 130
-interrupted. Keys come from `--key-file`, the environment (`CARBIUM_KEY`, `CARBIUM_ACCOUNT_KEY`) or the stored
+Exit codes: 0 ok, 1 service error, 2 usage, 3 a key is needed or was refused, 4 credits, quotes or rate limit, 5 confirmation needed,
+130 interrupted. Keys come from `--key-file`, the environment (`CARBIUM_KEY`, `CARBIUM_ACCOUNT_KEY`) or the stored
 profile; a key typed on the command line is refused.
 
 `stream tail` and the `stream` calls need the native Yellowstone client beside the CLI (`npm install -g
