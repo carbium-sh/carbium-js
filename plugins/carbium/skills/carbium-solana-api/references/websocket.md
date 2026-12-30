@@ -113,7 +113,7 @@ Commitment values accepted: `processed`, `confirmed`, `finalized`. The legacy na
 | `slotSubscribe` / `slotUnsubscribe` | `slotNotification` | none, or `[]` | none | 1 |
 | `rootSubscribe` / `rootUnsubscribe` | `rootNotification` | none, or `[]` | none | 1 |
 | `slotsUpdatesSubscribe` / `slotsUpdatesUnsubscribe` | `slotsUpdatesNotification` | none, or `[]` | none | 1 |
-| `priceSubscribe` / `priceUnsubscribe` | `priceNotification` | none, `[]`, or `[{"mints":[...]}]` with 1 to 1,000 mints | none | 0; needs the quote module, see Quote and router (`references/quote-and-swap.md`) |
+| `priceSubscribe` / `priceUnsubscribe` | `priceNotification` | none, `[]`, or `[{"mints":[...]}]` with 1 to 1,000 mints | none | 0; needs the quote module, see `references/price-stream.md` |
 | `blockSubscribe` / `blockUnsubscribe` | `blockNotification` | `["all" \| {"mentionsAccountOrProgram": pubkey}, opts?]` | `commitment` (`confirmed`/`finalized` only, default `finalized`), `encoding` (`json` default, `base64`, `base58`), `transactionDetails` (`full` default, `signatures`, `none`), `showRewards` (default `true`), `maxSupportedTransactionVersion` | 10 |
 | `getVersion` | (reply only) | none | none | 0 |
 

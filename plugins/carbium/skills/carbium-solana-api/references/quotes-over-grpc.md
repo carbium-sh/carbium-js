@@ -51,7 +51,7 @@ A refusal is a gRPC status with JSON-RPC's `error.message` as its text. Its deta
 | `UNAUTHENTICATED` | 401 `-32001` | The key is wrong or revoked, or lacks the QUOTE scope. Fix the key. |
 | `PERMISSION_DENIED` | 403 `-32001`, `-32050` | The key's IP allowlist does not hold this address, or the account lacks the quote module. |
 | `NOT_FOUND` | 200 `-32051`, `-32054` | No route, or no live pool. Act on `why`. |
-| `FAILED_PRECONDITION` | 200 `-32053`, `-32055`, `-32065`, `-32098`, `-32099`, and `-32093` with a final code | Nothing to wait for: act on `code` and `reason` (another amount, account cap or wallet), or stop. |
+| `FAILED_PRECONDITION` | 200 `-32053`, `-32055`, `-32065`, `-32098`, `-32099`, and `-32093` with a final code; 402 `-32002` | Nothing to wait for: act on `code` and `reason` (another amount, account cap or wallet), or stop. `FREE_QUOTES_SPENT`: take a quote plan. |
 | `ABORTED` | 400 `-32074`, `-32095`; 200 `-32081` … `-32083`, `-32096`, and `-32093` with any other code; 503 `-32056`, `-32058` … `-32064`, `-32066` … `-32073`, `-32075` … `-32080` | This quote is over. Ask for a new quote and call `Swap` with its `quote_id`. Never send the same `quote_id` again. |
 | `UNAVAILABLE` | 503 `-32005`, `-32011`, `-32057`, `-32084` … `-32094`, `-32097` | Wait as told, then send the call again. A `Swap` whose quote is over 30 s old needs a new quote. |
 | `RESOURCE_EXHAUSTED` | 429 `-32005` | Over a rate or a concurrency limit. Wait as told, and lower your rate. |
@@ -72,7 +72,7 @@ The transaction is the one JSON-RPC builds, and the rules of "Signing, sending a
 
 Each program quotes 0.01 SOL to USDC and builds the swap for the address in `WALLET`. It signs and sends nothing. The key comes from `CARBIUM_KEY`, and the contract from the copy of `proto/`.
 
-Node.js (`npm i @grpc/grpc-js@1.14.7 @grpc/proto-loader@0.8.1 protobufjs@8.8.1 @carbium/sdk@0.2.13`):
+Node.js (`npm i @grpc/grpc-js@1.14.7 @grpc/proto-loader@0.8.1 protobufjs@8.8.1 @carbium/sdk@0.2.14`):
 
 ```js
 // quotes.mjs

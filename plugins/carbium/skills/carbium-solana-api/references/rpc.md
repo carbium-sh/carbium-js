@@ -16,7 +16,7 @@ Contents, with the line each part starts on in this file:
 - Sending and simulating: line 202
 - Limits: line 212
 - Error playbook: line 227
-- JavaScript clients: line 291
+- JavaScript clients: line 294
 
 Endpoint: `POST https://services.carbium.sh` (port 443). One request is one JSON object, or a JSON array of up to 100 objects for a batch. Every answer is JSON-RPC 2.0, and `id` echoes yours.
 
@@ -204,7 +204,7 @@ Token scans are billed by rows (see the Credits table under Method catalogue). T
 - `sendTransaction [base64Tx, {encoding: "base64", skipPreflight, preflightCommitment, maxRetries, minContextSlot}]`. Both v0 and v1 transactions are accepted (v1 can be up to 4,096 bytes).
 - `skipPreflight: true` costs 1 credit and has the higher send rate. Preflight also costs 1 credit, allows one in flight per key, and draws on a compute pool shared by all customers. A failed preflight answers 200 `-32002` `Transaction simulation failed: ...` with agave's `data` (`err`, `logs`, `unitsConsumed`) and keeps its 1 credit, as `simulateTransaction` bills the same failure. That `data` has no `reason`, which tells it apart from the 402 refusal.
 - The API forwards a send exactly once, with no retries, and the upstream write deadline is 30 s. On 502, 503 or 504 after a send, the transaction may already have landed. Do not re-sign. Poll `getSignatureStatuses`, and resend the SAME signed bytes (same signature, which cannot execute twice) until `getBlockHeight` passes the blockhash's `lastValidBlockHeight`. Only then build a new transaction with a fresh blockhash.
-- `simulateTransaction [base64Tx, {encoding: "base64", sigVerify, replaceRecentBlockhash, commitment, accounts, innerInstructions}]` costs 1 credit. One is in flight per key, and simulations share a pool with all customers, so 429 `HEAVY_CLASS_LIMITED` can happen at low volume: honor `retry-after-ms`. An undecodable transaction gets 200 `-32602` `failed to deserialize solana_transaction::versioned::VersionedTransaction: ...`.
+- `simulateTransaction [base64Tx, {encoding: "base64", sigVerify, replaceRecentBlockhash, commitment, accounts, innerInstructions}]` costs 1 credit. One is in flight per key, and simulations share a pool with all customers, so 429 `HEAVY_CLASS_LIMITED` can happen at low volume: honor `retry-after-ms`. An undecodable transaction gets 200 `-32602` `failed to deserialize transaction`, and a string that is not the encoding you named gets `invalid base64 encoding: ...`.
 - Confirming: `getSignatureStatuses [[sig, ...]]` (1 credit per call, up to 256 signatures; with `searchTransactionHistory: true`, 1 credit and 3 cells per signature) returns `confirmationStatus` `processed`/`confirmed`/`finalized` and `err`. Or use `signatureSubscribe` on WSS. Get a blockhash with `getLatestBlockhash [{commitment: "confirmed"}]` (1 credit, cached 150 ms).
 - Fees: `getRecentPrioritizationFees [[writableAccounts]]`, or the two methods under Priority fees. All are in micro-lamports per compute unit.
 - 0-RTT: when a send or simulate arrives as TLS early data, the API answers 425 `-32600` `early data not permitted for non-idempotent method`. Resend after the handshake completes.
@@ -277,8 +277,8 @@ Validator answers (HTTP 200, agave's codes, passed through):
 | code | meaning | Do |
 |---|---|---|
 | -32001 | `Block N cleaned up, does not exist on node. First available block: M` | Below the ledger floor. Stop. |
-| -32002 | `Transaction simulation failed: ...` (preflight) | Fix the transaction (read `data.logs`). Do not resend unchanged. |
-| -32004 | block not available for slot | Not produced or confirmed yet. Retry in 1 to 2 s. |
+| -32002 | `Transaction simulation failed: ...` (preflight) | Nothing was sent. Read `data.err` and `data.logs` and fix the transaction; for `Blockhash not found`, sign again with a new blockhash. A `custom program error: 0x...` is the code of the program named in the first log line `Program <id> failed`: https://carbium.sh/docs/errors/programs.md says what it means. |
+| -32004 | block not available for slot | Not produced or confirmed yet. Retry in 1 to 2 s. A skipped slot answers this too until it is final, then -32007. |
 | -32005 | node unhealthy / behind | Retry with backoff. |
 | -32007 | slot skipped | No block at that slot. Move on. |
 | -32010 | `<key> excluded from account secondary indexes; this RPC method unavailable for key` | Program not indexed. Contact support. |
@@ -286,6 +286,9 @@ Validator answers (HTTP 200, agave's codes, passed through):
 | -32015 | `Transaction version (0) is not supported ...`, or `(1)` | Send `maxSupportedTransactionVersion: 1`: it takes every version. |
 | -32016 | min context slot not reached (+`data.contextSlot`) | Wait, or lower the floor. |
 | -32017 | `Epoch rewards period still active at slot N` (`getInflationReward`) | The epoch's rewards are still being paid out. Ask again once they are. |
+| -32018 | `Rewards cannot be found because slot N is not the epoch boundary...` (`getInflationReward`) | Ask for a newer epoch. |
+| -32020 | `Transaction <signature> not found` (`getSignaturesForAddress`) | The `before` or `until` signature is not on the node. Check it, or page from a newer one. |
+| -32022 | `Node <identity> was not in the leader schedule for specified epoch` (`getLeaderSchedule`) | Check the identity, or ask for another epoch. |
 | -32602 | invalid params (agave's text) | Fix the params. |
 
 ### JavaScript clients
