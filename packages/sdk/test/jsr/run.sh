@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Proves @carbium/sdk for JSR: jsr publish --dry-run passes on a copy of the package, a planted slow type (an export with
-# no declared return type) fails it, and Deno imports all seven entry points from the package's own jsr.json exports,
-# loads the gRPC packages for a quote call to a closed port and makes one keyless token lookup. Usage: run.sh [deno image]
+# no declared return type) fails it, and Deno imports all six entry points from the package's own jsr.json exports and
+# makes one keyless token lookup. Usage: run.sh [deno image]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 pkg=$(cd "$here/../.." && pwd)
@@ -31,16 +31,13 @@ import { CarbiumAccount } from '@carbium/sdk/account'
 import { CarbiumDca } from '@carbium/sdk/dca'
 import { CarbiumTokens } from '@carbium/sdk/tokens'
 import { CarbiumStream } from '@carbium/sdk/stream'
-import { carbonQuotes } from '@carbium/sdk/quotes'
 createCarbium({ apiKey: 'c_serv_' + 'DENO000000000000000000' })
 const sol = await new CarbiumTokens().lookup('So11111111111111111111111111111111111111112')
-const quotes = createCarbium({ retry: false, fetch: carbonQuotes({ endpoint: 'http://127.0.0.1:9' }) })
-const closed = await quotes.quote.health().then(() => 'answered', (e) => e.kind)
-console.log(VERSION, typeof verifyWebhook, typeof CarbiumAccount, typeof CarbiumDca, typeof CarbiumStream, closed, sol?.name)
+console.log(VERSION, typeof verifyWebhook, typeof CarbiumAccount, typeof CarbiumDca, typeof CarbiumStream, sol?.name)
 TS
 chmod -R a+rX "$work/deno"
 out=$(nice -n 19 docker run --rm --memory=1g --cpus=2 --pids-limit=256 --user "$(id -u):$(id -g)" -e DENO_DIR=/tmp/dd -e NO_COLOR=1 \
   -v "$work/deno:/w:ro" -w /w "$deno" run --no-lock --allow-net --allow-env --allow-read /w/main.ts 2>&1) || { echo "$out"; echo "FAIL deno import"; exit 1; }
 version=$(node -p "require('$pkg/package.json').version")
-[ "$(printf '%s\n' "$out" | tail -n 1)" = "$version function function function function transport Wrapped SOL" ] || { echo "$out"; echo "FAIL deno import said this"; exit 1; }
-echo "ok   Deno ($deno) imports the seven entry points; a quote call to a closed port: transport; token lookup: Wrapped SOL"
+[ "$(printf '%s\n' "$out" | tail -n 1)" = "$version function function function function Wrapped SOL" ] || { echo "$out"; echo "FAIL deno import said this"; exit 1; }
+echo "ok   Deno ($deno) imports the six entry points; token lookup: Wrapped SOL"

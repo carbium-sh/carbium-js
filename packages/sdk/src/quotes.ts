@@ -7,13 +7,12 @@ import { CarbiumError } from './errors.ts'
 import type { QuoteCall, QuoteCaller } from './quotes-grpc.ts'
 
 export interface CarbonQuotesOptions {
-  /** Default https://services.carbium.sh:2053. Set, it takes the quote calls of a client with an `endpoint` of its own too, with that client's key. */
+  /** Default https://services.carbium.sh; the service answers on https://services.carbium.sh:2053 too. Set, it takes the quote calls of a client with an `endpoint` of its own too, with that client's key. */
   endpoint?: string
   /** What sends every other call; default globalThis.fetch. */
   fetch?: typeof fetch
 }
 
-const DEFAULT_ENDPOINT = 'https://services.carbium.sh:2053'
 const DOOR = 'https://services.carbium.sh'
 
 type Check = (v: unknown) => boolean
@@ -80,7 +79,7 @@ function callerOf(endpoint: string): Promise<QuoteCaller> {
  * client's own. Node only; the three gRPC packages load at the first such call.
  */
 export function carbonQuotes(options: CarbonQuotesOptions = {}): typeof fetch {
-  const endpoint = options.endpoint ?? DEFAULT_ENDPOINT
+  const endpoint = options.endpoint ?? DOOR
   checkEndpoint(endpoint)
   return async (input, init) => {
     const url = String(input)

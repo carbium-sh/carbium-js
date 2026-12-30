@@ -1,5 +1,7 @@
 # @carbium/ai-sdk
 
+The guide in your language: [Español](https://carbium.sh/es/sdk/ai-sdk) · [日本語](https://carbium.sh/ja/sdk/ai-sdk) · [Português](https://carbium.sh/pt/sdk/ai-sdk) · [한국어](https://carbium.sh/ko/sdk/ai-sdk) · [简体中文](https://carbium.sh/zh/sdk/ai-sdk) · [Bahasa Indonesia](https://carbium.sh/id/sdk/ai-sdk) · [Deutsch](https://carbium.sh/de/sdk/ai-sdk) · [Français](https://carbium.sh/fr/sdk/ai-sdk) · [Italiano](https://carbium.sh/it/sdk/ai-sdk)
+
 Live Solana quotes in your [AI SDK](https://ai-sdk.dev) app, with one line of tools. No Carbium key and no sign-up.
 
 ```sh
