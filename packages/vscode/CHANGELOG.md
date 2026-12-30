@@ -15,7 +15,7 @@
 - The page of the extension shows it at work, in moving pictures.
 - A live view with a single message says "1 message".
 
-<img src="https://raw.githubusercontent.com/carbium-sh/carbium-js/cbb385112d04c3af6f238765a7da49ee090131f6/packages/vscode/images/scene-4-inspect.webp" width="880" alt="The signature of a payment, selected in a log file. A right click, Inspect Address or Signature, and the payment opens beside it, with who gave and who got.">
+<img src="https://raw.githubusercontent.com/carbium-sh/carbium-js/b7cbf514eead44c02fdd3936fd9a87e45374dadf/packages/vscode/images/scene-4-inspect.webp" width="880" alt="The signature of a payment, selected in a log file. A right click, Inspect Address or Signature, and the payment opens beside it, with who gave and who got.">
 
 ## 0.2.0
 

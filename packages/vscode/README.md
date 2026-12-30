@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/carbium-sh/carbium-js/cbb385112d04c3af6f238765a7da49ee090131f6/packages/vscode/images/scene-1-quote.webp" width="880" alt="A request file in the editor. One click on Run above a quote request, and the quote opens beside the file in plain words: amount out, minimum out, route, price impact and router fee.">
+  <img src="https://raw.githubusercontent.com/carbium-sh/carbium-js/b7cbf514eead44c02fdd3936fd9a87e45374dadf/packages/vscode/images/scene-1-quote.webp" width="880" alt="A request file in the editor. One click on Run above a quote request, and the quote opens beside the file in plain words: amount out, minimum out, route, price impact and router fee.">
 </p>
 
 **Ask Solana from a file and read the answer beside it.** RPC, DAS, quotes, prices, live subscriptions and the gRPC stream, with every number exact. You need no key to start.
@@ -14,7 +14,7 @@
 
 ## Pick a method, and its params write themselves
 
-<img src="https://raw.githubusercontent.com/carbium-sh/carbium-js/cbb385112d04c3af6f238765a7da49ee090131f6/packages/vscode/images/scene-2-complete.webp" width="880" alt="Typing a few letters of a method name under the question: What does this wallet hold? The list shows getAssetsByOwner, and Enter fills in the request with its params.">
+<img src="https://raw.githubusercontent.com/carbium-sh/carbium-js/b7cbf514eead44c02fdd3936fd9a87e45374dadf/packages/vscode/images/scene-2-complete.webp" width="880" alt="Typing a few letters of a method name under the question: What does this wallet hold? The list shows getAssetsByOwner, and Enter fills in the request with its params.">
 
 A `.carbium.jsonc` file is a list of requests. The editor knows 78 methods over RPC, DAS, quotes, live subscriptions and Carbon Stream, and it marks a wrong param before you send anything.
 
@@ -45,13 +45,13 @@ The `swap` method builds one unsigned transaction for your own wallet from a quo
 
 ## Watch it live
 
-<img src="https://raw.githubusercontent.com/carbium-sh/carbium-js/cbb385112d04c3af6f238765a7da49ee090131f6/packages/vscode/images/scene-3-live.webp" width="880" alt="A click on Run live above slotSubscribe. Slots arrive at the top of the list while messages, bytes and credits count up. A click on Stop ends it.">
+<img src="https://raw.githubusercontent.com/carbium-sh/carbium-js/b7cbf514eead44c02fdd3936fd9a87e45374dadf/packages/vscode/images/scene-3-live.webp" width="880" alt="A click on Run live above slotSubscribe. Slots arrive at the top of the list while messages, bytes and credits count up. A click on Stop ends it.">
 
 Click **Run live** on any of the nine WebSocket subscriptions and see messages, bytes and credits count as they arrive. It stops when you click **Stop**, when you close the tab, and by itself at 1,000 messages or 5 MiB.
 
 ## Take a transaction apart
 
-<img src="https://raw.githubusercontent.com/carbium-sh/carbium-js/cbb385112d04c3af6f238765a7da49ee090131f6/packages/vscode/images/scene-4-inspect.webp" width="880" alt="The signature of a payment, selected in a log file. A right click, Inspect Address or Signature, and the payment opens beside it: 0.25 USDC, from which wallet, to which wallet.">
+<img src="https://raw.githubusercontent.com/carbium-sh/carbium-js/b7cbf514eead44c02fdd3936fd9a87e45374dadf/packages/vscode/images/scene-4-inspect.webp" width="880" alt="The signature of a payment, selected in a log file. A right click, Inspect Address or Signature, and the payment opens beside it: 0.25 USDC, from which wallet, to which wallet.">
 
 Select an address or a signature in any file and choose **Inspect Address or Signature** from the menu of the right mouse button, or paste one into the command of the same name. A transaction opens with who gave and who got: a line for each balance that changed, up to six, with SOL, USDC and USDT by name and other coins by their address. It opens recent transactions, once they are final. Wallets, token accounts and mints open decoded too.
 
@@ -75,7 +75,7 @@ To build your own, **Carbium: New Carbon Stream Client** opens a TypeScript clie
 
 ## Your account in the side bar
 
-<img src="https://raw.githubusercontent.com/carbium-sh/carbium-js/cbb385112d04c3af6f238765a7da49ee090131f6/packages/vscode/images/scene-5-panel.webp" width="880" alt="The Carbium panel with sample data: quotes ready, the plan, credits left and used, and a webhook with its latest deliveries.">
+<img src="https://raw.githubusercontent.com/carbium-sh/carbium-js/b7cbf514eead44c02fdd3936fd9a87e45374dadf/packages/vscode/images/scene-5-panel.webp" width="880" alt="The Carbium panel with sample data: quotes ready, the plan, credits left and used, and a webhook with its latest deliveries.">
 
 With a Read only account key the panel shows your plan, your credits, the use of each key, and every webhook with its latest deliveries.
 
