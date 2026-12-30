@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- **The guide in nine languages:** the links stand at the top of this extension's page.
+
 ## 0.2.4
 
 - **Your agent can ask Carbium for a partnership.** The MCP server in this version asks you the questions of [carbium.sh/partners](https://carbium.sh/partners), shows you the whole text and sends it when you accept.
