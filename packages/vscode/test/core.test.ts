@@ -157,7 +157,7 @@ test('a quote reads as amount out, minimum out, route and price impact above the
     'Minimum out   59.294392 USDC, at 0.50% slippage',
     'Route         pancakeswap-v3 64%, pancakeswap-v3 27%, r-clmm 9%',
     'Price impact  0.05% below market value, fees included',
-    'Router fee    0.0005 SOL, 0.05%',
+    'Router fee    0.0002 SOL, 0.02%',
   ])
   const { platformFee: _, ...free } = JSON.parse(QUOTE) as Record<string, unknown>
   assert.equal(summary('quote', free, ASKED).at(-1), 'Router fee    none', 'USDC to USDT carries no platformFee')

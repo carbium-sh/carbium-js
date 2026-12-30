@@ -93,9 +93,13 @@ test('a wrong key still stops the server, also one written where a variable name
     assert.match(r.stderr, /CARBIUM_KEY must be a full service key/, text)
     assert.doesNotMatch(r.stderr, /PLANTEDwrapped/, text)
   }
-  const account = await drive({ CARBIUM_ACCOUNT_KEY: 'c_acct_abc def' }, [])
-  assert.equal(account.code, 2)
-  assert.match(account.stderr, /CARBIUM_ACCOUNT_KEY must be an account API key/)
+  const wrapped = 'c_acct_' + 'PLANTEDwrapped000000'
+  for (const text of ['c_acct_abc def', `\${env:${wrapped}}`, `\${${wrapped}}`]) {
+    const account = await drive({ CARBIUM_ACCOUNT_KEY: text }, [])
+    assert.equal(account.code, 2, text)
+    assert.match(account.stderr, /CARBIUM_ACCOUNT_KEY must be an account API key/, text)
+    assert.doesNotMatch(account.stderr, /PLANTEDwrapped/, text)
+  }
 })
 
 test('--version prints the version; a malformed key is refused with exit 2 and no key in the message', async () => {
