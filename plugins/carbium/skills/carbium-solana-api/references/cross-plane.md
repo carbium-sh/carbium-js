@@ -5,7 +5,7 @@ Contents, with the line each part starts on in this file:
 - Key states (all `-32001`; `error.data.reason` names the state): line 10
 - Credits: line 29
 - Rate limits: line 36
-- One retry and backoff policy (all planes): line 51
+- One retry and backoff policy (all planes): line 52
 
 ### Key states (all `-32001`; `error.data.reason` names the state)
 
@@ -40,6 +40,7 @@ Rates are per account (all its keys share one bucket), in cells per second; ever
 | message | `error.data.reason` |
 |---|---|
 | `rate limit exceeded` | `RATE_LIMITED` |
+| `this month's quotes of your plan are used up: …` (a paid quote plan, `quote` and `prices` only) | `QUOTES_SPENT` |
 | `heavy-class rate limit exceeded` | `HEAVY_CLASS_LIMITED` |
 | `blocking-slot capacity exceeded: <pool> pool`, a lane at capacity (`scan-index lane …`, `DAS lane …`, `quote lane …`, `free quote plan at capacity: …`) or `one getSignaturesForAddress at a time …` | `SLOT_CAP_EXCEEDED` |
 | `overloaded` | `LOAD_SHED` |
@@ -58,6 +59,7 @@ Backoff means: wait the larger of the server's hint (`retry-after-ms`, else `Ret
 | 401 / -32001, 403 / -32001 `IP_NOT_ALLOWED`, WS 401/403, gRPC UNAUTHENTICATED | all | No | Fix or renew the key, add the scope, or call from an allowed address. | Immediately. |
 | 403 / -32050 `module not enabled for this account` | quote, swap, prices, health | No | Add the quote module: `POST https://carbium.sh/v1/modules/quote` `{"plan": "free"}` (a session or a Full control key), or MODULES. | Immediately. |
 | 402 / -32002, WS subscribe `-32002`, gRPC RESOURCE_EXHAUSTED `credits exhausted` / `consumer_credits_exhausted` | RPC, WS, gRPC | No | Buy a plan or upgrade. | Immediately. |
+| 402 / -32002 `FREE_QUOTES_SPENT` | `quote`, `prices` | No | The free quote plan's quotes of this month are used up: wait for the 1st, 00:00 UTC, or take a quote plan. Credits do not help. | Immediately. |
 | 429 / -32005 (every reason in Rate limits), gRPC RESOURCE_EXHAUSTED (rate, or credits loading) | all | Yes | Back off, honouring `retry-after-ms`. Lower concurrency (quote: at most 8 in flight per key). | 4 attempts, then lower your request rate. |
 | 503 / -32011 and other 503s (breaker, upstream down, `cooling down`, `stale`) | RPC, quote, swap, prices | Yes | Back off, honouring `Retry-After`. | 4 attempts. |
 | Network error or timeout, no response | all | Yes | Back off. | 4 attempts. A `sendTransaction` with no response may have landed: check the signature status before sending again. |

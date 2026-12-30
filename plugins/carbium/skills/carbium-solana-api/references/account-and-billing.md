@@ -2,18 +2,20 @@
 
 Contents, with the line each part starts on in this file:
 
-- Agents: onboard yourself with only a Solana keypair: line 26
-- Sign in: line 246
-- Starter key and free credits: line 267
-- Keys: line 272
-- IP allowlist: line 284
-- Per-method caps: line 293
-- Plans and prices: line 312
-- Adding credits: line 329
-- Paying by card or in USDC or USDT: line 348
-- Renewals, low balance and invoices: line 358
-- Cancel a renewal: line 365
-- Delete the account: line 375
+- Agents: onboard yourself with only a Solana keypair: line 28
+- Sign in: line 248
+- Starter key and free credits: line 269
+- Keys: line 274
+- IP allowlist: line 286
+- Per-method caps: line 295
+- Plans and prices: line 314
+- Adding credits: line 331
+- Adding quotes: line 350
+- Paying by card or in USDC or USDT: line 357
+- Renewals, low balance and invoices: line 367
+- Cancel a renewal: line 374
+- Delete the account: line 384
+- Partner requests: line 397
 
 Accounts, keys and payments live on the dashboard at `https://carbium.sh` (pages KEYS, MODULES and ACCOUNT); its keys work on `services.carbium.sh`. Every call below is its API on `https://carbium.sh`, and an agent can make them all with only a Solana keypair (Agents, below). A call takes the session (`Authorization: Bearer <session token>`) or, where the Calls table allows, an account API key (`Authorization: Bearer c_acct_...`); a service key (`c_serv_...`) is refused. A JSON body needs `Content-Type: application/json`, else the call answers 415 with the plain-text body `` Expected request with `Content-Type: application/json` ``; a call with no body needs no header. Errors come back as `{"error": "<code>", "message": "<text>"}`:
 
@@ -314,7 +316,7 @@ Every plane refuses a call from an address off the list (`IP_NOT_ALLOWED`, Key s
 The plans are FREE, DEV, BUSINESS (`buss` on the wire) and PRO, each by the month. Live prices and the credits each plan adds come from the dashboard's `GET /v1/plans` (public, no session):
 
 - `plans[]`, one entry per paid plan: `tier`, `amount_minor` (US cents), `currency`, `period` (`month`), `sellable`, `recurring` (also sold as auto-renew), `card` (sold by card here) and `credit_grant` (the credits each paid month adds; `null` means unmetered).
-- `quote[]`: the Quote module's plans, with their `rps`.
+- `quote[]`: the Quote module's plans, with their `rps` and `quotes_month`.
 
 Never hard-code a price: read this endpoint. Per-plan rates and limits are in each area's part (RPC (`references/rpc.md`), WebSocket (`references/websocket.md`), stream (`references/carbon-stream.md`), quote (`references/quote-and-swap.md`)).
 
@@ -337,13 +339,20 @@ While a paid plan runs, including one set by an agreement with Carbium, a credit
 |---|---|---|
 | 400 | `credits are bought on their own: send only credits and blocks, paid once` | Drop `tier`, `module`, `plan` and `recurring`. |
 | 400 | `credits are bought in blocks, not months: send blocks instead` | Drop `months` (crypto-intent). |
-| 400 | `blocks must be 1, 2 or 5` / `blocks go with credits only` | Fix `blocks`. |
+| 400 | `blocks must be 1, 2 or 5` / `blocks go with credits or quotes only` | Fix `blocks`. |
 | 400 | `credits are added to a running paid plan: buy a plan first` | Buy a plan. |
 | 400 | `your plan's term has ended: renew it, then add credits` | Renew first. |
 | 400 | `your plan is <plan>, not <plan>: reload the page` | Name the plan the account runs. |
 | 400 | `'<name>' credits are not for sale` | Name a paid plan (`free` has no credits for sale). |
 | 403 | `an account API key buys credits only: plans and modules are bought in the dashboard` | A key sent a plan or module body: send credits only, or use a session. |
 | 429 | `too many payment intents` | More than 10 from one key in 10 minutes: wait. |
+
+### Adding quotes
+
+While a paid Quote plan runs, a quotes purchase adds that plan's monthly quotes 1, 2 or 5 times, for the same multiple of its monthly price, paid once. The plan, its rate, its term and its renewal do not change. Added quotes are used after the month's number and stay until they are used, also when the month turns or the plan changes or ends. The free Quote plan has none for sale.
+
+- By card: `POST /v1/billing/checkout` with `{"quotes": "<your paid Quote plan>", "blocks": 2}`; `blocks` is 1, 2 or 5 and defaults to 1.
+- In USDC or USDT: the same `quotes` and `blocks` to `POST /v1/billing/crypto-intent`, with `mint` and `payer` as for a plan.
 
 ### Paying by card or in USDC or USDT
 
@@ -384,4 +393,14 @@ On the dashboard: **Delete account** on the Billing card, which shows step 1's a
    - **503:** `the account was not deleted: …`. What already stopped stays stopped; the same call finishes the delete.
 
 Payment and invoice records are kept. A code or link asked for before the delete answers 403 `this account was deleted`. Signing in later with the same email, wallet, Google or X opens a new account with no free credits: its calls that cost credits answer 402 `credits exhausted` until it buys an RPC tier (a Quote plan adds none).
+
+### Partner requests
+
+To reach Carbium about a partnership (an AMM or DEX, a market maker, a business, a wallet, bot or app, a developer, infrastructure, media or an event), send the form of https://carbium.sh/partners by API. Show the user the answers first, and send them only after a yes.
+
+1. `GET /v1/partners` answers `{common, kinds}`. Pick one kind; ask the user what you do not know, never invent an answer. A field with `when` is asked only while `when.field` has one of the answers in `when.is`; `optional_for` lists the kinds that may skip a required field; the choice in `alone` goes with no other.
+2. `POST /v1/partners` with `{"id": "<your own UUID>", "kind": "<kind id>", <the common answers>, "details": {<the kind's own answers>}, "source": "<your tool's name>"}`. A field of type `one` takes a choice's id, `many` a list of ids, `addresses` a list; every other type a text (`date` as `YYYY-MM-DD`, links with `https://`).
+3. Authorize it with an account API key or a session (`Authorization: Bearer`), or with `"pow": {"challenge", "nonce"}` from `GET /v1/signup/challenge`, solved as at sign-up.
+
+**202** `{"id", "reference", "kind"}`: give the user the `reference`; the answer comes by email. **400** names `field` and `reason` and costs nothing: correct it and send again. **429**: 5 requests a day per address or account. After a lost answer send the same body with the same `id`; a changed answer needs a new `id`.
 

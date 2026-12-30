@@ -9,7 +9,7 @@ One domain, `services.carbium.sh`, standard TLS, Solana mainnet: port 443 for RP
 One service key (`c_serv_…`) works on RPC, DAS, WebSocket, quote and the Carbon Stream, within its plan and scopes; the Account API takes a session or a `c_acct_` key. This file holds what the planes share; each area's file holds the rest.
 
 By area, each file on its own: [RPC](references/rpc.md), [DAS](references/das.md), [Quote and router](references/quote-and-swap.md), [Carbon Stream](references/carbon-stream.md), [WebSocket](references/websocket.md), [Webhooks](references/webhooks.md), [Account](references/account-and-billing.md).
-Tools: the MCP server `npx -y @carbium/mcp@0.1.17`.
+Tools: the MCP server `npx -y @carbium/mcp@0.1.18`.
 With no key, a few reads and the quote API answer 30 calls a minute per IP address.
 
 ## Read this first
@@ -63,7 +63,7 @@ The runnable file and the paid path: "Agents: onboard yourself" in [Account](ref
 - **WebSocket** ([websocket.md](references/websocket.md)): Solana's subscriptions; one socket carries up to 1,000 subscriptions, routed by `params.subscription`. After any reconnect, resubscribe everything and re-read state over RPC; answer pings. `accountSubscribe` notifies for wallets and for accounts of the programs in https://carbium.sh/stream-programs.txt; for any other account it stays silent.
 - **Carbon Stream** ([stream.md](references/carbon-stream.md)): Yellowstone gRPC for DEV, BUSINESS and PRO keys (FREE is refused). Put the whole filter set in the first request, ping every 10 s, raise the receive limit to 64 MiB, and seed state over RPC first, since there is no startup snapshot. An `account` list follows wallets' balances, `transactions.accountInclude` their transactions.
 - **Webhooks** ([webhooks.md](references/webhooks.md)): a signed HTTPS `POST` to your address for each finalized transaction that touches your Solana addresses, on the DEV, BUSINESS and PRO plans. Manage them at `https://carbium.sh/v1/webhooks` with a session or an account API key, never a service key.
-- **Quote and router** ([quote.md](references/quote-and-swap.md)): `quote` returns a route across 31 on-chain venue families; call `swap` within 30 s for one unsigned transaction, then check it, sign it as `user_pubkey` only, instructions unchanged, and send it with `skipPreflight: true`. On expiry or an on-chain slippage failure (`Custom:6004`), quote again. Any `platformFee` or `integratorFee` is already inside `destAmountOut` and `minAmountOut`.
+- **Quote and router** ([quote.md](references/quote-and-swap.md)): `quote` returns a route across 32 on-chain venue families; call `swap` within 30 s for one unsigned transaction, then check it, sign it as `user_pubkey` only, instructions unchanged, and send it with `skipPreflight: true`. On expiry or an on-chain slippage failure (`Custom:6004`), quote again. Any `platformFee` or `integratorFee` is already inside `destAmountOut` and `minAmountOut`.
 - **Account API** ([account.md](references/account-and-billing.md)): `https://carbium.sh/v1` with a session or an account API key (`Authorization: Bearer c_acct_…`): service keys, IP allowlists, per-method caps, webhooks and usage. An account API key cannot buy a plan or a paid module, pay by card or cancel anything; a Full control key can add credits to a running paid plan in USDC or USDT.
 
 ## Limits and prices
@@ -90,7 +90,7 @@ The refusals every plane shares, as RPC and quote answer them:
 | 401 | `-32001` `KEY_REQUIRED` | No key, on a method outside the public ones: send your key. |
 | 403 | `-32001` `IP_NOT_ALLOWED` | Call from an address on the key's IP allowlist, or add this one. |
 | 403 | `-32050` `MODULE_NOT_ENABLED` (`module not enabled for this account`) | `quote`, `swap`, `prices` or `health` without the quote module: add it (step 5 above). |
-| 402 | `-32002` `CREDITS_EXHAUSTED` | The remaining credits cannot cover the call: stop, and renew or buy a plan, or add credits to a running paid plan. |
+| 402 | `-32002` `CREDITS_EXHAUSTED`, `FREE_QUOTES_SPENT` | Stop. Credits short: buy a plan or add credits. Free quotes used up: take a quote plan or wait for the 1st. |
 | 429 | `-32005` `RATE_LIMITED` and the other rate reasons | Back off, then lower your rate or concurrency. |
 | 429 | `-32005` `CREDITS_PENDING` | The account's credits are still loading: wait `Retry-After` and send it again. |
 | 400 | `-32600`, `-32602` | Fix the request; do not retry. A body over 50 KB answers HTTP 413. |
@@ -123,7 +123,7 @@ Every call reaches Solana mainnet. A transaction you sign and send moves real fu
 
 - **Is it up, with no key:** `GET https://services.carbium.sh/livez` answers 204. The stream's `grpc.health.v1.Health/Check` answers `SERVING`.
 - **First call with a key:** `getHealth` or `getSlot`, 1 credit each.
-- **Quote calls cost 0 credits, price streams do not.** `quote`, `swap` and `prices` count against the quote plan's rate (on the free quote plan also against the shared budget below), and `health` against the account's cached-read rate.
+- **Quote calls cost 0 credits, price streams do not.** `quote`, `swap` and `prices` count against the quote plan (on the free one also against the shared budget below), and `health` against the account's cached-read rate.
 - **The free plan is enough for a test:** one free grant of credits, once (`GET /v1/balance` shows `granted`), 1 key, 5 cached reads a second, 3 DAS calls a second, 5 WebSocket connections and 10 subscriptions. The Carbon Stream and webhooks need the DEV, BUSINESS or PRO plan. `POST /v1/webhooks/{id}/test` sends one signed test delivery, billed as one event when it is delivered.
 - **In tests and CI:** one account, one key held as a secret, a steady rate under the plan's limit. Free callers on one network share 20 requests a second.
 - **Never probe, scan or load test the service without written consent** ([Terms](https://carbium.sh/terms), 6.7). You may measure it within your plan's limits, or with the capped run on the [benchmark page](https://carbium.sh/benchmark.html), and publish the result. A free account refused for rate in most hours of a day is suspended.
@@ -141,13 +141,14 @@ Every other section of the guide is its own file under `references/`. Open the o
 |---|---|---|
 | RPC | [references/rpc.md](references/rpc.md) | Wire rules; How to read any answer; Method catalogue; Not served, refused or absent; Priority fees: getPriorityFeeEstimate, qn_estimatePriorityFees; Scans: getProgramAccounts, getTokenAccountsByOwner, getTokenAccountsByDelegate, getTokenLargestAccounts; getSupply and getLargestAccounts; Point reads: getAccountInfo, getMultipleAccounts; History: getTransaction, getBlock, getSignaturesForAddress, getTransactionsForAddress; Commitment and minContextSlot; Batching; Sending and simulating; Limits; Error playbook; JavaScript clients |
 | DAS: getAsset, getAssets, getAssetBatch, getAssetsByOwner, getAssetsByGroup, getAssetsByCreator, getAssetsByAuthority, searchAssets, getNftEditions, getTokenAccounts | [references/das.md](references/das.md) | Quick start; A client with retries; Rules; Limits; Coverage; Errors; Checklist |
-| Quote and router | [references/quote-and-swap.md](references/quote-and-swap.md) | `quote`: params; Venue families; `quote`: result; On-chain router fee; Integrator fee; `quote`: errors; `-32051` `error.data.why`: what an agent can act on; `swap`: params; `swap`: result; Signing, sending and confirming; Adding a tip or an instruction of your own; `swap`: refusals; `prices`; `priceSubscribe`; `health`; Quote plans and what counts; Agent checklist |
+| Quote and router | [references/quote-and-swap.md](references/quote-and-swap.md) | `quote`: params; Venue families; `quote`: result; On-chain router fee; Integrator fee; `quote`: errors; `-32051` `error.data.why`: what an agent can act on; `swap`: params; `swap`: result; Signing, sending and confirming; Adding a tip or an instruction of your own; `swap`: refusals; `prices`; `health`; Quote plans and what counts; Agent checklist |
 | Moving off `GET /cq1/quote` | [references/moving-off-cq1-quote.md](references/moving-off-cq1-quote.md) |  |
+| `priceSubscribe` | [references/price-stream.md](references/price-stream.md) |  |
 | Recipe: quote, swap, check, sign, send, confirm | [references/quote-and-swap-recipe.md](references/quote-and-swap-recipe.md) |  |
 | Quotes over gRPC | [references/quotes-over-grpc.md](references/quotes-over-grpc.md) | Fields; Refusals; Check, then sign; Make a client |
 | Carbon Stream | [references/carbon-stream.md](references/carbon-stream.md) | Endpoint and auth; Who can stream, and how many streams; The Subscribe request: rules an agent must follow; Filters served; What data exists: coverage; Fields that are refused; from_slot replay; Keepalive: ping and pong; Billing; Errors and what to do; Unary helpers; Reading frames in JS; Robust client; grpcurl |
 | WebSocket | [references/websocket.md](references/websocket.md) | Rules an agent must follow; Auth carriers; Handshake refusals; Limits; Billing; Subscription methods served; Coverage: what each subscription actually sees; blockSubscribe; signatureSubscribe semantics; Errors inside an open socket; Server close codes; Quick start; Robust client |
 | Webhooks | [references/webhooks.md](references/webhooks.md) | Rules an agent must follow; Calls; Delivery; Retries and statuses; Delivery log and test event |
-| Account, keys and billing | [references/account-and-billing.md](references/account-and-billing.md) | Agents: onboard yourself with only a Solana keypair; Sign in; Starter key and free credits; Keys; IP allowlist; Per-method caps; Plans and prices; Adding credits; Paying by card or in USDC or USDT; Renewals, low balance and invoices; Cancel a renewal; Delete the account |
+| Account, keys and billing | [references/account-and-billing.md](references/account-and-billing.md) | Agents: onboard yourself with only a Solana keypair; Sign in; Starter key and free credits; Keys; IP allowlist; Per-method caps; Plans and prices; Adding credits; Adding quotes; Paying by card or in USDC or USDT; Renewals, low balance and invoices; Cancel a renewal; Delete the account; Partner requests |
 | Account API keys | [references/account-api-keys.md](references/account-api-keys.md) | Rules an agent must follow; Access; Calls; A key's record; Refusals; If a key leaks |
 | Cross-plane: key states, credits, limits, retry | [references/cross-plane.md](references/cross-plane.md) | Key states; Credits; Rate limits; One retry and backoff policy |

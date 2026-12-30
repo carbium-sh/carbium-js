@@ -1,4 +1,4 @@
-### Recipe: quote, swap, check, sign, send, confirm (Node 22.12+, `npm i @solana/web3.js@3.2.1 @carbium/sdk@0.2.13`)
+### Recipe: quote, swap, check, sign, send, confirm (Node 22.12+, `npm i @solana/web3.js@3.2.1 @carbium/sdk@0.2.14`)
 
 Contents, with the line each part starts on in this file:
 
@@ -137,13 +137,13 @@ try {
 } catch (e) {
   if (e.code === -32051) console.log("no route:", e.data?.why);           // see the why table
   else if (e.code === -32098) console.log("token gate:", e.data);         // hold gate_min of gate_mint
-  else if (e.http === 402) console.log("credits exhausted: buy a plan or upgrade");
+  else if (e.http === 402) console.log(e.data?.reason === "FREE_QUOTES_SPENT" ? "this month's free quotes are used up: take a quote plan" : "credits exhausted: buy a plan or upgrade");
   else if (e.http === 401 || e.http === 403) console.log("key/scope/module:", e.message);
   else throw e;
 }
 ```
 
-`@solana/kit` variant of the signing step (`npm i @solana/kit@8.7.0 @carbium/sdk@0.2.13`):
+`@solana/kit` variant of the signing step (`npm i @solana/kit@8.7.0 @carbium/sdk@0.2.14`):
 
 ```js
 import {
