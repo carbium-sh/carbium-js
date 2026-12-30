@@ -29,7 +29,23 @@ const DECLARES: Record<string, string> = {
   "import { CarbiumAccount, CarbiumSession } from '@carbium/sdk/account'": '',
   "import { CarbiumDca } from '@carbium/sdk/dca'": 'declare const USDC: string, SOL: string, owner: string, signedBase64: string',
   "import { CarbiumTokens } from '@carbium/sdk/tokens'": 'declare const mints: string[], mint: string',
+  "import { Agent, McpClient } from '@strands-agents/sdk'": '',
 }
+
+/** What a block uses of a library this repository does not install, as its published types have it (@strands-agents/sdk 1.30.0, @modelcontextprotocol/client 2.6.0). */
+const OUTSIDE = `declare module '@strands-agents/sdk' {
+  export class McpClient { constructor(options: { transport: () => unknown }); disconnect(): Promise<void> }
+  export class Agent {
+    constructor(options: { tools: McpClient[] })
+    readonly tools: { name: string }[]
+    readonly tool: Record<string, { invoke(args: Record<string, unknown>): Promise<unknown> }>
+    initialize(): Promise<void>
+  }
+}
+declare module '@modelcontextprotocol/client/stdio' {
+  export class StdioClientTransport { constructor(server: { command: string; args?: string[]; env?: Record<string, string> }) }
+}
+`
 
 interface Block { pkg: string; line: number; lang: string; code: string }
 
@@ -63,6 +79,7 @@ test('every ts and js block of the three READMEs type-checks against the built S
   }
   assert.deepEqual([...unused], [], 'DECLARES entries that no README block starts with')
   const compilerOptions = { target: 'es2023', lib: ['es2023'], module: 'nodenext', moduleResolution: 'nodenext', strict: true, noUncheckedIndexedAccess: true, verbatimModuleSyntax: true, erasableSyntaxOnly: true, skipLibCheck: true, noEmit: true, types: ['node'] }
+  writeFileSync(join(dir, 'outside.d.ts'), OUTSIDE)
   writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ compilerOptions, include: ['*.ts'] }))
   const r = spawnSync(join(SDK, 'node_modules', '.bin', 'tsc'), ['-p', join(dir, 'tsconfig.json')], { encoding: 'utf8' })
   // file line 1 holds the declares, so file line n is README line (block line + n - 2)
