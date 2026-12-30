@@ -1,5 +1,7 @@
 # carbium
 
+The guide in your language: [Español](https://carbium.sh/es/sdk/cli) · [日本語](https://carbium.sh/ja/sdk/cli) · [Português](https://carbium.sh/pt/sdk/cli) · [한국어](https://carbium.sh/ko/sdk/cli) · [简体中文](https://carbium.sh/zh/sdk/cli) · [Bahasa Indonesia](https://carbium.sh/id/sdk/cli) · [Deutsch](https://carbium.sh/de/sdk/cli) · [Français](https://carbium.sh/fr/sdk/cli) · [Italiano](https://carbium.sh/it/sdk/cli)
+
 The command line for Carbium's Solana services on [services.carbium.sh](https://carbium.sh): sign in, service keys,
 every served RPC and DAS method by name, swap quotes and unsigned swap builds, prices, WebSocket and Carbon Stream
 tails, webhooks, usage and balance, DCA reads and unsigned builds, token lookups, shell completion. It runs on

@@ -1,6 +1,6 @@
 {
   "name": "@carbium/sdk",
-  "version": "0.2.15",
+  "version": "0.2.16",
   "license": "MIT",
   "exports": {
     ".": "./src/index.ts",
@@ -11,5 +11,5 @@
     "./stream": "./src/stream.ts"
   },
   "imports": { "@triton-one/yellowstone-grpc": "npm:@triton-one/yellowstone-grpc@^10.0.0" },
-  "publish": { "include": ["src/**/*.ts", "README.md", "LICENSE"], "exclude": ["src/stream-unsupported.ts"] }
+  "publish": { "include": ["src/**/*.ts", "README.md", "LICENSE"], "exclude": ["src/stream-unsupported.ts", "src/quotes*.ts"] }
 }

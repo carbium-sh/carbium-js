@@ -1,5 +1,6 @@
 packages:
   - packages/*
 allowBuilds:
+  "@bufbuild/buf": false # only a shortcut to the platform's binary; the wrapper finds it too
   "@vscode/vsce-sign": false # only checks signatures; packing needs no binary
   protobufjs: false # only warns about version ranges

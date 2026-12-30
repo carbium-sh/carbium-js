@@ -6,6 +6,8 @@
 
 [Get started](#get-started) | [Docs](https://carbium.sh/docs) | [Free key](https://carbium.sh)
 
+The guide in your language: [Español](https://carbium.sh/es/sdk/vscode) · [日本語](https://carbium.sh/ja/sdk/vscode) · [Português](https://carbium.sh/pt/sdk/vscode) · [한국어](https://carbium.sh/ko/sdk/vscode) · [简体中文](https://carbium.sh/zh/sdk/vscode) · [Bahasa Indonesia](https://carbium.sh/id/sdk/vscode) · [Deutsch](https://carbium.sh/de/sdk/vscode) · [Français](https://carbium.sh/fr/sdk/vscode) · [Italiano](https://carbium.sh/it/sdk/vscode)
+
 ## Get started
 
 1. Open the Carbium panel in the side bar and choose **Open a sample request file**.

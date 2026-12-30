@@ -23,6 +23,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: scripts/sync-skill.sh --check
+      - run: scripts/gen-quotes.sh && git diff --exit-code
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm test
@@ -128,6 +129,21 @@ jobs:
         with:
           node-version: '24'
       - run: packages/sdk/test/jsr/run.sh
+  quotes-spec:
+    # The Carbon Quotes contract and the cases all SDKs share, against the spec repository.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: carbium-sh/spec
+          path: carbium-spec
+          persist-credentials: false
+      - run: cmp spec/quotes.proto carbium-spec/proto/carbium/quotes/v1/quotes.proto
+      - run: cmp spec/quotes-cases.json carbium-spec/quotes-cases.json
   winget:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

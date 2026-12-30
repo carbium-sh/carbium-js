@@ -1,9 +1,11 @@
 # @carbium/sdk
 
+The guide in your language: [Español](https://carbium.sh/es/sdk/typescript) · [日本語](https://carbium.sh/ja/sdk/typescript) · [Português](https://carbium.sh/pt/sdk/typescript) · [한국어](https://carbium.sh/ko/sdk/typescript) · [简体中文](https://carbium.sh/zh/sdk/typescript) · [Bahasa Indonesia](https://carbium.sh/id/sdk/typescript) · [Deutsch](https://carbium.sh/de/sdk/typescript) · [Français](https://carbium.sh/fr/sdk/typescript) · [Italiano](https://carbium.sh/it/sdk/typescript)
+
 Typed TypeScript client for Carbium's Solana services on [services.carbium.sh](https://carbium.sh): JSON-RPC (every
 served method, DAS included), WebSocket subscriptions, Carbon Stream (Yellowstone gRPC), quote and swap, the account
 API, webhook signature checks, the DCA API on the dex and the token API. No runtime dependencies. ESM and CJS. Node
-22.12 or later and browsers (Carbon Stream is Node only).
+22.12 or later and browsers (Carbon Stream and Carbon Quotes are Node only).
 
 The SDK never holds a private key, signs or sends on its own: swap and DCA calls return one unsigned transaction for
 your own wallet to sign, and `sendTransaction` takes bytes you signed. Every method the SDK offers is served; what the
@@ -263,6 +265,29 @@ carrying the thrown error as its `cause`. Fields the service refuses (`tokenAcco
 `isBlockhashValid`, `getVersion`, `ping`, `subscribeReplayInfo`) are on the same object.
 `onUpdate` must not block: a reader that takes no frame for 10 s is cut.
 
+## Carbon Quotes (quotes over gRPC, Node only)
+
+`quote`, `swap`, `prices` and `health` over one open gRPC connection to `services.carbium.sh`, on port 443 like
+every other call, with the same key and limits. Install three packages beside the SDK:
+
+```sh
+npm install @connectrpc/connect@^2.4.2 @connectrpc/connect-node@^2.4.2 @bufbuild/protobuf@^2.17.0
+```
+
+```ts
+import { carbonQuotes } from '@carbium/sdk/quotes'
+import { createCarbium } from '@carbium/sdk'
+
+const carbium = createCarbium({ apiKey, fetch: carbonQuotes() })
+const quote = await carbium.quote.quote({ src_mint: SOL, dst_mint: USDC, amount_in: '100000000', slippage_bps: 50 })
+```
+
+All clients of a process share one connection per endpoint. Nothing else changes: the same methods, params, answers, errors and retries. Every other call, and a quote call with a
+param the gRPC contract does not know, goes over HTTP as before. Pass `carbonQuotes({ fetch })` to keep a `fetch` of your
+own for those. A client with an `endpoint` of its own stays on it: give `carbonQuotes({ endpoint })` a gRPC endpoint too.
+The service also answers on port 2053: `carbonQuotes({ endpoint: 'https://services.carbium.sh:2053' })`.
+The contract is [quotes.proto](https://carbium.sh/proto/carbium/quotes/v1/quotes.proto).
+
 ## Webhooks
 
 ```ts
@@ -365,7 +390,7 @@ api.mainnet-beta.solana.com refuses them.
 A page can read `x-request-id` and `retry-after` of an answer, not the exact `retry-after-ms`, so after a rate limit the retry
 waits at least the full second `retry-after` names, unless the error's data holds a shorter hint.
 
-`@carbium/sdk/stream`, the DCA API and the account API are for servers and say so in a page.
+`@carbium/sdk/stream`, `@carbium/sdk/quotes`, the DCA API and the account API are for servers and say so in a page.
 
 ## Limits the SDK checks before sending
 

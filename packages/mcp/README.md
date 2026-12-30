@@ -1,5 +1,7 @@
 # @carbium/mcp
 
+The guide in your language: [Español](https://carbium.sh/es/sdk/mcp) · [日本語](https://carbium.sh/ja/sdk/mcp) · [Português](https://carbium.sh/pt/sdk/mcp) · [한국어](https://carbium.sh/ko/sdk/mcp) · [简体中文](https://carbium.sh/zh/sdk/mcp) · [Bahasa Indonesia](https://carbium.sh/id/sdk/mcp) · [Deutsch](https://carbium.sh/de/sdk/mcp) · [Français](https://carbium.sh/fr/sdk/mcp) · [Italiano](https://carbium.sh/it/sdk/mcp)
+
 An MCP server for Carbium's Solana services on [services.carbium.sh](https://carbium.sh), for Claude Code, Claude
 Desktop, Cursor, VS Code, Codex and any MCP client. It runs on `@carbium/sdk`: Solana JSON-RPC reads by method name,
 DAS, swap quotes and prices, unsigned swap and DCA transactions, token metadata, Carbium's own documentation, and the
@@ -129,7 +131,7 @@ tools. It runs as a non-root user and works with `--read-only`.
   "mcpServers": {
     "carbium": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.19"],
+      "args": ["run", "-i", "--rm", "-e", "CARBIUM_KEY", "ghcr.io/carbium-sh/carbium-mcp:0.1.20"],
       "env": { "CARBIUM_KEY": "${CARBIUM_KEY:-}" }
     }
   }

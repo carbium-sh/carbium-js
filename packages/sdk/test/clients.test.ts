@@ -398,6 +398,10 @@ test('DCA API: ok:false bodies become dca errors with their code, bigint amounts
   await assert.rejects(d.health(), isKind('dca', (e) => e.message === 'HTTP 502' && e.retryable))
 })
 
+test('a DCA key with a character no key has is refused before a call, without showing it', () => {
+  for (const apiKey of ['dca-test-key-1\nX', 'dca test key', 'dca-test-key-1\r']) assert.throws(() => new CarbiumDca({ apiKey }), isKind('auth', (e) => !/test.key/.test(inspect(e))))
+})
+
 test('a DCA call refused with internal or swap_tag_not_applied is retryable, with HTTP 200 and with its own status', async (t) => {
   const s = new PlantedServer([[200, 'internal'], [500, 'internal'], [200, 'swap_tag_not_applied'], [200, 'same_mint']].map(([status, err]) => ({ status: status as number, body: { ok: false, err } })))
   t.after(() => s.stop())
