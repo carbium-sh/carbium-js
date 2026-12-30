@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+
+- **Your agent can ask Carbium for a partnership.** The MCP server in this version asks you the questions of [carbium.sh/partners](https://carbium.sh/partners), shows you the whole text and sends it when you accept.
+
 ## 0.2.3
 
 - **The router fee stands in every quote**, also when it is none, as between USDC and USDT.
