@@ -121,7 +121,7 @@ export class CarbiumAccount {
     daily: (q: { from?: string; to?: string; key_id?: number; group?: 'key' } = {}, o: Signal = {}): Promise<DailyUsageRow[]> => this.#call('usage.daily', 'GET', `/v1/usage${CarbiumAccount.#query(q)}`, undefined, o),
     /** GET /v1/keys/usage: this period's credits per key. */
     perKey: (o: Signal = {}): Promise<KeysUsage> => this.#call('usage.perKey', 'GET', '/v1/keys/usage', undefined, o),
-    /** GET /v1/keys/load: current requests per second per key. */
+    /** GET /v1/keys/load: calls a second over 20 s, up to 6 s ago, for each live key, in all and per method class. */
     load: (o: Signal = {}): Promise<KeyLoad[]> => this.#call('usage.load', 'GET', '/v1/keys/load', undefined, o),
     /** GET /v1/usage/hourly: RFC 3339 from and to, at most 7 days. */
     hourly: (q: { from?: string; to?: string; key_id?: number } = {}, o: Signal = {}): Promise<HourlyUsageRow[]> => this.#call('usage.hourly', 'GET', `/v1/usage/hourly${CarbiumAccount.#query(q)}`, undefined, o),
@@ -212,6 +212,8 @@ export interface SessionAccount {
   status: string
   created_at: string
   tier: string
+  /** The language of the account's emails and dashboard; null when none is chosen. */
+  lang?: string | null
   [extra: string]: unknown
 }
 export interface SessionResult {
@@ -273,13 +275,13 @@ export class CarbiumSession {
     return open('signupChallenge', 'GET', '/v1/signup/challenge', undefined, options)
   }
 
-  /** POST /v1/login/pin: mails a 6-digit code. Every address sends a solved signupChallenge and the current terms_version; a refused request mails nothing: 400 without a valid pow or the terms, 429 after 20 sign-in calls from one IP address in 10 minutes, and for a new address 429 at the registration cap, 403 or 409. */
-  static pinStart(request: { email: string; terms_version: string; pow: ProofOfWork }, options: SessionOptions = {}): Promise<{ pin_token: string }> {
+  /** POST /v1/login/pin: mails a 6-digit code. Every address sends a solved signupChallenge and the current terms_version; a refused request mails nothing: 400 without a valid pow or the terms, 429 after 20 sign-in calls from one IP address in 10 minutes, and for a new address 429 at the registration cap, 403 or 409. The mail is written in `lang`, a language of setLanguage, else in the account's own. */
+  static pinStart(request: { email: string; terms_version: string; pow: ProofOfWork; lang?: string }, options: SessionOptions = {}): Promise<{ pin_token: string }> {
     return open('pinStart', 'POST', '/v1/login/pin', request, options)
   }
 
-  /** POST /v1/login/pin/verify: the code from the mail, valid 10 minutes. */
-  static pinVerify(request: { pin_token: string; code: string; terms_version: string }, options: SessionOptions = {}): Promise<SessionResult> {
+  /** POST /v1/login/pin/verify: the code from the mail, valid 10 minutes. The account keeps `lang` when you give one. */
+  static pinVerify(request: { pin_token: string; code: string; terms_version: string; lang?: string }, options: SessionOptions = {}): Promise<SessionResult> {
     return open('pinVerify', 'POST', '/v1/login/pin/verify', request, options)
   }
 
@@ -288,8 +290,8 @@ export class CarbiumSession {
     return open('walletChallenge', 'POST', '/v1/auth/wallet', { step: 'challenge', wallet }, options)
   }
 
-  /** POST /v1/auth/wallet step verify: the 64-byte signature in base58 or padded base64; a first sign-in also needs the proof of work. */
-  static walletVerify(request: { wallet: string; nonce_token: string; signature: string; pow?: ProofOfWork; terms_version?: string }, options: SessionOptions = {}): Promise<SessionResult> {
+  /** POST /v1/auth/wallet step verify: the 64-byte signature in base58 or padded base64; a first sign-in also needs the proof of work. The account keeps `lang` when you give one. */
+  static walletVerify(request: { wallet: string; nonce_token: string; signature: string; pow?: ProofOfWork; terms_version?: string; lang?: string }, options: SessionOptions = {}): Promise<SessionResult> {
     return open('walletVerify', 'POST', '/v1/auth/wallet', { step: 'verify', ...request }, options)
   }
 
@@ -326,6 +328,11 @@ export class CarbiumSession {
   /** DELETE /v1/modules/{module}: remove a module from the account. */
   disableModule(module: string): Promise<ModuleInfo> {
     return open('disableModule', 'DELETE', `/v1/modules/${encodeURIComponent(module)}`, undefined, this.#options, this.#token)
+  }
+
+  /** PATCH /v1/account: the language of the account's emails and dashboard: en, es, ja, pt, ko, zh, id, de, fr or it. A session only, an account API key is refused. */
+  setLanguage(lang: string): Promise<{ lang: string }> {
+    return open('setLanguage', 'PATCH', '/v1/account', { lang }, this.#options, this.#token)
   }
 
   /** POST /v1/account/link-wallet step nonce: the message the wallet to link signs (its UTF-8 bytes, ed25519). */

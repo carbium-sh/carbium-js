@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { inspect } from 'node:util'
 import { readFileSync } from 'node:fs'
-import { createCarbium, swapSponsored, CarbiumAccount, CarbiumDca, CarbiumError as CarbiumErrorClass, CarbiumTokens, isCarbiumError, redactSecrets, VERSION, type DcaOpenRequest, type DcaPosition, type Carbium, type CarbiumError, type QuoteApi, type QuoteUsage, type SponsoredSwap, type Swap, type SwapCheck, type SwapParams, type SwapPayerAccount, type SwapSponsoredParams, type TypedCall } from '../dist/index.mjs'
+import { createCarbium, swapSponsored, CarbiumAccount, CarbiumDca, CarbiumError as CarbiumErrorClass, CarbiumTokens, isCarbiumError, redactSecrets, VERSION, type DcaOpenRequest, type DcaPosition, type PartnerRequest, type Carbium, type CarbiumError, type QuoteApi, type QuoteUsage, type SponsoredSwap, type Swap, type SwapCheck, type SwapParams, type SwapPayerAccount, type SwapSponsoredParams, type TypedCall } from '../dist/index.mjs'
 import { PlantedServer, rpcErr, rpcOk } from './helpers/planted.ts'
 
 const KEY = 'c_serv_' + 'clients000000000000000'
@@ -291,6 +291,23 @@ test('a partner request goes out once with the key; a 400 names the field, and a
   await assert.rejects(a.partners.request(request), isKind('account', (e) => { const d = e.data as Record<string, unknown>; return e.httpStatus === 400 && !e.retryable && d['code'] === 'choice' && d['field'] === 'felt' && d['reason'] === 'one of wool, none' }))
   await assert.rejects(a.partners.request(request), isKind('account', (e) => e.httpStatus === 503))
   assert.equal(s.seen.length, 3)
+})
+
+test('a partner request asks for a sponsored plan beside the common answers', async (t) => {
+  const request: PartnerRequest = { id: '6f1c1b7e-6f0f-4a53-9a0e-2f1f6f1d8f10', kind: 'maker', name: 'Ada', email: 'ada@example.com', company: 'Hats', sponsor: 'yes', sponsor_plan: 'dev', sponsor_months: '2', sponsor_use: 'Prices in the hat shop', message: 'Hats for all' }
+  const s = new PlantedServer([{ status: 202, body: { id: request.id, reference: '6f1c1b7e', kind: 'maker' } }])
+  t.after(() => s.stop())
+  await new CarbiumAccount({ apiKey: ACCT, baseUrl: await s.start() }).partners.request(request)
+  assert.deepEqual(JSON.parse(s.seen[0]!.body), request)
+})
+
+test('account API: the account says its language, null when none is chosen', async (t) => {
+  const account = { account_id: 1, email: 'a@b.c', wallet: null, status: 'active', created_at: 'x', tier: 'free', term: null, payments: [] }
+  const s = new PlantedServer([{ status: 200, body: { ...account, lang: 'es' } }, { status: 200, body: { ...account, lang: null } }])
+  t.after(() => s.stop())
+  const a = new CarbiumAccount({ apiKey: ACCT, baseUrl: await s.start() })
+  const langs: Array<string | null | undefined> = [(await a.account.get()).lang, (await a.account.get()).lang]
+  assert.deepEqual(langs, ['es', null])
 })
 
 test('account API: a 429 with no retry hint (the sign-up registration cap) is not retryable, one with Retry-After is (account.md)', async (t) => {

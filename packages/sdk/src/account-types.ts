@@ -142,6 +142,7 @@ export interface KeysUsage {
 }
 export interface KeyLoad {
   key_id: number
+  /** Calls a second over 20 s, up to 6 s ago. */
   rps_current: number
   class_rps: Record<string, number>
 }
@@ -244,6 +245,8 @@ export interface Account {
   status: string
   created_at: string
   tier: string
+  /** The language of the account's emails and dashboard, for example es; null when none is chosen. */
+  lang?: string | null
   term: AccountTerm | null
   payments: Payment[]
   [extra: string]: unknown
@@ -439,6 +442,14 @@ export interface PartnerRequest {
   company: string
   website?: string
   handle?: string
+  /** yes asks for a sponsored plan; the three answers below go with it. The choices come from GET /v1/partners and may change. */
+  sponsor?: string
+  /** The plan, for example dev. */
+  sponsor_plan?: string
+  /** For how many months, as a text, for example '2'. */
+  sponsor_months?: string
+  /** What the plan is for, up to 300 characters. */
+  sponsor_use?: string
   message: string
   /** The answers to the fields of the kind, by their id: a text, or a list of texts for many and addresses. */
   details?: Record<string, string | number | string[]>

@@ -36,6 +36,18 @@ test('terms, challenge, PIN and wallet sign-in use the documented routes and bod
   for (const x of s.seen) assert.equal(x.headers.authorization, undefined, 'no bearer on the open routes')
 })
 
+test('a sign-in names its language, and says nothing about it when none is given', async (t) => {
+  const account = { account_id: 1, email: 'a@b.c', wallet: null, status: 'active', created_at: 'x', tier: 'free', lang: 'es' }
+  const s = new PlantedServer([{ status: 200, body: { pin_token: 'pt' } }, { status: 200, body: { session_token: 'st', account } }, { status: 200, body: { session_token: 'st', account } }, { status: 200, body: { pin_token: 'pt' } }])
+  t.after(() => s.stop())
+  const o = { baseUrl: await s.start() }, pow = { challenge: 'abc', nonce: 7 }, terms_version = '2026-10-01'
+  await CarbiumSession.pinStart({ email: 'a@b.c', terms_version, pow, lang: 'es' }, o)
+  assert.equal((await CarbiumSession.pinVerify({ pin_token: 'pt', code: '123456', terms_version, lang: 'es' }, o)).account.lang, 'es')
+  await CarbiumSession.walletVerify({ wallet: 'W', nonce_token: 'nt', signature: 'sig', lang: 'es' }, o)
+  await CarbiumSession.pinStart({ email: 'a@b.c', terms_version, pow }, o)
+  assert.deepEqual(s.seen.map((x) => (JSON.parse(x.body) as { lang?: string }).lang), ['es', 'es', 'es', undefined])
+})
+
 test('the partner questions need no key, and neither does a request with a solved challenge', async (t) => {
   const field = { id: 'sheep', label: 'Whose sheep?', type: 'short', required: true, when: { field: 'felt', is: ['wool'] } }, felt = { id: 'felt', label: 'Felt', type: 'one', required: true, choices: [{ id: 'wool', label: 'Wool' }] }
   const s = new PlantedServer([{ status: 200, body: { version: 1, common: [], kinds: [{ id: 'maker', name: 'Hat maker', heading: 'Your hats', fields: [felt, field] }] } }, { status: 202, body: { id: 'i', reference: 'r', kind: 'maker' } }])
@@ -89,6 +101,15 @@ test('the session calls the description adds: logout, link a wallet in two steps
   assert.deepEqual(JSON.parse(s.seen[1]!.body), { step: 'nonce', wallet: 'W' })
   assert.deepEqual(JSON.parse(s.seen[2]!.body), { step: 'link', wallet: 'W', nonce_token: 'nt', signature: 'sig' })
   for (const x of s.seen) assert.equal(x.headers.authorization, 'Bearer tok')
+})
+
+test("a session sets the account's language; a refused one is an account error", async (t) => {
+  const s = new PlantedServer([{ status: 200, body: { lang: 'es' } }, { status: 400, body: { error: 'bad_request', message: 'unknown language' } }])
+  t.after(() => s.stop())
+  const session = new CarbiumSession('tok', { baseUrl: await s.start() })
+  assert.deepEqual(await session.setLanguage('es'), { lang: 'es' })
+  assert.deepEqual([s.seen[0]?.method, s.seen[0]?.url, s.seen[0]?.headers.authorization, JSON.parse(s.seen[0]!.body)], ['PATCH', '/v1/account', 'Bearer tok', { lang: 'es' }])
+  await assert.rejects(session.setLanguage('xx'), (e: unknown) => isCarbiumError(e) && e.kind === 'account' && e.httpStatus === 400 && /unknown language/.test(e.message))
 })
 
 test('terms: an empty version is passed through (no Terms asked); the answer is exactly version and url', async (t) => {
