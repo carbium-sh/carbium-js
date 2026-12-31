@@ -2,9 +2,9 @@
   "name": "carbium",
   "displayName": "Carbium",
   "publisher": "carbium",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "private": true,
-  "description": "Run Solana RPC, quote and price requests from a file with no key to start. With a free key: DAS, live subscriptions and account inspection. With a DEV plan: live Carbon Stream.",
+  "description": "Write Solana RPC, DAS and quote requests in a file, run them with a click and read the answer beside it.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -12,7 +12,7 @@
     "url": "git+https://github.com/carbium-sh/carbium-js.git",
     "directory": "packages/vscode"
   },
-  "homepage": "https://carbium.sh/sdk/vscode",
+  "homepage": "https://github.com/carbium-sh/carbium-js/tree/main/packages/vscode#readme",
   "bugs": "https://github.com/carbium-sh/carbium-js/issues",
   "qna": "https://github.com/carbium-sh/carbium-js/issues",
   "pricing": "Free",
@@ -26,21 +26,6 @@
     "Chat",
     "Testing",
     "Other"
-  ],
-  "keywords": [
-    "solana",
-    "solana-rpc",
-    "rpc",
-    "das",
-    "websocket",
-    "quote-api",
-    "router",
-    "prices",
-    "webhooks",
-    "yellowstone",
-    "grpc",
-    "mcp",
-    "carbium"
   ],
   "engines": {
     "vscode": "^1.101.0"

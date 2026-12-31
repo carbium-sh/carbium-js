@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.6
+
+- **The store's page says in one sentence what the extension does** and links the guide on GitHub.
+
 ## 0.2.5
 
 - **The guide in nine languages:** the links stand at the top of this extension's page.
