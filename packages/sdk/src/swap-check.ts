@@ -192,7 +192,7 @@ function messageV1(r: Reader): Message {
 // The router's venues (cqxp-pid route.rs) by the bytes of their leg fields. Venues 3, 4, 24 and 25 (concentrated liquidity)
 // and 10 and 32 (Whirlpool) carry an exact-output flag or a price limit and are read field by field. 16 was never
 // built, and the router refuses 1, 15, 18, 21, 22, 23 and 26.
-const EMPTY = new Set([0, 2, 5, 6, 7, 8, 9, 11, 12, 13, 14, 28, 29, 30, 31, 33, 36, 37, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58])
+const EMPTY = new Set([0, 2, 5, 6, 7, 8, 9, 11, 12, 13, 14, 28, 29, 30, 31, 33, 36, 37, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60])
 const CLMM = new Set([3, 4, 24, 25])
 const WHIRLPOOL = new Set([10, 32])
 const FIELDS: Record<number, number> = { 17: 3, 19: 3, 20: 2, 27: 2, 34: 2, 35: 1, 38: 1 }
