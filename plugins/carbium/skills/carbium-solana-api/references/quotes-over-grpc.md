@@ -72,7 +72,7 @@ The transaction is the one JSON-RPC builds, and the rules of "Signing, sending a
 
 Each program quotes 0.01 SOL to USDC and builds the swap for the address in `WALLET`. It signs and sends nothing. The key comes from `CARBIUM_KEY`, and the contract from the copy of `proto/`.
 
-Node.js (`npm i @grpc/grpc-js@1.14.7 @grpc/proto-loader@0.8.1 protobufjs@8.8.1 @carbium/sdk@0.2.14`):
+Node.js (`npm i @grpc/grpc-js@1.14.7 @grpc/proto-loader@0.8.1 protobufjs@8.8.1 @carbium/sdk@0.2.16`):
 
 ```js
 // quotes.mjs
