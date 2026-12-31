@@ -121,7 +121,7 @@ export class CarbiumAccount {
     daily: (q: { from?: string; to?: string; key_id?: number; group?: 'key' } = {}, o: Signal = {}): Promise<DailyUsageRow[]> => this.#call('usage.daily', 'GET', `/v1/usage${CarbiumAccount.#query(q)}`, undefined, o),
     /** GET /v1/keys/usage: this period's credits per key. */
     perKey: (o: Signal = {}): Promise<KeysUsage> => this.#call('usage.perKey', 'GET', '/v1/keys/usage', undefined, o),
-    /** GET /v1/keys/load: current requests per second per key. */
+    /** GET /v1/keys/load: calls a second over 20 s, up to 6 s ago, for each live key, in all and per method class. */
     load: (o: Signal = {}): Promise<KeyLoad[]> => this.#call('usage.load', 'GET', '/v1/keys/load', undefined, o),
     /** GET /v1/usage/hourly: RFC 3339 from and to, at most 7 days. */
     hourly: (q: { from?: string; to?: string; key_id?: number } = {}, o: Signal = {}): Promise<HourlyUsageRow[]> => this.#call('usage.hourly', 'GET', `/v1/usage/hourly${CarbiumAccount.#query(q)}`, undefined, o),
@@ -212,6 +212,8 @@ export interface SessionAccount {
   status: string
   created_at: string
   tier: string
+  /** The language of the account's emails and dashboard; null when none is chosen. */
+  lang?: string | null
   [extra: string]: unknown
 }
 export interface SessionResult {
@@ -326,6 +328,11 @@ export class CarbiumSession {
   /** DELETE /v1/modules/{module}: remove a module from the account. */
   disableModule(module: string): Promise<ModuleInfo> {
     return open('disableModule', 'DELETE', `/v1/modules/${encodeURIComponent(module)}`, undefined, this.#options, this.#token)
+  }
+
+  /** PATCH /v1/account: the language of the account's emails and dashboard: en, es, ja, pt, ko, zh, id, de, fr or it. A session only, an account API key is refused. */
+  setLanguage(lang: string): Promise<{ lang: string }> {
+    return open('setLanguage', 'PATCH', '/v1/account', { lang }, this.#options, this.#token)
   }
 
   /** POST /v1/account/link-wallet step nonce: the message the wallet to link signs (its UTF-8 bytes, ed25519). */

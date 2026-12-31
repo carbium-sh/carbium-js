@@ -91,6 +91,15 @@ test('the session calls the description adds: logout, link a wallet in two steps
   for (const x of s.seen) assert.equal(x.headers.authorization, 'Bearer tok')
 })
 
+test("a session sets the account's language; a refused one is an account error", async (t) => {
+  const s = new PlantedServer([{ status: 200, body: { lang: 'es' } }, { status: 400, body: { error: 'bad_request', message: 'unknown language' } }])
+  t.after(() => s.stop())
+  const session = new CarbiumSession('tok', { baseUrl: await s.start() })
+  assert.deepEqual(await session.setLanguage('es'), { lang: 'es' })
+  assert.deepEqual([s.seen[0]?.method, s.seen[0]?.url, s.seen[0]?.headers.authorization, JSON.parse(s.seen[0]!.body)], ['PATCH', '/v1/account', 'Bearer tok', { lang: 'es' }])
+  await assert.rejects(session.setLanguage('xx'), (e: unknown) => isCarbiumError(e) && e.kind === 'account' && e.httpStatus === 400 && /unknown language/.test(e.message))
+})
+
 test('terms: an empty version is passed through (no Terms asked); the answer is exactly version and url', async (t) => {
   const s = new PlantedServer([{ status: 200, body: { version: '', url: '' } }])
   t.after(() => s.stop())

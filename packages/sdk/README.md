@@ -343,6 +343,8 @@ const { reference } = await account.partners.request({
 })
 ```
 
+`sponsor: 'yes'` also asks for a sponsored plan, with `sponsor_plan`, `sponsor_months` and `sponsor_use`; their choices are in `common`.
+
 A 400 names the first wrong answer in the error's `data`: `code`, `field` and `reason`.
 
 ## DCA API
