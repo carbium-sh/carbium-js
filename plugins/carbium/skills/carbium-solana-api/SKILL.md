@@ -9,7 +9,7 @@ One domain, `services.carbium.sh`, standard TLS, Solana mainnet: port 443 for RP
 One service key (`c_serv_…`) works on RPC, DAS, WebSocket, quote and the Carbon Stream, within its plan and scopes; the Account API takes a session or a `c_acct_` key. This file holds what the planes share; each area's file holds the rest.
 
 By area, each file on its own: [RPC](references/rpc.md), [DAS](references/das.md), [Quote and router](references/quote-and-swap.md), [Carbon Stream](references/carbon-stream.md), [WebSocket](references/websocket.md), [Webhooks](references/webhooks.md), [Account](references/account-and-billing.md).
-Tools: the MCP server `npx -y @carbium/mcp@0.1.20`.
+Tools: the MCP server `npx -y @carbium/mcp@0.1.21`.
 With no key, a few reads and the quote API answer 30 calls a minute per IP address.
 
 ## Read this first

@@ -1,4 +1,4 @@
-### Recipe: quote, swap, check, sign, send, confirm (Node 22.12+, `npm i @solana/web3.js@3.2.1 @carbium/sdk@0.2.16`)
+### Recipe: quote, swap, check, sign, send, confirm (Node 22.12+, `npm i @solana/web3.js@3.2.1 @carbium/sdk@0.2.17`)
 
 Contents, with the line each part starts on in this file:
 
@@ -143,7 +143,7 @@ try {
 }
 ```
 
-`@solana/kit` variant of the signing step (`npm i @solana/kit@8.7.0 @carbium/sdk@0.2.16`):
+`@solana/kit` variant of the signing step (`npm i @solana/kit@8.7.0 @carbium/sdk@0.2.17`):
 
 ```js
 import {

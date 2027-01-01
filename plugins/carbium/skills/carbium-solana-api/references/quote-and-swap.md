@@ -90,7 +90,7 @@ Wrapped SOL is `So11111111111111111111111111111111111111112`. Use it for SOL at 
 | `saros` | Saros |
 | `cropper` | Cropper |
 | `fluxbeam` | FluxBeam |
-| `dexyos` | DEXYos |
+| `dexyos` | 1DEX |
 | `ordr` | ORDR |
 | `sanctum-lst` | Stake pool deposit: into a staked coin's own stake pool, always a route's last leg |
 
@@ -209,7 +209,7 @@ Send `integrator_fee_bps` with `integrator_fee_account` on `quote`, and the tran
 | `transaction_too_large`, `legs_over_cap`, `trace_too_long` | The route does not fit in one transaction. `direct_why`, if sent, says why the direct route was not served. | Quote a smaller `amount_in`, or pin fewer families with `dex`. For `transaction_too_large`, also try `txVersion: 1`. |
 | `xmm_state_unfit`, `xmm_leg_unlandable` | The xMM leg no longer pays its floor, or cannot be built with this route. | Quote again; for the second, with `xmm: 0`. |
 | `pool_dead` | The route needs a pool that is held out for 30 s after a failed build. | Retry after 30 s, or try another pair. |
-| `no_route_in_pinned_dex` | No one-hop route from `src_mint` to `dst_mint` in the families you pinned; a pin never falls back to another venue. With one family pinned, `direct_why` may say: `insufficient_liquidity` (ask less), `zero_floor` (ask more), `accounts_over_cap` (raise `maxAccounts`). | Drop the pin, or pin other families. |
+| `no_route_in_pinned_dex` | No one-hop route from `src_mint` to `dst_mint` in the families you pinned; a pin never falls back to another venue. With one family pinned, `direct_why` may say: `insufficient_liquidity` (ask less), `zero_floor` (ask more), `accounts_over_cap` (raise `maxAccounts`). | Ask again once after a second: an order book exchange such as `ordr` can have no order for a moment, while its market maker renews them. Else drop the pin, or pin other families. |
 | `dust_gate` | Every pool for this token holds under 0.001 SOL on its SOL side; a route into this token would drain it. `direct_why` names the pool and its reserve (`pool <address> sol_reserve <n> lamports`). | Stop for this token; check again after minutes, not seconds. |
 | `dust_reserve` | The pool for this pair is under the liquidity floor, whatever the size: its SOL, USDC or USDT side, valued twice, is under USD 500 (Meteora DAMM v2, into the token: the paid-out token side at the pool's price, doubled). | Stop for this pair; check again after minutes, not seconds. |
 | `drained` | A pool of this token was emptied or closed, and no other route is left. | Stop for this pair; check again after minutes, not seconds. |
