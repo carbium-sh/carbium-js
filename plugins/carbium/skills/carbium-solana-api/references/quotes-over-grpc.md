@@ -2,10 +2,10 @@
 
 Contents, with the line each part starts on in this file:
 
-- Fields: line 32
-- Refusals: line 44
-- Check, then sign: line 67
-- Make a client: line 71
+- Fields: line 43
+- Refusals: line 55
+- Check, then sign: line 78
+- Make a client: line 82
 
 Carbon Quotes serves `quote`, `swap`, `prices` and `health` over gRPC, with the key, quote plan, limits and answers of the JSON-RPC methods. A quote made on one can be swapped on the other: `Swap` takes a `quoteId` from JSON-RPC, and JSON-RPC's `swap` takes a `quote_id` from gRPC.
 
@@ -13,6 +13,17 @@ Carbon Quotes serves `quote`, `swap`, `prices` and `health` over gRPC, with the 
 - Contract: `proto/carbium/quotes/v1/quotes.proto` in this skill's folder. Clients and `grpcurl` read the calls from this file.
 - Key: metadata `x-token`, `x-api-key` or `authorization` (`Bearer <key>`), the same full key. With no key, a call counts against the no-key allowance per IP address at the top of `references/quote-and-swap.md`, one allowance for both ways.
 - The Carbon Stream on port 9443 is a separate service, with its own `.proto` and its own plans.
+
+With a Carbium SDK you need no `.proto` file. Install the gRPC part, import it where the language needs it, and change the line that makes the client. Methods, params, answers, errors and retries stay the same, and every other call goes over HTTP as before.
+
+| SDK | Install | The client |
+|---|---|---|
+| TypeScript, Node only | `npm install @connectrpc/connect@2.4.2 @connectrpc/connect-node@2.4.2 @bufbuild/protobuf@2.17.0` | `createCarbium({ apiKey, fetch: carbonQuotes() })`, with `carbonQuotes` from `@carbium/sdk/quotes` |
+| Python | `pip install 'carbium[quotes]==0.2.14'` | `Carbium(os.environ.get("CARBIUM_KEY"), http_client=http)` inside `with carbon_quotes() as http:`, with `carbon_quotes` from `carbium.quotes` |
+| Rust | `cargo add carbium@0.2.15 --features quotes` | `Carbium::new(ClientOptions::default())?.with_carbon_quotes()?` |
+| Go | `go get github.com/carbium-sh/carbium-go/quotes@v0.1.0` | `carbium.NewClient(os.Getenv("CARBIUM_KEY"), &carbium.Options{HTTPClient: quotes.HTTPClient()})` |
+
+The SDKs connect to `services.carbium.sh` on port 443. To make a client of your own, go on here.
 
 Copy the skill's `proto/` folder beside your code and ask a first quote (0.01 SOL to USDC):
 
@@ -72,7 +83,7 @@ The transaction is the one JSON-RPC builds, and the rules of "Signing, sending a
 
 Each program quotes 0.01 SOL to USDC and builds the swap for the address in `WALLET`. It signs and sends nothing. The key comes from `CARBIUM_KEY`, and the contract from the copy of `proto/`.
 
-Node.js (`npm i @grpc/grpc-js@1.14.7 @grpc/proto-loader@0.8.1 protobufjs@8.8.1 @carbium/sdk@0.2.16`):
+Node.js (`npm i @grpc/grpc-js@1.14.7 @grpc/proto-loader@0.8.1 protobufjs@8.8.1 @carbium/sdk@0.2.17`):
 
 ```js
 // quotes.mjs
